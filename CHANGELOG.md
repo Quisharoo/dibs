@@ -21,6 +21,9 @@ what counts as the public interface.
 
 ### Changed
 
+- `dibs ready` piped to `head` stops quietly instead of printing a Python
+  traceback, and the "More available" notice prints after the last item.
+
 - The local launcher (`hub/local.sh`) refuses to run as root and says why. Beads
   refuses a root-owned workspace, which used to fail at core start with only
   usage text.
