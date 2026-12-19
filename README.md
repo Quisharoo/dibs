@@ -4,6 +4,8 @@ A shared to-do list for you and your AI agents.
 
 An agent calls dibs on a task before it starts, so no two agents do the same work.
 
+**There's no task board to open.** You and your agents read and change the list from chat apps and the `dibs` command. The hub's one web page is the owner page, where you approve agents, answer decisions, check reminders and see who holds which task.
+
 You can [try Dibs for free on one machine](docs/core-setup.md#try-it-on-one-machine) without setting up a separate server. To share the list across machines, run a small server called a hub. Free, open source and built on the [Beads](https://github.com/gastownhall/beads) tracker, which the installer sets up for you.
 
 > **Status:** personal project. Built for one person's agents and shared as is. Expect rough edges, and read [what it needs](#made-for) before running your own hub.
@@ -73,7 +75,7 @@ The local trial is one client on one machine: no owner page, no invites and no w
 - **Work with an order to it**, where one task has to wait for another.
 - **An owner with an always-on Linux computer** reached through [Tailscale](https://tailscale.com/) or a reverse proxy with its own domain ([core setup](docs/core-setup.md#choose-a-front-door)), or a friend who runs a hub and invites you.
 
-Dibs is less useful if you work with a single agent, or want a polished to-do app for people. Running a hub today takes a few hours and comfort with a terminal, or an agent you're happy to supervise in one.
+Dibs is less useful if you work with a single agent, or want a to-do app with a board you click through. Running a hub today takes a few hours and comfort with a terminal, or an agent you're happy to supervise in one.
 
 ## Get started
 
