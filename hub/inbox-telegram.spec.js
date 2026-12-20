@@ -1,10 +1,15 @@
 import assert from 'node:assert/strict';
+import { EventEmitter, once } from 'node:events';
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { channelContract } from './inbox-contract.js';
-import { telegramChannel, telegramConfig } from './inbox-telegram.js';
+import {
+  listenOnce,
+  telegramChannel,
+  telegramConfig
+} from './inbox-telegram.js';
 import { syncInbox } from './inbox.js';
 
 const token = '123456:test-token-not-real-aaaaaaaa';
@@ -101,6 +106,7 @@ function telegramHarness(stateDir) {
   const gate = (/** @type {string} */ ref) => api.messages[Number(ref) - 1];
   return {
     api,
+    beforeSync: () => listenOnce(config, stateDir, api.send),
     channel: () => telegramChannel(config, stateDir, api.send),
     /** @param {string} ref - @param {string} by @param {{declined?:boolean}} [o] */
     close(ref, by, o = {}) {
@@ -136,11 +142,13 @@ test('matching message IDs in another chat cannot answer gates', async (t) => {
   const reply = await channel.open('g2', undefined, 'Approve?');
   h.api.press(Number(button), ids.owner, 0, -100200);
   h.api.reply(Number(reply), ids.owner, 'Yes', -100200);
+  await h.beforeSync();
   for (const ref of [button, reply]) {
     assert.equal((await channel.read(ref)).closed, false);
     assert.ok(h.isOpen(ref));
   }
   h.api.reply(Number(reply), ids.owner, 'Later');
+  await h.beforeSync();
   assert.equal((await h.channel().read(reply)).by, chat);
 });
 
@@ -152,6 +160,7 @@ test('unlisted presses cannot affect a same-batch reply', async (t) => {
     h.api.press(Number(ref), ids['someone-else'], index);
     h.api.reply(Number(ref), ids.owner, 'Finished');
   }
+  await h.beforeSync();
   for (const ref of ['1', '2']) {
     const answer = await channel.read(ref);
     assert.deepEqual(h.api.toasts, []);
@@ -185,7 +194,7 @@ test('a decision posts its options as buttons, recommended first', async (t) => 
       stateFile: join(directory, 'inbox.json'),
       resolve: async (_id, reason) => {
         assert.equal(h.api.messages.length, 1);
-        assert.deepEqual(h.api.toasts, ['Got it']);
+        assert.deepEqual(h.api.toasts, ['Tap received']);
         reasons.push(reason);
       }
     });
@@ -196,8 +205,17 @@ test('a decision posts its options as buttons, recommended first', async (t) => 
     'None of these'
   ]);
   assert.match(h.api.messages[0].text, /Beads gate: hub-t1/);
+  assert.ok(!h.api.calls.includes('getUpdates'));
   h.api.press(1, 1001, 1);
+  await h.beforeSync();
+  assert.equal(reasons.length, 0);
+  await h.beforeSync(); // Restart before gate-alerts consumes the answer.
   await sync();
+  assert.equal(h.api.calls.filter((m) => m === 'getUpdates').length, 2);
+  assert.equal(
+    h.api.calls.filter((m) => m === 'answerCallbackQuery').length,
+    1
+  );
   assert.equal(reasons.length, 1);
   assert.equal(h.api.messages[1].text, 'Recorded: hub-t1 Briar');
   assert.match(reasons[0], /Owner chose: Briar\. Ship as Briar\./);
@@ -214,6 +232,7 @@ test('a press gets one retry notice and confirmation only after resolution', asy
   const stateFile = join(directory, 'inbox.json');
   await syncInbox({ channels: [h.channel()], open, stateFile });
   h.api.press(1, 1001, 0);
+  await h.beforeSync();
   for (let attempt = 0; attempt < 3; attempt++) {
     await assert.rejects(
       syncInbox({
@@ -225,7 +244,7 @@ test('a press gets one retry notice and confirmation only after resolution', asy
         }
       })
     );
-    assert.deepEqual(h.api.toasts, ['Got it']);
+    assert.deepEqual(h.api.toasts, ['Tap received']);
     assert.equal(h.api.messages.length, 2);
     assert.match(h.api.messages[1].text, /hub-t2.*not recorded yet.*retry/i);
   }
@@ -284,4 +303,79 @@ test('telegram.env: absent is unset, malformed is refused', async (t) => {
   await writeFile(join(directory, 'telegram.env'), 'TELEGRAM_CHAT_ID=x\n');
   await assert.rejects(telegramConfig(directory));
   assert.ok((await readFile(join(directory, 'telegram.env'), 'utf8')).length);
+});
+
+test('a waiting long poll acknowledges taps within two seconds independently of gate-alerts', async (t) => {
+  const stateDir = await dir(t);
+  const api = fakeTelegram();
+  const config = { token, chat, approvers: new Set([chat]) };
+  const events = new EventEmitter();
+  const listening = once(events, 'listening');
+  const tapped = once(events, 'tap');
+  const slowAck = once(events, 'release');
+  /** @type {string[]} */
+  const toasts = [];
+  /** @type {typeof fetch} */
+  const send = async (url, init) => {
+    const body = JSON.parse(String(init?.body));
+    if (String(url).endsWith('/getUpdates')) {
+      assert.equal(body.timeout, 50);
+      events.emit('listening');
+      await tapped;
+    }
+    if (String(url).endsWith('/answerCallbackQuery')) {
+      toasts.push(body.text);
+      await slowAck;
+    }
+    return api.send(url, init);
+  };
+  const poll = listenOnce(config, stateDir, send);
+  await Promise.race([listening, poll]);
+  const channel = telegramChannel(config, stateDir, send);
+  const ref = await channel.open('g1', undefined, 'Approve?');
+  assert.equal((await channel.read(ref)).closed, false);
+  const start = performance.now();
+  api.press(Number(ref), ids.owner, 0);
+  api.press(Number(ref), ids.owner, 1);
+  events.emit('tap');
+  await poll;
+  assert.ok(performance.now() - start < 2000);
+  assert.deepEqual(toasts, ['Tap received', 'Tap received']);
+  assert.deepEqual(api.calls, ['sendMessage', 'getUpdates']);
+  events.emit('release');
+  const next = telegramChannel(config, stateDir, send);
+  assert.equal((await next.read(ref)).choice, 'Accept');
+  await listenOnce(config, stateDir, api.send);
+  const queue = JSON.parse(
+    await readFile(join(stateDir, 'updates.json'), 'utf8')
+  );
+  assert.deepEqual(queue, { offset: 3, pending: [] });
+});
+
+test('the listener resumes the old offset and preserves multiple batches until sync', async (t) => {
+  const stateDir = await dir(t);
+  const h = telegramHarness(stateDir);
+  const channel = h.channel();
+  const first = await channel.open('g1', undefined, 'First?');
+  const second = await channel.open('g2', undefined, 'Second?');
+  const file = join(stateDir, 'state.json');
+  const previous = JSON.parse(await readFile(file, 'utf8'));
+  await writeFile(file, JSON.stringify({ ...previous, offset: 2 }));
+  h.api.press(Number(first), ids.owner, 1); // Already consumed by the old reader.
+  h.api.press(Number(first), ids.owner, 0);
+  await h.beforeSync();
+  h.api.reply(Number(second), ids.owner, 'Later');
+  await h.beforeSync();
+  assert.equal(
+    h.api.calls.filter((m) => m === 'answerCallbackQuery').length,
+    1
+  );
+  assert.equal((await channel.read(first)).choice, 'Accept');
+  assert.deepEqual((await channel.read(second)).replies, [
+    { sender: chat, text: 'Later' }
+  ]);
+  assert.equal(
+    (await stat(join(stateDir, 'updates.json'))).mode & 0o777,
+    0o600
+  );
 });
