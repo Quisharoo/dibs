@@ -41,6 +41,10 @@
   not in a shared checkout: nothing keeps one current, and agents have read code
   a hundred lines out of date. A SessionStart hook says when `main` here is
   behind.
+- Put a fact where an agent using Dibs meets it (tool or field description,
+  `--help`, served conventions, the error message), not in a docs page; docs
+  keep bootstrap and generated reference only
+  ([decision 0009](docs/decisions/0009-docs-bootstrap-only.md)).
 - Run `npm run setup` and `npm run all` before handoff. The aggregate check
   includes the secret scan and hub tests.
 

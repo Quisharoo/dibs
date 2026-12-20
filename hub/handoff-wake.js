@@ -66,6 +66,33 @@ export function configSchema() {
   return z.toJSONSchema(config, { io: 'input' });
 }
 
+/**
+ * Says what is wrong with handoff-wake.json and what each field means, so an
+ * agent can fix it from the error alone.
+ *
+ * @param {string} file
+ * @param {z.ZodError} error
+ */
+export function configError(file, error) {
+  const schema = /** @type {any} */ (configSchema());
+  const fields = [];
+  for (const variant of schema.properties.targets.items.anyOf) {
+    const required = new Set(variant.required ?? []);
+    for (const [name, field] of Object.entries(variant.properties))
+      fields.push(
+        `  ${variant.description}: ${name}${required.has(name) ? '' : ' (optional)'}: ${field.description}`
+      );
+  }
+  return [
+    `${file} is invalid:`,
+    ...error.issues.map(
+      (issue) => `  ${issue.path.join('.') || '(top level)'}: ${issue.message}`
+    ),
+    `Expected {"targets": [...]}; ${schema.properties.targets.description} Fields:`,
+    ...fields
+  ].join('\n');
+}
+
 const issues = z.object({
   has_more: z.boolean(),
   items: z.array(
@@ -130,7 +157,12 @@ export async function handoffWake({
     console.error('Handoff wake requires handoff-wake.json in %s', directory);
     return 0;
   }
-  const { targets } = config.parse(raw);
+  const parsed = config.safeParse(raw);
+  if (!parsed.success)
+    throw new Error(
+      configError(join(directory, 'handoff-wake.json'), parsed.error)
+    );
+  const { targets } = parsed.data;
   const token = (
     await readFile(join(directory, 'gateway-token'), 'utf8')
   ).trim();

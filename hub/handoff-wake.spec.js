@@ -127,7 +127,17 @@ test('rejects a non-https webhook', async (t) => {
       targets: [{ label: 'handoff-grokbot', url: 'http://bot.test/wake' }]
     })
   );
-  await assert.rejects(handoffWake({ directory, stateFile, send: fetch }));
+  await assert.rejects(
+    handoffWake({ directory, stateFile, send: fetch }),
+    (error) => {
+      const message = /** @type {Error} */ (error).message;
+      // The error alone is enough to fix the file: where, what, and each field.
+      assert.match(message, /handoff-wake\.json is invalid/);
+      assert.match(message, /targets\.0\.url/);
+      assert.match(message, /bearer \(optional\): Key sent as/);
+      return true;
+    }
+  );
 });
 
 test('a channel target notifies once, resends after an hour, retries a failure', async (t) => {
