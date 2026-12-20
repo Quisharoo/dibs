@@ -503,8 +503,14 @@ test('refuses registration for a redirect outside the operator allowlist', async
  * @param {boolean} [with_resource]
  * @param {string} [resource]
  * @param {(url:string,code:string)=>Promise<void>} [approve]
+ * @param {string} [cookie]
  */
-async function authorize(with_resource = true, resource = RESOURCE, approve) {
+async function authorize(
+  with_resource = true,
+  resource = RESOURCE,
+  approve,
+  cookie = ''
+) {
   const proof = randomBytes(32).toString('base64url');
   const response = await fetch(public_base + '/auth/oauth2/register', {
     method: 'POST',
@@ -532,7 +538,7 @@ async function authorize(with_resource = true, resource = RESOURCE, approve) {
   }
   const first = await fetch(public_base + '/auth/oauth2/authorize?' + query, {
     redirect: 'manual',
-    headers: { Accept: 'text/html' }
+    headers: { Accept: 'text/html', Cookie: cookie }
   });
   assert([302, 303].includes(first.status), await first.clone().text());
   let redirect = new URL(first.headers.get('location') ?? '', ORIGIN);
@@ -542,7 +548,7 @@ async function authorize(with_resource = true, resource = RESOURCE, approve) {
   const login = await fetch(public_base + redirect.pathname, {
     method: 'POST',
     redirect: 'manual',
-    headers: { Origin: ORIGIN, Accept: 'text/html' },
+    headers: { Origin: ORIGIN, Accept: 'text/html', Cookie: cookie },
     body: new URLSearchParams({ oauth_query: redirect.search.slice(1) })
   });
   let session;
@@ -558,7 +564,7 @@ async function authorize(with_resource = true, resource = RESOURCE, approve) {
       fetch(endpoint, {
         method: 'POST',
         redirect: 'manual',
-        headers: { Origin: ORIGIN, Accept: 'text/html' },
+        headers: { Origin: ORIGIN, Accept: 'text/html', Cookie: cookie },
         body: new URLSearchParams({ oauth_query, proof: key })
       });
     assert.equal((await finish('wrong')).status, 410);
@@ -653,19 +659,28 @@ async function authorize(with_resource = true, resource = RESOURCE, approve) {
   assert.equal(assertInlineAllowed(consentPage, consentPolicy).length, 0);
   assert.match(consentPage, /name="accept" value="true">Allow</);
   assert.match(consentPage, /name="accept" value="false">Deny</);
-  const consent = await fetch(public_base + redirect.pathname, {
-    method: 'POST',
-    redirect: 'manual',
-    headers: { Origin: ORIGIN, Cookie: session, Accept: 'text/html' },
-    body: new URLSearchParams({
-      oauth_query: redirect.search.slice(1),
-      accept: 'true'
-    })
-  });
+  const accept = (browserSession = session) =>
+    fetch(public_base + redirect.pathname, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { Origin: ORIGIN, Cookie: browserSession, Accept: 'text/html' },
+      body: new URLSearchParams({
+        oauth_query: redirect.search.slice(1),
+        accept: 'true'
+      })
+    });
+  if (cookie) {
+    // Another tab can leave the first client's session active at consent.
+    const stale = await accept(cookie);
+    assert.equal(stale.status, 403);
+    assert.equal(stale.headers.has('location'), false);
+  }
+  const consent = await accept();
   assert([302, 303].includes(consent.status), await consent.clone().text());
   return {
     redirect: new URL(consent.headers.get('location') ?? ''),
     client_id,
+    session,
     proof
   };
 }
@@ -911,15 +926,17 @@ function mockGithubExchange(t) {
   });
 }
 
-for (const mode of ['household', 'read', 'parallel']) {
+for (const mode of ['household', 'read', 'parallel', 'reconnect']) {
   const unified = mode !== 'household';
   const parallel = mode === 'parallel';
   test(
-    parallel
-      ? 'twenty agents share an approved connector with distinct work holders until revocation'
-      : unified
-        ? 'one Dibs approval scopes and revokes tools across spaces'
-        : 'private approval binds a single-use browser proof to the selected household tools',
+    mode === 'reconnect'
+      ? 'a new OAuth client cannot consent with the previous login session and can discover tools with fresh approval'
+      : parallel
+        ? 'twenty agents share an approved connector with distinct work holders until revocation'
+        : unified
+          ? 'one Dibs approval scopes and revokes tools across spaces'
+          : 'private approval binds a single-use browser proof to the selected household tools',
     async (t) => {
       const resource = unified ? RESOURCE : HOME;
       const path = new URL(resource).pathname;
@@ -957,7 +974,11 @@ for (const mode of ['household', 'read', 'parallel']) {
         await rm(directory, { recursive: true, force: true });
       });
       public_base = (await listen(t, app)).base;
-      const flow = await authorize(true, resource, async (url, code) => {
+      /**
+       * @param {string} url
+       * @param {string} code
+       */
+      const approve = async (url, code) => {
         const send = (method = 'GET') =>
           new Promise((resolve, reject) => {
             request(
@@ -999,7 +1020,50 @@ for (const mode of ['household', 'read', 'parallel']) {
         assert.match(approved.body, /<h1>Access approved<\/h1>/);
         assert.match(approved.body, /Go back to the app that asked/);
         assert.equal((await send('POST')).status, 410);
-      });
+      };
+      const flow = await authorize(true, resource, approve);
+      if (mode === 'reconnect') {
+        assert(flow.session);
+        const second = await authorize(true, resource, approve, flow.session);
+        assert.notEqual(second.client_id, flow.client_id);
+        const issued = await exchange(second, { resource });
+        assert.equal(issued.status, 200);
+        const { access_token } = await issued.json();
+        const init = await callMcp(
+          access_token,
+          {
+            method: 'initialize',
+            params: {
+              protocolVersion: '2025-03-26',
+              capabilities: {},
+              clientInfo: { name: 'test', version: '1' }
+            }
+          },
+          path
+        );
+        assert.equal((await init.json()).result.serverInfo.name, 'Dibs');
+        const discovery = await callMcp(
+          access_token,
+          { method: 'tools/list' },
+          path
+        );
+        assert.equal(discovery.status, 200);
+        assert(
+          (await discovery.json()).result.tools.some(
+            /** @param {{name:string}} tool */ (tool) =>
+              tool.name === 'list_spaces'
+          )
+        );
+        const spaces = await callMcp(
+          access_token,
+          {
+            method: 'tools/call',
+            params: { name: 'list_spaces', arguments: {} }
+          },
+          path
+        );
+        assert.match((await spaces.json()).result.content[0].text, /work/);
+      }
       const token = await exchange(flow, { resource });
       assert.equal(token.status, 200, await token.clone().text());
       const { access_token } = await token.json();
