@@ -715,6 +715,27 @@ class AutoMerge(unittest.TestCase):
         self.assertEqual(writes, [{"expected_head_sha": "next"}])
         self.assertEqual(armed, [])
 
+    @patch.object(sync, "HUB_REPOSITORY", "o/r")
+    def test_a_failed_codex_review_gives_up_the_turn(self):
+        # dibs#340: Codex found problems, the armed PR kept its turn, and every
+        # merge to main updated its branch while the rest of the queue waited.
+        failed = pr(number=1, baseRefName="main", mergeStateStatus="BEHIND", headRefOid="bad",
+                    autoMergeRequest={"mergeMethod": "SQUASH"},
+                    statusCheckRollup=[check("validation", "SUCCESS"), {"context": "codex-review", "state": "FAILURE"}])
+        ready = pr(number=2, baseRefName="main", mergeStateStatus="CLEAN", headRefOid="good", autoMergeRequest=None,
+                   statusCheckRollup=[check("validation", "SUCCESS"), {"context": "codex-review", "state": "SUCCESS"}])
+        _, writes, armed, arm = self.gh([failed, ready], strict=True)
+        with arm:
+            sync.auto_merge("o/r", True)
+        self.assertEqual((writes, armed), ([], [2]))
+
+    def test_a_failed_review_of_an_earlier_head_asks_again_once(self):
+        pr = {"number": 7, "headRefOid": "new", "baseRefName": "main", "author": {"login": sync.AUTO_MERGE_AUTHOR}}
+        _, writes, _, _ = self.gh([pr], review="failed", reviewed="old")
+        sync.review_status("o/r", True)
+        self.assertEqual(len([w for w in writes if "body" in w]), 1)
+        self.assertEqual([w["state"] for w in writes if "state" in w], ["pending"])
+
     def test_only_the_owner_account_is_listed(self):
         seen, writes, armed, arm = self.gh([])
         with arm:
@@ -739,6 +760,7 @@ class AutoMerge(unittest.TestCase):
                 ("completed", [], False, "success"),
                 (None, [], False, "pending"),
                 ("in_progress", [], False, "pending"),
+                ("failed", [], False, "failure"),  # dibs#340: findings are a verdict, not a wait
                 ("completed", [(codex, False)], False, "failure"),
                 ("completed", [(codex, True), ("someone", False)], False, "success"),
                 ("completed", [], True, "failure")]:

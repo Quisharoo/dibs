@@ -11,6 +11,12 @@ what counts as the public interface.
 
 ## Unreleased
 
+### Fixed
+
+- ops-sync reports a Codex review with findings as a failed `codex-review`
+  instead of an unfinished one, so that PR gives up its landing turn rather
+  than holding the queue and being updated on every merge.
+
 ### Added
 
 - The owner page offers **Connect a workspace** on OAuth-enabled hubs. Agents

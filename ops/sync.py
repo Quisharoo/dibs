@@ -706,8 +706,14 @@ def review_blockers(repo, number, head, base="main", apply=False):
     # A receipt for another commit cannot override a failed review of
     # this head, or a failed review of the proposed source itself.
     same_review = receipt and reviewed.startswith(receipt)
-    if review.get("status") != "completed" and (not receipt or same_review or reviewed == head):
+    status = review.get("status")
+    if status not in ("completed", "failed") and (not receipt or same_review or reviewed == head):
         return ["Codex review has not finished. Auto-merge waits for review."], None
+    if status == "failed":
+        # Codex finished and found problems. Reporting that as "not finished"
+        # held dibs#340's landing turn for good. A later head is asked again;
+        # a failed review never carries across a rebase.
+        return ([FAILED_REVIEW] if reviewed == head else [STALE_REVIEW]), None
     if reviewed == head:
         return thread_blockers(repo, number), None
     if receipt:
@@ -742,6 +748,7 @@ def thread_blockers(repo, number, settled=None, apply=False):
 
 REVIEW_CHECK = "codex-review"
 STALE_REVIEW = "Codex reviewed an earlier diff. Waiting for review of this head."
+FAILED_REVIEW = "Codex found problems in this head. Fix them and push; ops-sync asks again."
 # Marks ops-sync's own review request, so each head is asked about once.
 REVIEW_REQUEST = "<!-- ops-sync:review-request {sha} -->"
 
@@ -940,6 +947,10 @@ def auto_merge(repo, apply):
         if pr["isDraft"] or (hub and pr["baseRefName"] != "main"):
             continue
         if hub and (pr["mergeStateStatus"] == "DIRTY" or pr["reviewDecision"] == "CHANGES_REQUESTED"):
+            continue
+        if hub and check_results(pr, {REVIEW_CHECK}).get(REVIEW_CHECK) in PR_FAILED:
+            # Updating the branch cannot fix Codex's findings; it would only
+            # hold the turn and buy a fresh paid review each time main moves.
             continue
         if hub and pr["mergeStateStatus"] == "BEHIND":
             # Already armed PRs also need a fresh head to trigger checks again.
