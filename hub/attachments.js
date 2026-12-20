@@ -1,0 +1,257 @@
+import {
+  DeleteObjectCommand,
+  GetObjectCommand,
+  HeadObjectCommand,
+  ListObjectsV2Command,
+  PutObjectCommand,
+  S3Client
+} from '@aws-sdk/client-s3';
+import { createPresignedPost } from '@aws-sdk/s3-presigned-post';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { z } from 'zod';
+
+const maxBytes = 32 * 1024 * 1024;
+const ttl = 300;
+const digest = z.string().regex(/^[a-f0-9]{64}$/);
+const filename = z
+  .string()
+  .min(1)
+  .max(180)
+  .refine(
+    (name) =>
+      name !== '.' &&
+      name !== '..' &&
+      !/[\\/]/.test(name) &&
+      !/[\p{Cc}\p{Cf}]/u.test(name),
+    'Use a plain filename.'
+  );
+const media_type = z
+  .string()
+  .max(120)
+  .regex(/^[a-z0-9.+_-]+\/[a-z0-9.+_-]+$/i);
+const details = z.strictObject({
+  filename,
+  media_type,
+  size: z.number().int().min(1).max(maxBytes),
+  sha256: digest
+});
+const record = details.extend({
+  id: z.string(),
+  attachment_id: digest,
+  uploader: z.string(),
+  created_at: z.iso.datetime()
+});
+const settings = z.strictObject({
+  endpoint: z.url({ protocol: /^https$/ }),
+  region: z.string().min(1),
+  bucket: z.string().regex(/^[a-z0-9.-]{3,63}$/),
+  credentials: z.strictObject({
+    accessKeyId: z.string().min(1),
+    secretAccessKey: z.string().min(1)
+  }),
+  fileHosts: z.array(z.hostname()).default([])
+});
+/** @param {string|Buffer} bytes */
+function hash(bytes) {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+export class AttachmentError extends Error {
+  /** @param {number} status @param {string} message */
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+/** @param {string} directory @param {string} project */
+export async function loadAttachments(directory, project) {
+  const raw = await readFile(join(directory, 'attachments.json'), 'utf8').catch(
+    (error) => {
+      if (error.code !== 'ENOENT') throw error;
+    }
+  );
+  if (raw === undefined) return;
+  const parsed = settings.safeParse(JSON.parse(raw));
+  if (!parsed.success) throw new Error('Invalid attachments.json');
+  const { bucket, fileHosts, ...options } = parsed.data;
+  return attachmentStore(
+    new S3Client({ ...options, forcePathStyle: true }),
+    bucket,
+    project,
+    fileHosts
+  );
+}
+
+/** @param {unknown} error @param {number} status */
+function hasStatus(error, status) {
+  return (
+    /** @type {{ $metadata?:{httpStatusCode?:number}}} */ (error)?.$metadata
+      ?.httpStatusCode === status
+  );
+}
+
+/** @param {AsyncIterable<Uint8Array>} stream */
+async function bounded(stream) {
+  let size = 0;
+  const parts = [];
+  for await (const chunk of stream) {
+    size += chunk.length;
+    if (size > maxBytes)
+      throw new AttachmentError(400, 'Attachment exceeds 32 MiB.');
+    parts.push(chunk);
+  }
+  return Buffer.concat(parts);
+}
+
+/** @param {S3Client} client @param {string} Bucket @param {string} project @param {string[]} [fileHosts] */
+export function attachmentStore(client, Bucket, project, fileHosts = []) {
+  /** @param {string} id */
+  const prefix = (id) => 'v1/' + project + '/' + hash(id) + '/';
+  /** @param {string} id @param {string} attachment_id */
+  async function head(id, attachment_id) {
+    try {
+      const result = await client.send(
+        new HeadObjectCommand({ Bucket, Key: prefix(id) + attachment_id })
+      );
+      const data = record.parse(
+        JSON.parse(
+          Buffer.from(result.Metadata?.record ?? '', 'base64url').toString()
+        )
+      );
+      if (
+        data.id !== id ||
+        data.attachment_id !== attachment_id ||
+        data.size !== result.ContentLength
+      )
+        throw new Error('Invalid attachment record');
+      return data;
+    } catch (error) {
+      if (!hasStatus(error, 404)) throw error;
+    }
+  }
+  /** @param {string} id @param {string} actor @param {z.infer<typeof details>} info @param {boolean} complete @param {Buffer} [bytes] */
+  async function attach(id, actor, info, complete, bytes) {
+    const attachment_id = hash(
+      JSON.stringify([
+        actor,
+        info.filename,
+        info.media_type,
+        info.sha256,
+        info.size
+      ])
+    );
+    const Key = prefix(id) + attachment_id;
+    const stage = 'pending/' + Key;
+    const existing = await head(id, attachment_id);
+    if (existing) return existing;
+    if (!bytes) {
+      if (!complete)
+        return {
+          upload: await createPresignedPost(client, {
+            Bucket,
+            Key: stage,
+            Expires: ttl,
+            Conditions: [['content-length-range', info.size, info.size]]
+          })
+        };
+      try {
+        const { Body } = await client.send(
+          new GetObjectCommand({ Bucket, Key: stage })
+        );
+        if (!Body) throw new Error();
+        bytes = await bounded(Body);
+      } catch (error) {
+        if (hasStatus(error, 404))
+          throw new AttachmentError(404, 'Upload missing. Start attach again.');
+        throw error;
+      }
+    }
+    if (bytes.length !== info.size || hash(bytes) !== info.sha256)
+      throw new AttachmentError(400, 'Size or SHA-256 mismatch.');
+    const data = {
+      ...info,
+      id,
+      attachment_id,
+      uploader: actor,
+      created_at: new Date().toISOString()
+    };
+    // Publish metadata and the verified bytes in one conditional write. A
+    // concurrent repeat reads the winner's timestamp. No copy from a mutable key.
+    try {
+      await client.send(
+        new PutObjectCommand({
+          Bucket,
+          Key,
+          Body: bytes,
+          IfNoneMatch: '*',
+          ContentType: 'application/octet-stream',
+          ContentDisposition: 'attachment',
+          CacheControl: 'private, no-store',
+          ChecksumSHA256: Buffer.from(info.sha256, 'hex').toString('base64'),
+          Metadata: {
+            record: Buffer.from(JSON.stringify(data)).toString('base64url')
+          }
+        })
+      );
+    } catch (error) {
+      if (!hasStatus(error, 412)) throw error;
+      const winner = await head(id, attachment_id);
+      if (!winner) throw error;
+      return winner;
+    }
+    if (complete)
+      await client
+        .send(new DeleteObjectCommand({ Bucket, Key: stage }))
+        .catch(() => {
+          /* Lifecycle expires abandoned staging objects. */
+        });
+    return data;
+  }
+  return {
+    attach,
+    fileHosts,
+    /** @param {string} id @param {number} limit @param {string} [cursor] */
+    async list(id, limit, cursor) {
+      const Prefix = prefix(id);
+      const page = await client.send(
+        new ListObjectsV2Command({
+          Bucket,
+          Prefix,
+          MaxKeys: limit,
+          StartAfter: cursor ? Prefix + cursor : undefined
+        })
+      );
+      const items = await Promise.all(
+        (page.Contents ?? []).map(async (entry) => {
+          const item = await head(
+            id,
+            digest.parse(entry.Key?.slice(Prefix.length))
+          );
+          if (!item) throw new Error('Attachment changed during listing');
+          return item;
+        })
+      );
+      return {
+        items,
+        cursor: page.IsTruncated ? items.at(-1)?.attachment_id : undefined
+      };
+    },
+    /** @param {string} id @param {string} attachment_id */
+    async get(id, attachment_id) {
+      const attachment = await head(id, attachment_id);
+      if (!attachment) throw new AttachmentError(404, 'Attachment not found.');
+      return {
+        attachment,
+        download_url: await getSignedUrl(
+          client,
+          new GetObjectCommand({ Bucket, Key: prefix(id) + attachment_id }),
+          { expiresIn: ttl }
+        )
+      };
+    }
+  };
+}
