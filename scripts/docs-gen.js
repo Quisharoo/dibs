@@ -2,7 +2,6 @@ import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
-import * as prettier from 'prettier';
 
 // Every fact has one owner. Reference blocks in the docs are copies of facts
 // the code owns, so this script writes them from that code, between
@@ -208,6 +207,9 @@ export async function generate(root, { check = false } = {}) {
     // Resolve it as if the file lived in this checkout, so a copy elsewhere
     // (the spec's) formats the same way.
     const own = fileURLToPath(new URL(relative(root, file), REPO));
+    // Imported here, not at the top: deploy runs hub specs that read this
+    // module's generators with dev dependencies omitted, and prettier is one.
+    const prettier = await import('prettier');
     const config = (await prettier.resolveConfig(own)) ?? {};
     const expected = await prettier.format(spliced, {
       ...config,
