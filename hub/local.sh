@@ -125,12 +125,13 @@ placeholder_client() {
 
 configure_client() {
   project=$(jq -er '.project_id | strings | select(length > 0)' "$work/workspace/.beads/metadata.json")
-  node "$hub/local-client.js" "$work" "$name" "$project" "http://127.0.0.1:$gateway_port"
+  node --disable-warning=ExperimentalWarning "$hub/local-client.js" "$work" "$name" "$project" "http://127.0.0.1:$gateway_port"
   (
     cd "$work/client"
     stage=$(mktemp .bdh.XXXXXXXX)
     {
       client_header
+      printf 'export DIBS_LOCAL_LAUNCHER=%s\n' "$$"
       printf 'export BEADS_DIR=%q BEADS_HUB_MACHINE=%q BEADS_HUB_PROJECT=%q\n' "$work/client/.beads" "$name" "$project"
       printf 'export BEADS_HUB_URL=http://127.0.0.1:%s BEADS_HUB_TOKEN_FILE=%q\n' "$gateway_port" "$work/client/token"
       cat <<'WRAPPER'
@@ -200,7 +201,7 @@ start_local() {
   wait_port core "$core_port" "$work/core.log"
 
   step 'starting the gateway'
-  node "$hub/local-gateway.js" "$work/config" "$project" "$gateway_port" \
+  node --disable-warning=ExperimentalWarning "$hub/local-gateway.js" "$work/config" "$project" "$gateway_port" \
     "http://127.0.0.1:$core_port" > "$work/gateway.log" 2>&1 &
   wait_port gateway "$gateway_port" "$work/gateway.log"
 

@@ -153,8 +153,11 @@ then run `npm ci --prefix hub --ignore-scripts` and
 ```bash
 bin="$HOME/dibs-bin"
 bash scripts/setup-local.sh "$bin" &&
-  bash hub/local.sh "$HOME/dibs-state" "$bin/core/bd" "$bin/bd" "$bin/dolt"
+  bash hub/local.sh "${DIBS_STATE:-$HOME/dibs-state}" "$bin/core/bd" "$bin/bd" "$bin/dolt"
 ```
+
+To keep the state elsewhere, `export DIBS_STATE=<dir>` (not under `/tmp`) in
+each terminal first; every snippet below reads it.
 
 The launcher prints each startup step. Wait for `Local hub ready`, then in
 another terminal choose the [two-agent demo](#two-agents-on-one-trial-hub) or
@@ -162,9 +165,12 @@ create a solo task below. Keep the state directory under your home directory:
 Beads refuses a workspace under `/tmp`. The older `client/bdh` name still works.
 
 ```bash
-dibs() { "$HOME/dibs-state/client/dibs" "$@"; }
-dibs create "Try Dibs" -d "My first local task"
+dibs() { "${DIBS_STATE:-$HOME/dibs-state}/client/dibs" "$@"; }
+task=$(dibs create "Try Dibs" -d "My first local task" --silent)
 dibs ready
+dibs update "$task" --claim
+dibs close "$task" --reason "Local trial works"
+dibs show "$task"
 ```
 
 Before startup finishes, the client only reports the current step. Tool notes
@@ -178,6 +184,21 @@ the database, project, logs and credentials. Stop with Ctrl-C and repeat the
 launcher command with the same directory to resume. Keep the checkout and
 binaries in place for the generated wrapper.
 
+To discard the trial, stop the launcher with Ctrl-C first. The downloaded
+binaries take about 341 MB on macOS, plus separate state that grows with use.
+Check the paths and sizes below. Only remove directories dedicated to this
+trial. Deleting the state permanently removes its tasks and credentials.
+Substitute your own paths if you changed them.
+
+```bash
+du -sh "$HOME/dibs-bin" "${DIBS_STATE:-$HOME/dibs-state}"
+rm -ri -- "$HOME/dibs-bin" "${DIBS_STATE:-$HOME/dibs-state}"
+```
+
+Close the trial terminals to forget the shell function and session variables. If
+you cloned the repository just for this trial, you can also remove that clone,
+including the installed `hub/node_modules`, after saving any work.
+
 ## Two agents on one trial hub
 
 Each agent session has its own holder ID, so two sessions on one machine compete
@@ -188,7 +209,7 @@ own.
 Terminal A creates two tasks and claims the first:
 
 ```bash
-dibs() { "$HOME/dibs-state/client/dibs" "$@"; }
+dibs() { "${DIBS_STATE:-$HOME/dibs-state}/client/dibs" "$@"; }
 export BEADS_CALLER_SESSION=a
 one=$(dibs create "Task one" -d demo --acceptance "closed" --silent)
 two=$(dibs create "Task two" -d demo --acceptance "closed" --silent)
@@ -200,7 +221,7 @@ Terminal B tries the same task, then takes the other one. Paste the two IDs from
 terminal A:
 
 ```bash
-dibs() { "$HOME/dibs-state/client/dibs" "$@"; }
+dibs() { "${DIBS_STATE:-$HOME/dibs-state}/client/dibs" "$@"; }
 export BEADS_CALLER_SESSION=b
 one='paste first ID here' two='paste second ID here'
 dibs update "$one" --claim # refused: "<id> is held by <holder>..."
@@ -215,6 +236,9 @@ Run `dibs show "$one"`. The assignee has a generated suffix. Under
 ```bash
 dibs show "$one" --json | jq '.[0] | {session: .metadata.claimed_via.session, holderMatches: (.assignee == .metadata.claimed_via.holder)}'
 ```
+
+To finish, run `dibs close "$one" --reason "Demo complete"` in terminal A and
+`dibs close "$two" --reason "Demo complete"` in terminal B.
 
 With Compose, run each command as
 `docker compose exec -e BEADS_CALLER_SESSION=a hub dibs …` (or `=b`), since each
