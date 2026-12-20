@@ -194,10 +194,7 @@ export function refusal(policy, operation, body, machine) {
         !issue.acceptance_criteria.trim()
     )
   )
-    return (
-      'This hub requires acceptance criteria on every new issue. Add a done-when: ' +
-      'dibs create ... --acceptance "<done when>", or acceptance_criteria in the request.'
-    );
+    return ACCEPTANCE_RULE;
   const projects = policy.projects;
   if (
     projects &&
@@ -214,6 +211,26 @@ export function refusal(policy, operation, body, machine) {
       "For example dibs create ... -l app,repo:myapp, or -l personal for the owner's own tasks."
     );
   return undefined;
+}
+
+/** What a create without a done-when is refused with, and what guidance quotes. */
+export const ACCEPTANCE_RULE =
+  'This hub requires acceptance criteria on every new issue. Add a done-when: ' +
+  'dibs create ... --acceptance "<done when>", or acceptance_criteria in the request.';
+
+/**
+ * The create rules this policy enforces, in the words its refusals use. The
+ * conventions page and the create tool description quote these, so a hub
+ * tells agents only the rules its operator configured (hub-0fyi.54).
+ *
+ * @param {Pick<Policy, 'require_acceptance' | 'projects'>} policy
+ * @returns {string[]}
+ */
+export function createRules(policy) {
+  return [
+    ...(policy.require_acceptance ? [ACCEPTANCE_RULE] : []),
+    ...(policy.projects ? [projectLabelRule(policy.projects)] : [])
+  ];
 }
 
 /** @param {string[]} projects */

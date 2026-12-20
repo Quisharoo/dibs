@@ -34,7 +34,7 @@ import { installerProof } from './installer-proof.js';
 import { html, layout, styleHash } from './page.js';
 import { passkeyScript, passkeyScriptHash, passkeys } from './passkey.js';
 import { people, signIns } from './people.js';
-import { loadPolicy, projectLabelRule } from './policy.js';
+import { createRules, loadPolicy } from './policy.js';
 import { telegramPairing } from './telegram-pairing.js';
 import { ACTOR, workReadTools, workTools } from './tools.js';
 
@@ -315,12 +315,13 @@ export const NO_CONVENTIONS =
 const GATE_SECTION = '## Needing the owner';
 
 /**
- * Include the hub's project rule and the gate syntax from conventions.md.example.
+ * Include the create rules the hub's policy enforces, and the gate syntax from
+ * conventions.md.example.
  *
  * @param {string} directory
  */
 export async function defaultConventions(directory) {
-  const { projects } = await loadPolicy(join(directory, 'policy.json'));
+  const rules = createRules(await loadPolicy(join(directory, 'policy.json')));
   const example = await readFile(
     new URL('conventions.md.example', import.meta.url),
     'utf8'
@@ -333,8 +334,8 @@ export async function defaultConventions(directory) {
   const end = example.indexOf('\n## ', start + GATE_SECTION.length);
   return (
     NO_CONVENTIONS +
-    '\nEvery create needs `--acceptance "<done when>"`.\n\n' +
-    (projects ? projectLabelRule(projects) + '\n\n' : '') +
+    '\n' +
+    rules.map((rule) => rule + '\n\n').join('') +
     example.slice(start, end < 0 ? undefined : end + 1)
   );
 }
