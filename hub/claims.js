@@ -66,7 +66,8 @@ function client(directory, project, core, send) {
       body: body && JSON.stringify(body),
       headers: {
         Authorization: 'Bearer ' + token,
-        'Bd-Project-Id': project,
+        // Core serves one project; the scheduled job need not name it.
+        ...(project ? { 'Bd-Project-Id': project } : {}),
         'Content-Type': 'application/json'
       },
       redirect: 'error',
@@ -152,6 +153,7 @@ export async function heldClaims(
  * @param {{id: string, holder: string, updated: string, reason?: string}} choice
  * @param {string} [core]
  * @param {typeof fetch} [send]
+ * @param {string} [by] - Who released it, for the bead's note.
  * @returns {Promise<'released'|'moved'|'missing'>}
  */
 export async function releaseClaim(
@@ -159,7 +161,8 @@ export async function releaseClaim(
   project,
   choice,
   core = 'http://127.0.0.1:18131',
-  send = fetch
+  send = fetch,
+  by = 'owner via /admin'
 ) {
   const { id, holder, updated } = choice;
   if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(id) || !holder.trim() || !updated)
@@ -190,7 +193,7 @@ export async function releaseClaim(
       patch: {
         assignee: '',
         status: 'open',
-        append_notes: `Released ${holder}'s claim (owner via /admin): ${reason}`
+        append_notes: `Released ${holder}'s claim (${by}): ${reason}`
       }
     },
     'PATCH'
