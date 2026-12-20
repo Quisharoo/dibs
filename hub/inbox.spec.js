@@ -8,6 +8,7 @@ import { inboxApprovers } from './inbox-approvers.js';
 import { channelContract } from './inbox-contract.js';
 import { githubChannel } from './inbox-github.js';
 import { syncInbox } from './inbox.js';
+import { people, signIns } from './people.js';
 
 /**
  * A channel with buttons, kept in memory: the shape a chat adapter takes.
@@ -324,4 +325,106 @@ test('a successful read resets posting failures and a failed notice retries', as
     await assert.rejects(sync(), AggregateError);
     assert.equal(attempts, expected);
   }
+});
+
+test('named votes survive separate inbox runs and require matching answers from distinct allowed people', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'named-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, 'people.json');
+  const config = {
+    owner: { name: 'alex', github: 'First' },
+    members: [
+      { name: 'sam', github: 'Second', tailscale: 'second@example.test' }
+    ],
+    approvals_required: 2
+  };
+  await writeFile(file, JSON.stringify(config));
+  const h = memoryHarness('First');
+  const channel = {
+    ...h.channel(),
+    name: 'github',
+    approvers: inboxApprovers('First', 'First,Second,Third')
+  };
+  /** @type {string[]} */
+  const answers = [];
+  const run = () =>
+    syncInbox({
+      channels: [channel],
+      stateFile: join(directory, 'state'),
+      team: people(directory),
+      open: [{ id: 'hub-test', description: 'Proceed?' }],
+      resolve: async (id, reason) => {
+        answers.push(reason);
+      }
+    });
+  await run();
+  h.close('1', 'Third');
+  await run();
+  h.close('2', 'FIRST');
+  await run();
+  h.close('3', 'first');
+  await run();
+  h.close('4', 'Second', { declined: true });
+  await run();
+  assert.equal(answers.length, 0);
+  h.close('5', 'first', { declined: true });
+  await run();
+  assert.equal(answers.length, 1);
+  assert.match(answers[0], /Declined.*answered by sam and alex/);
+  assert.equal(
+    signIns(people(directory), { owner: 'first@example.test' }).get(
+      'second@example.test'
+    ),
+    'sam'
+  );
+  assert.throws(
+    () => signIns(people(directory), { owner: 'second@example.test' }),
+    /distinct/
+  );
+  config.members[0].github = 'FIRST';
+  await writeFile(file, JSON.stringify(config));
+  assert.throws(() => people(directory), /Duplicate channel/);
+});
+
+test('named approvals default to one and never apply to a changed question', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'named-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await writeFile(
+    join(directory, 'people.json'),
+    JSON.stringify({
+      owner: { name: 'alex', github: 'First' },
+      members: [{ name: 'sam', github: 'Second' }]
+    })
+  );
+  const h = memoryHarness('First');
+  const channel = {
+    ...h.channel(),
+    name: 'github',
+    approvers: inboxApprovers('First', 'First,Second')
+  };
+  const gate = { id: 'hub-test', description: 'Original' };
+  /** @type {string[]} */
+  const answers = [];
+  const run = () =>
+    syncInbox({
+      channels: [channel],
+      stateFile: join(directory, 'state'),
+      team: people(directory),
+      open: [gate],
+      resolve: async (id, reason) => {
+        answers.push(reason);
+      }
+    });
+  await run();
+  h.close('1', 'First');
+  gate.description = 'Replacement';
+  await run();
+  assert.deepEqual(answers, []);
+  h.reply('2', 'Second', 'Proceed tomorrow');
+  h.reply('2', 'First', 'Do something else');
+  h.close('2', 'Second');
+  await run();
+  assert.deepEqual(answers, [
+    'Owner answered: Proceed tomorrow (answered by sam)'
+  ]);
 });

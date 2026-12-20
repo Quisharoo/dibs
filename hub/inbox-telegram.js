@@ -354,12 +354,12 @@ export function telegramChannel(config, stateDir, send = fetch) {
   return {
     name: 'telegram',
     approvers: { allows: (id) => id !== undefined && config.approvers.has(id) },
-    async open(id, ask, legacy) {
+    async open(id, ask, legacy, prompt = '') {
       const { text, choices } = renderTelegram(id, ask, legacy);
       const sent = z.object({ message_id: z.number() }).parse(
         await bot('sendMessage', {
           chat_id: config.chat,
-          text,
+          text: prompt + text,
           reply_markup: {
             inline_keyboard: choices.map((label, i) => [
               { text: label, callback_data: String(i) }

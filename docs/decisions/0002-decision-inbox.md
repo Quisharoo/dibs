@@ -15,11 +15,15 @@ Status: Accepted 2026-12-14 (owner, beads-hub#69, onemore#3215)
   and whose replies count. It logs unauthorized closures and reopens the gate on
   the channel. Every channel passes the same contract tests
   (`hub/inbox-contract.js`).
-- Any listed approver can close a decision. The last comment by a listed
-  approver or a picked option on a channel with buttons answers it. Without
-  either, closing as completed accepts the recommendation. An authorized answer
-  resolves the gate, appends the decision to the blocked beads and labels them
-  `dispatch`, so work resumes with no further message.
+- Hubs with [named approvers](../beads-hub.md#named-approvers) count only the
+  mapped closer's own answer and can require a second person to give the same
+  answer on a fresh post. Both identities must still be authorized at
+  resolution.
+- By default any listed approver can close a decision. The last comment by a
+  listed approver or a picked option on a channel with buttons answers it.
+  Without either, closing as completed accepts the recommendation. An authorized
+  answer resolves the gate, appends the decision to the blocked beads and labels
+  them `dispatch`, so work resumes with no further message.
 - A task with metadata `inbox_follow_up=external` already has an owner, such as
   a release train. Record only the issue link and closure time for that task.
   Its owner reads the current answer before acting, including comments added

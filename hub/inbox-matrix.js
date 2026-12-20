@@ -399,14 +399,14 @@ export function matrixChannel(config, stateDir, fetcher = fetch) {
   return {
     name: 'matrix',
     approvers: { allows: (id) => id !== undefined && config.approvers.has(id) },
-    async open(id, ask, legacy) {
+    async open(id, ask, legacy, prompt = '') {
       const { text, choices } = renderMatrix(id, ask, legacy);
       const before = await load();
       if (!before.since) {
         before.since = await start();
         await save(before);
       }
-      const ref = await post({ msgtype: 'm.text', body: text });
+      const ref = await post({ msgtype: 'm.text', body: prompt + text });
       const s = await load();
       s.messages[ref] = { choices, open: true };
       await save(s);
