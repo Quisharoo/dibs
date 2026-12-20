@@ -11,11 +11,12 @@ import { getMigrations } from 'better-auth/db/migration';
 import { createHash, randomBytes } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
-import { registerHousehold } from './household.js';
+import { decodeGrant, personal, registerSpaces } from './connector.js';
+import { householdTools, registerHousehold } from './household.js';
 import { bearerToken, clientAddress, createGatewayApp } from './http.js';
 import { serveMcp } from './mcp.js';
 import { html, layout, matchCode, styleHash } from './page.js';
-import { ACTOR, registerTools } from './tools.js';
+import { ACTOR, registerTools, workTools } from './tools.js';
 
 /**
  * @import { Request as ExpressRequest, Response as ExpressResponse } from 'express'
@@ -241,6 +242,7 @@ export async function createPublicApp(gateway, config) {
   ]);
   for (const space of config.custom ?? []) {
     if (!approval) throw new Error('Custom spaces require approval');
+    if (personal(space.tools)) continue;
     const url = origin + '/' + space.name + '/mcp';
     resources.push(url);
     names.set(url, space.name);
@@ -407,9 +409,12 @@ export async function createPublicApp(gateway, config) {
     const board = names.get(
       new URLSearchParams(query).get('resource') ?? resource
     );
+    const unified = approval && board === 'work';
     const consent =
       action === CONSENT && callback && allowed.has(callback)
-        ? `<dl class="kv"><dt>Board</dt><dd>${html(board ?? '')}</dd><dt>Returns to</dt><dd>${html(callback)}</dd></dl><p>It can read and update the ${html(board ?? '')} board.</p>`
+        ? unified
+          ? `<p>Use only the Dibs spaces and tools selected by the owner. Return to ${html(callback)}.</p>`
+          : `<dl class="kv"><dt>Board</dt><dd>${html(board ?? '')}</dd><dt>Returns to</dt><dd>${html(callback)}</dd></dl><p>It can read and update the ${html(board ?? '')} board.</p>`
         : '';
     const allowedOrigins = [...allowed]
       .map((uri) => new URL(uri).origin)
@@ -485,9 +490,9 @@ export async function createPublicApp(gateway, config) {
           .type('html')
           .send(
             layout({
-              title: `Approve ${space}`,
+              title: `Approve ${space === 'work' ? 'Dibs' : space}`,
               script: poll,
-              body: `<p class="over">Waiting for the owner</p><h1>Approve ${html(space)} access</h1>${matchCode(digest.slice(0, 12), 'The owner checks this code before approving.')}<ol class="steps"><li>${steps.open}</li><li>Select the request with this code, check the ${html(space)} tools and tap Approve. ${steps.here}, <a href="${html(grant.url)}" target="_blank" rel="noreferrer">open the approval page here</a>.</li></ol><div class="notice"><p id="status" role="status">Waiting for approval. This page checks automatically.</p></div><form method="post" data-digest="${digest}"><input type="hidden" name="oauth_query" value="${escapeAttribute(oauth_query)}"><input type="hidden" name="proof" value="${escapeAttribute(nonce)}"><div class="actions"><button class="block">Check now</button></div></form>`
+              body: `<p class="over">Waiting for the owner</p><h1>Approve ${html(space === 'work' ? 'Dibs' : space)} access</h1>${matchCode(digest.slice(0, 12), 'The owner checks this code before approving.')}<ol class="steps"><li>${steps.open}</li><li>Select the request with this code, check the ${html(space === 'work' ? 'Dibs' : space)} tools and tap Approve. ${steps.here}, <a href="${html(grant.url)}" target="_blank" rel="noreferrer">open the approval page here</a>.</li></ol><div class="notice"><p id="status" role="status">Waiting for approval. This page checks automatically.</p></div><form method="post" data-digest="${digest}"><input type="hidden" name="oauth_query" value="${escapeAttribute(oauth_query)}"><input type="hidden" name="proof" value="${escapeAttribute(nonce)}"><div class="actions"><button class="block">Check now</button></div></form>`
             })
           );
       }
@@ -681,6 +686,22 @@ export async function createPublicApp(gateway, config) {
       const actor = Object.hasOwn(config.labels, client_id)
         ? config.labels[client_id]
         : `oauth-${client_id}`;
+      if (path === '/mcp' && tools?.some((t) => t.includes('/'))) {
+        const grants = decodeGrant('work', tools);
+        const spaces = [
+          { name: 'work', gateway, tools: workTools },
+          ...(config.custom ?? [])
+        ];
+        if (config.household)
+          spaces.push({
+            name: 'household',
+            gateway: config.household,
+            tools: householdTools
+          });
+        return serveMcp(request, response, (server) =>
+          registerSpaces(server, spaces, approvedActor ?? actor, grants)
+        );
+      }
       await serveMcp(request, response, (server) =>
         register(
           server,
@@ -695,7 +716,13 @@ export async function createPublicApp(gateway, config) {
   if (config.household)
     mount('/household/mcp', config.household, registerHousehold);
   for (const space of config.custom ?? [])
-    mount('/' + space.name + '/mcp', space.gateway, registerTools, space.tools);
+    if (!personal(space.tools))
+      mount(
+        '/' + space.name + '/mcp',
+        space.gateway,
+        registerTools,
+        space.tools
+      );
   /** @type {import('./admin.js').OAuthAdmin} */
   const grants = {
     list: () =>
@@ -706,11 +733,10 @@ export async function createPublicApp(gateway, config) {
           kind: 'oauth',
           actor: String(row.actor),
           version: String(row.actor),
-          grants: {
-            [names.get(String(row.audience)) ?? 'inactive']: z
-              .array(z.string())
-              .parse(JSON.parse(String(row.tools)))
-          }
+          grants: decodeGrant(
+            names.get(String(row.audience)) ?? 'inactive',
+            z.array(z.string()).parse(JSON.parse(String(row.tools)))
+          )
         })),
     revoke: (actor) =>
       database.prepare('DELETE FROM hub_grants WHERE actor=?').run(actor)

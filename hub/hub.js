@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { createAutomationApp, mountTasks } from './automation.js';
 import { mountCli, mountSpaceCli } from './cli.js';
+import { personal } from './connector.js';
 import {
   conventionsRoute,
   enrollment,
@@ -17,6 +18,7 @@ import {
 } from './enroll.js';
 import { mountHousehold } from './household.js';
 import { LOOPBACK, createGatewayServer } from './http.js';
+import { inbox, startReminders } from './reminders.js';
 import { loadSpaces } from './spaces.js';
 
 async function main() {
@@ -39,18 +41,24 @@ async function main() {
   const household = spaces.find((s) => s.name === 'household')?.gateway;
   const custom = spaces.filter((s) => !['work', 'household'].includes(s.name));
   if (mode === 'automation') {
+    const boards = spaces.filter((s) => personal(s.tools));
+    const push = { directory, stateDir: join(state, 'channels') };
+    for (const board of boards) void startReminders(board, push);
     const app = createAutomationApp(
       gateway,
-      join(directory, 'automation.json')
+      join(directory, 'automation.json'),
+      undefined,
+      spaces
     );
     if (household)
       mountHousehold(app, household, join(directory, 'household.json'));
-    for (const space of custom)
+    const taskSpaces = custom.filter((s) => !personal(s.tools));
+    for (const space of taskSpaces)
       mountTasks(app, join(directory, 'automation.json'), space);
     mountCli(app, directory, project_id);
     // Machines reach the hub on the private listener or the installer's
     // public one; both serve the same work and space routes.
-    const cliSpaces = custom.map((space) => ({
+    const cliSpaces = taskSpaces.map((space) => ({
       name: space.name,
       project: space.project_id,
       core: 'http://127.0.0.1:' + space.port,
@@ -93,7 +101,8 @@ async function main() {
         settings,
         Date.now,
         Object.fromEntries(spaces.map((s) => [s.name, s.tools])),
-        cliSpaces
+        cliSpaces,
+        () => inbox(boards)
       );
       if (settings.redirect_uris) {
         const { createPublicApp } = await import('./public.js');

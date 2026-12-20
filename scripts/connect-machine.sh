@@ -60,7 +60,7 @@ registry="$config/cli.json"
 [[ -e $registry ]] || echo '{}' > "$registry"
 stage=$(mktemp "$config/.cli.XXXXXXXX")
 trap 'rm -f -- "$stage"' EXIT
-scope="context ready.list ready.count stats.get issues.list issues.query issues.count issues.get issues.related dependencies.list dependencies.count dependencies.blocking dependencies.tree dependencies.cycles config.list config.get memories.list memories.get events.list events.watch memories.remember issues.create issues.update issues.addComment issues.claim issues.heartbeat issues.release issues.close issues.reopen issues.casMetadata issues.claimNext issues.batchClose issues.batchCreate issues.batchApply dependencies.add dependencies.remove"
+scope="context ready.list ready.count blocked.list stats.get issues.list issues.query issues.count issues.get issues.related dependencies.list dependencies.count dependencies.blocking dependencies.tree dependencies.cycles config.list config.get memories.list memories.get events.list events.watch memories.remember issues.create issues.update issues.addComment issues.claim issues.heartbeat issues.release issues.close issues.reopen issues.casMetadata issues.claimNext issues.batchClose issues.batchCreate issues.batchApply dependencies.add dependencies.remove"
 jq -e --arg name "$1" --arg digest "$2" --arg scope "$scope" '
   if type != "object" then error("Invalid CLI registry")
   elif has($name) and .[$name].sha256 != $digest then error("Name already registered. Revoke before replacing a client.")

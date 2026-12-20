@@ -90,7 +90,8 @@ export function approvePage({
   nav,
   others = 0
 }) {
-  const { actor, kind, space, source, created, digest } = entry;
+  const { actor, kind, space: requested, source, created, digest } = entry;
+  const space = requested === 'work' ? 'Dibs' : requested;
   const oauth = kind === 'oauth';
   const name = html(oauth && space ? space : actor);
   const sections = cli
@@ -129,7 +130,10 @@ export function approvePage({
  * @param {{entry:Request,grants:Record<string,string[]>,read:(tool:string)=>boolean,nav:Nav}} page
  */
 export function approvedPage({ entry, grants, read, nav }) {
-  const { actor, kind, space } = entry;
+  const { actor, kind } = entry;
+  const space = Object.keys(grants)
+    .filter((s) => grants[s].length)
+    .join(', ');
   const tools = Object.values(grants).flat();
   const view = tools.filter(read).length;
   const summary = `${count(tools.length, 'tool')}: ${view} view, ${tools.length - view} change`;

@@ -25,7 +25,7 @@ import tempfile
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-from dispatch import PARK, PARKED, UNPARK, waiting
+from dispatch import PARK, PARKED, UNPARK, repository, waiting
 
 HOME = Path.home()
 SENTRY = "https://sentry.io/api/0"
@@ -69,7 +69,7 @@ def configure(config):
     HUB_REPOSITORY = hub_repository(config)
     REPO = config["workflow_repo"]
     WORKFLOWS = tuple(config["workflows"])
-    # Workflows that share one file and differ by run title (e.g. Coach eval modes).
+    # Workflows that share one file and differ by run title (e.g. eval modes).
     # Keep logical source IDs so existing Beads incidents still reconcile by mode.
     WORKFLOW_MODES = config.get("workflow_modes", {})
     # Open PRs in these repos become one bead each while stuck.
@@ -439,12 +439,18 @@ def stuck_evidence(repo, pr, failed, required=()):
     return quoted("GitHub checks", limit=1200, **fields) if fields else ""
 
 
+BEAD_ID_PATTERN = r"hub-[a-z0-9]+(?:\.[0-9]+)*(?![a-zA-Z0-9]|\.[0-9])"
+
+
+def bead_lines(pr):
+    return set(re.findall(r"(?im)^[ \t]*bead:[ \t]*`?(" + BEAD_ID_PATTERN + r")`?[ \t]*\r?$", pr.get("body") or ""))
+
+
 def missing_claims(repo, pr, by_id):
     """Only match known IDs. GitHub logins do not identify hub sessions."""
-    token = r"hub-[a-z0-9]+(?:\.[0-9]+)*(?![a-zA-Z0-9]|\.[0-9])"
-    ids = set(re.findall(r"(?im)^[ \t]*bead:[ \t]*`?(" + token + r")`?[ \t]*\r?$", pr.get("body") or ""))
+    ids = bead_lines(pr)
     for field in ("headRefName", "title"):
-        ids.update(re.findall(r"(?<![a-zA-Z0-9])" + token, pr[field]))
+        ids.update(re.findall(r"(?<![a-zA-Z0-9])" + BEAD_ID_PATTERN, pr[field]))
     missing = []
     for ident in sorted(ids):
         row = by_id.get(ident)
@@ -531,16 +537,85 @@ def missing_followup(checkout, base, tip, main):
         *git, "rev-parse", main + "^{tree}", parse=False).strip()
 
 
-def late_pushes(repo, existing):
-    checkout = HOME / "code" / repo.split("/")[1]
-    git = ("git", "-C", str(checkout))
+def merge_completes(row, repo, merged):
+    """Explicit waits and supervisor verification belong to resume_wait."""
+    meta = row.get("metadata") or {}
+    if (row.get("status") not in ("open", "in_progress") or row.get("issue_type") in ("gate", "epic")
+            or not isinstance(meta, dict) or waiting(meta) or meta.get("dispatch_owner")
+            or meta.get("repo", repo) != repo):
+        return False
+    if any(label.startswith("repo:") for label in row.get("labels") or []):
+        if repository(row, repo, HUB_REPOSITORY.split("/")[1]) != repo:
+            return False
+    # started_at survives reassignment and attribution follows the native
+    # claim in a separate write. Only a matching lease can date held work.
+    if row["status"] == "in_progress":
+        claim = meta.get("claimed_via")
+        if not row.get("assignee") or not isinstance(claim, dict) or claim.get("holder") != row["assignee"]:
+            return False
+        since = claim.get("at")
+    elif row.get("assignee"):
+        return False
+    else:
+        since = row.get("updated_at")
+        if not since:
+            return True
+    if not isinstance(since, str):
+        return False
+    try:
+        started = datetime.fromisoformat(since.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return started.tzinfo is not None and started <= merged
+
+
+def close_merged_claim(repo, pr, ident, by_id, apply):
+    merged = datetime.fromisoformat(pr["mergedAt"].replace("Z", "+00:00"))
+    if ident not in by_id or not merge_completes(by_id[ident], repo, merged):
+        return
+    reason = f"Merged {repo}#{pr['number']} (Bead: {ident})"
+    if apply:
+        rows = command("bdh", "show", ident, "--json")
+        if (len(rows) != 1 or rows[0].get("id") != ident
+                or not merge_completes(rows[0], repo, merged)
+                or not re.fullmatch("-?[0-9]+", str(rows[0].get("revision")))):
+            return
+        command("bdh", "close", "--if-revision", str(rows[0]["revision"]),
+                "--reason", reason, "--", ident, parse=False)
+    print(f"close {ident}: {reason}")
+
+
+def close_merged_claims(repo, prs, by_id, apply):
+    errors = 0
+    seen = set()
+    for pr in prs:  # newest first
+        if pr["isCrossRepository"]:
+            continue
+        for ident in sorted(bead_lines(pr) - seen):
+            seen.add(ident)
+            try:
+                close_merged_claim(repo, pr, ident, by_id, apply)
+            except Exception as error:
+                errors += 1
+                print(f"{repo} merged claim {ident}: {error}", file=sys.stderr)
+    return errors
+
+
+def merged_prs(repo):
     prs = command("gh", "pr", "list", "-R", repo, "--state", "merged", "--base", "main",
                   "--search", f"merged:>={CUTOFF}", "-L", "1000", "--json",
-                  "number,headRefName,headRefOid,isCrossRepository,mergedAt,url")
+                  "number,headRefName,headRefOid,isCrossRepository,mergedAt,url,body")
+    prs.sort(key=lambda p: p["mergedAt"], reverse=True)
+    return prs
+
+
+def late_pushes(repo, existing, prs):
+    checkout = HOME / "code" / repo.split("/")[1]
+    git = ("git", "-C", str(checkout))
     branches = {ref.removeprefix("refs/heads/"): sha for sha, ref in
                 map(str.split, command(*git, "ls-remote", "--heads", "origin", parse=False).splitlines())}
     seen = set()
-    for pr in sorted(prs, key=lambda p: p["mergedAt"], reverse=True):
+    for pr in prs:
         branch, base = pr["headRefName"], pr["headRefOid"]
         if pr["isCrossRepository"] or branch in seen:
             continue
@@ -1386,9 +1461,17 @@ def main():
                               ("TestFlight", lambda: testflight(existing)),
                               ("Xcode Cloud", lambda: xcode_cloud(existing)),
                               *((f"{repo} PRs", lambda repo=repo: pulls(repo, existing, by_id))
-                                for repo in PR_REPOS),
-                              *((f"{repo} late pushes", lambda repo=repo: late_pushes(repo, existing))
                                 for repo in PR_REPOS)], existing, conflicts, args.apply)
+        for repo in PR_REPOS:
+            try:
+                prs = merged_prs(repo)
+            except Exception as error:
+                errors += 1
+                print(f"{repo} merged PRs: {error}", file=sys.stderr)
+                continue
+            errors += close_merged_claims(repo, prs, by_id, args.apply)
+            errors += collect_sources([(f"{repo} late pushes", lambda: late_pushes(repo, existing, prs))],
+                                      existing, conflicts, args.apply)
         for repo in REVIEWED_REPOS:
             try:
                 review_status(repo, args.apply)

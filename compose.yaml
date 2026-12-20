@@ -4,15 +4,23 @@ services:
     init: true
     environment:
       DIBS_COMPOSE: '1'
+      # The launcher fails, naming the step, if startup takes longer; the
+      # container then exits and `up --wait` reports it at once.
+      DIBS_START_TIMEOUT: '240'
     ports:
       - '127.0.0.1:28132:28132'
     volumes:
       - state:/data
+    # An authenticated ready query. While the launcher starts, `dibs` reports
+    # its current step (also in `docker compose logs hub`). start_period exceeds
+    # DIBS_START_TIMEOUT, so a slow first start is never marked unhealthy while
+    # the launcher is still within its own bound. No start_interval: Compose
+    # rejects it on Docker Engine older than 25, which distro packages still ship.
     healthcheck:
       test: ['CMD-SHELL', 'dibs ready --limit 1 >/dev/null']
-      interval: 15s
+      interval: 5s
       timeout: 10s
-      start_period: 60s
+      start_period: 300s
     stop_grace_period: 30s
 
 volumes:

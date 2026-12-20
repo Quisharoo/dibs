@@ -11,12 +11,18 @@ export BEADS_DEV_CORE=$1 BEADS_DEV_CLIENT=$2 BEADS_DEV_DOLT=$3 BEADS_DEV_PORT=28
 export BEADS_DEV_DIR
 BEADS_DEV_DIR=$(mktemp -d "$HOME/beads-dev-contract.XXXXXXXX")
 dev=
+# Another instance's database proxy, which shutdown must leave alone.
+other=$(mktemp -d "$HOME/beads-dev-other.XXXXXXXX")
+node -e 'setInterval(() => {}, 1000)' db-proxy-child --root "$other/.beads/dolt" --port 0 &
+decoy=$!
 port_free() {
   ! (echo > "/dev/tcp/127.0.0.1/$1") 2>/dev/null
 }
 cleanup() {
   local status=$?
   [[ -n $dev ]] && kill "$dev" 2>/dev/null && wait "$dev" 2>/dev/null
+  kill "$decoy" 2>/dev/null || true
+  rm -rf -- "$other"
   pkill -f -- "$BEADS_DEV_DIR/" 2>/dev/null || true
   for _ in 1 2 3 4 5; do rm -rf -- "$BEADS_DEV_DIR" 2>/dev/null && break; sleep 1; done
   exit "$status"
@@ -46,6 +52,11 @@ stop() {
     for _ in {1..20}; do port_free "$port" && continue 2; sleep 0.5; done
     fail "$1: port $port still open after shutdown"
   done
+  # Nothing of this instance outlives shutdown, including the core's detached
+  # db-proxy-child (hub-0fyi.23), within stop_local's 5s TERM-to-KILL bound.
+  for _ in {1..20}; do pgrep -f -- "$BEADS_DEV_DIR/" > /dev/null || break; sleep 0.5; done
+  if pgrep -fl -- "$BEADS_DEV_DIR/" >&2; then fail "$1: a process still references the state directory"; fi
+  kill -0 "$decoy" 2>/dev/null || fail "$1: shutdown stopped another instance's proxy"
 }
 bdh() { "$BEADS_DEV_DIR/bdh" "$@"; }
 
@@ -56,7 +67,7 @@ id=$(bdh create 'survives a restart' -d probe --acceptance 'still listed after r
 bdh update "$id" --claim > /dev/null || fail 'claim'
 echo "ok   start, create and claim $id"
 stop 'first stop'
-echo 'ok   shutdown frees the ports'
+echo 'ok   shutdown frees the ports and leaves no process behind'
 start 'restart'
 bdh show "$id" --json | jq -e '.[0] | .title == "survives a restart" and .status == "in_progress"' \
   > /dev/null || fail 'task missing after restart'

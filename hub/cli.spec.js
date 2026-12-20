@@ -18,6 +18,7 @@ test('native CLI gateway enforces registry, route, actor, project and lease boun
   const tools = [
     'context',
     'events.watch',
+    'blocked.list',
     'issues.list',
     'issues.create',
     'issues.addComment',
@@ -160,6 +161,28 @@ test('native CLI gateway enforces registry, route, actor, project and lease boun
     );
   }
   assert.equal(hits, 0);
+  await writeFile(
+    file,
+    JSON.stringify({ desk: { sha256, tools: ['context', 'ready.list'] } })
+  );
+  assert.equal((await call('blocked', 'GET')).status, 403);
+  assert.equal(hits, 0);
+  assert(
+    !(await (await call('context', 'GET')).json()).capabilities.includes(
+      'blocked.list'
+    )
+  );
+  await writeFile(
+    file,
+    JSON.stringify({
+      desk: {
+        previous_sha256,
+        sha256,
+        tools,
+        holders: { 'job-1': 'desk/shell/previous' }
+      }
+    })
+  );
   for (const [path, body] of /** @type {const} */ ([
     ['issues', { owner: 'other' }],
     ['issues:batchClose', { session: 'other' }],
@@ -228,6 +251,11 @@ test('native CLI gateway enforces registry, route, actor, project and lease boun
     await (await call('events:watch', 'GET')).text(),
     'data: ok\n\n'
   );
+  assert.equal(
+    (await (await call('blocked?limit=5', 'GET')).json()).url,
+    'http://127.0.0.1:18131/v0/beads/blocked?limit=5'
+  );
+  assert.equal((await call('blocked')).status, 403);
   const context = await (await call('context', 'GET')).json();
   // A feature token passes only with its granted route: create is granted,
   // close is not, and arrivalSeq extends no route.

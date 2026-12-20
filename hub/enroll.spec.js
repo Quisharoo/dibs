@@ -691,6 +691,18 @@ echo "\${TEST_NAME:-test-client} workspace context ready.list issues.update \${T
   const localConfig = join(directory, '.config/beads-hub');
   await writeFile(join(localConfig, 'core-tokens'), '');
   await writeFile(join(localConfig, 'cli.json'), '{}');
+  // The hub side of disconnect-machine.sh locks cli.json with flock, which
+  // Linux hubs have and macOS lacks (hub-77xlf). Nothing else holds the lock
+  // here, so on a host without flock a stand-in that grants it is enough.
+  let disconnectEnv = env;
+  if (spawnSync('flock', ['--version']).status !== 0) {
+    const tools = join(directory, 'no-flock');
+    await mkdir(tools);
+    await writeFile(join(tools, 'flock'), '#!/bin/bash\nexit 0\n', {
+      mode: 0o700
+    });
+    disconnectEnv = { ...env, PATH: tools + ':' + env.PATH };
+  }
   for (const machine of ['other', 'test-client']) {
     const disconnected = spawnSync(
       'bash',
@@ -698,7 +710,7 @@ echo "\${TEST_NAME:-test-client} workspace context ready.list issues.update \${T
         new URL('../scripts/disconnect-machine.sh', import.meta.url).pathname,
         machine
       ],
-      { env, encoding: 'utf8' }
+      { env: disconnectEnv, encoding: 'utf8' }
     );
     assert.equal(disconnected.status, 0, disconnected.stderr);
     for (const entry of ['bdh', 'dibs'])

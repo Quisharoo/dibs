@@ -135,16 +135,16 @@ class NightlyEvidence(unittest.TestCase):
     def test_select_latest_complete_nightly_for_each_mode(self):
         def run(title):
             return dict(event="workflow_dispatch", conclusion="failure", displayTitle=title)
-        runs = [run("Coach evals / outcomes"), run("Coach evals / replay (nightly)"),
-                run("Coach evals / outcomes (nightly)"), run("Coach Evals / outcomes (nightly)")]
+        runs = [run("App evals / outcomes"), run("App evals / replay (nightly)"),
+                run("App evals / outcomes (nightly)"), run("App Evals / outcomes (nightly)")]
         with patch.object(sync, "command", return_value=runs):
             self.assertIs(sync.latest_run("real-summary-evals"), runs[2],
                           "Verify outcomes: select the current nightly, even after a title case change")
-            self.assertIs(sync.latest_run("nightly-coach-replay"), runs[1])
+            self.assertIs(sync.latest_run("nightly-replay"), runs[1])
             self.assertIsNone(sync.latest_run("stored-summary-evals"))
 
     def test_manual_close_does_not_hide_the_next_failed_run(self):
-        ref = "github:o/r:real-summary-evals:coach-outcomes"
+        ref = "github:o/r:real-summary-evals:app-outcomes"
         closed = dict(id="old", status="closed", closed_at="2026-12-07T18:40:19Z",
                       description="[ops-sync 0123456789abcdef failed]")
         hub = Hub([closed])
@@ -222,6 +222,62 @@ class Pulls(unittest.TestCase):
     def observe(self, existing, prs, views=None):
         sync.command = Hub(prs=prs, views=views)
         return {item[0]: item[2] for item in sync.pulls("o/r", existing)}
+
+    def test_merge_closes_held_bead_once_even_after_heartbeat(self):
+        row = dict(id="hub-x.2", status="in_progress", assignee="test/session", revision=-42,
+                   metadata={"claimed_via": {"holder": "test/session", "at": "2026-12-13T00:00:00Z"}},
+                   started_at="2026-12-10T00:00:00Z", updated_at="2026-12-15T00:00:00Z")
+        merged = pr(body="Fix\r\nBead: `hub-x.2`\r\nBead: hub-unknown", mergedAt=QUIET,
+                    isCrossRepository=False)
+        sync.command = hub = Hub([row], [dict(merged, number=6, mergedAt="2026-12-12T00:00:00Z"), merged])
+        prs = sync.merged_prs("o/r")
+        query, = hub.matching("gh", "pr", "list")
+        self.assertIn("body", query[-1].split(","))
+        self.assertEqual(query[5:9], ("--state", "merged", "--base", "main"))
+        sync.close_merged_claims("o/r", prs, hub.beads, False)
+        self.assertFalse(hub.writes)
+        sync.close_merged_claims("o/r", prs, hub.beads, True)
+        self.assertEqual(hub.matching("bdh", "close"), [
+            ("bdh", "close", "--if-revision", "-42", "--reason", "Merged o/r#7 (Bead: hub-x.2)", "--", "hub-x.2")])
+
+    def test_merge_requires_explicit_line_and_rechecks_current_work(self):
+        row = dict(id="hub-x", status="open", revision=42)
+        merged = pr(title="hub-x", headRefName="fix/hub-x", body="Bead: hub-x", mergedAt=QUIET,
+                    isCrossRepository=False)
+        sync.command = hub = Hub([row])
+        sync.close_merged_claims("o/r", [dict(merged, body="Related Bead: hub-x"),
+                                          dict(merged, isCrossRepository=True)], hub.beads, True)
+        self.assertFalse(hub.calls)
+        for change in (dict(status="closed"), dict(status="blocked"), dict(issue_type="gate"),
+                       dict(labels=["repo:other"]), dict(metadata={"verify_pr": "7"}),
+                       dict(metadata={"pr": "7,8"}), dict(metadata={"dispatch_owner": "supervisor"}),
+                       dict(updated_at="2026-12-15T00:00:00Z"), dict(revision=None),
+                       dict(status="in_progress", assignee="new", metadata={
+                           "claimed_via": {"holder": "new", "at": "2026-12-15T00:00:00Z"}})):
+            sync.command = hub = Hub([dict(row, **change)])
+            self.assertEqual(sync.close_merged_claims("o/r", [merged], {"hub-x": row}, True), 0)
+            self.assertFalse(hub.writes, change)
+
+    def test_reassignment_requires_current_claim_evidence_on_reread(self):
+        old = {"holder": "first", "at": "2026-12-10T00:00:00Z"}
+        row = dict(id="hub-x", status="in_progress", assignee="first", revision=41,
+                   started_at=old["at"], metadata={"claimed_via": old})
+        merged = pr(body="Bead: hub-x", mergedAt=QUIET, isCrossRepository=False)
+        for claim in (None, old, {"holder": "next"}, {"holder": "next", "at": "invalid"}):
+            current = dict(row, assignee="next", revision=42, metadata={"claimed_via": claim})
+            sync.command = hub = Hub([current])
+            self.assertEqual(sync.close_merged_claims("o/r", [merged], {"hub-x": row}, True), 0)
+            self.assertTrue(hub.matching("bdh", "show"))
+            self.assertFalse(hub.writes, claim)
+
+    def test_revision_conflict_does_not_prevent_other_closures(self):
+        rows = [dict(id=ident, status="open", revision=42) for ident in ("hub-x", "hub-y")]
+        sync.command = hub = Hub(rows)
+        hub.reply("bdh", "close", "--if-revision", "42", "--reason", "Merged o/r#7 (Bead: hub-x)",
+                  value=RuntimeError("revision changed"))
+        merged = pr(body="Bead: hub-x\nBead: hub-y", mergedAt=QUIET, isCrossRepository=False)
+        self.assertEqual(sync.close_merged_claims("o/r", [merged], hub.beads, True), 1)
+        self.assertEqual([cmd[-1] for cmd in hub.matching("bdh", "close")], ["hub-x", "hub-y"])
 
     def test_claim_warning_is_independent_of_merge_checks_and_never_dispatches(self):
         rows = {"hub-x": {"status": "open"}, "hub-y.2": {"status": "open", "assignee": ""}}
@@ -383,7 +439,7 @@ class LatePushes(unittest.TestCase):
                 return (command if args[0] == "git" else hub)(*args, **kwargs)
 
             def scan():
-                return list(sync.late_pushes("o/r", existing))
+                return list(sync.late_pushes("o/r", existing, sync.merged_prs("o/r")))
 
             existing = {}
             with patch.object(sync, "HOME", home), patch.object(sync, "command", route):
@@ -892,9 +948,9 @@ class Reconcile(unittest.TestCase):
             poll()
             self.assertEqual(len(calls), 1)
             disk.return_value.f_bavail = disk.return_value.f_bfree = 10
-            metrics.write_text('2026-12-14T11:55:00Z,90,90,1,2,3,failed,"trace-mirror=stale;coach-backup=insufficient-space"\n')
+            metrics.write_text('2026-12-14T11:55:00Z,90,90,1,2,3,failed,"trace-mirror=stale;db-backup=insufficient-space"\n')
             poll()
-            self.assertIn("coach-backup=insufficient-space", calls[-1][-2])
+            self.assertIn("db-backup=insufficient-space", calls[-1][-2])
             metrics.write_text('2026-12-14T11:55:00Z,90,90,1,2,3,ok,""\n')
             read.return_value.stdout = "2026-12-13T09:59:59Z archive.tar.gz"
             poll()

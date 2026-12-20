@@ -1,6 +1,0 @@
-{
-  "hel": "hub-host",
-  "nas": "nas-host",
-  "db": "/home/example/.local/share/coach-tracing/.langfuse/lite.db",
-  "nas_dir": "/volume1/example/backups/hel/coach-otlp-archive"
-}

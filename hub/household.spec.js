@@ -600,3 +600,70 @@ test('independent household gateways serialize matching and creation on the same
     1
   );
 });
+
+test('deadlines round trip through native fields and require item write access', async (t) => {
+  const due_at = '2027-01-03T11:00:00+01:00';
+  const row = {
+    id: 'home-a',
+    title: 'Pay fees',
+    status: 'open',
+    revision: 'v1',
+    due_at
+  };
+  const { post } = await fixture(
+    t,
+    householdTools,
+    async (_, actor, { path, body, params }) => {
+      if (path === '/issues') {
+        assert.equal(params?.due_before, '2027-01-04T00:00:00Z');
+        return { items: [row] };
+      }
+      if (path === '/issues/home-a') return row;
+      const { items } = JSON.parse(JSON.stringify(body));
+      if (items[0].create) {
+        assert.equal(items[0].create.due_at, due_at);
+        assert.equal(items[0].create.metadata.dibs_remind_at, due_at);
+        return { items: [{ issue_id: items[0].create.id, changed: true }] };
+      }
+      assert.deepEqual(items[0].update, {
+        target: { id: row.id },
+        expected_version: 'v1',
+        patch: {
+          due_at: null,
+          metadata: { unset: ['dibs_remind_at', 'dibs_reminded_at'] }
+        }
+      });
+      return { items: [{ issue_id: row.id, changed: true }] };
+    }
+  );
+  const base = '/household/tools/';
+  assert.equal(
+    (
+      await post(base + 'add_items', {
+        title: row.title,
+        due_at,
+        remind_at: due_at
+      })
+    ).status,
+    200
+  );
+  assert.equal(
+    (
+      await (
+        await post(base + 'list_items', { due_before: '2027-01-04T00:00:00Z' })
+      ).json()
+    ).items[0].due_at,
+    due_at
+  );
+  const clear = { items: [{ id: row.id, due_at: null, remind_at: null }] };
+  const result = await post(base + 'update_items', clear);
+  assert.equal(result.status, 200);
+  assert(!('due_at' in (await result.json()).items[0]));
+  const legacy = await fixture(t, ['edit', 'add'], async () => assert.fail());
+  assert.equal((await legacy.post(base + 'update_items', clear)).status, 403);
+  assert.equal(
+    (await legacy.post(base + 'add_items', { title: row.title, due_at }))
+      .status,
+    403
+  );
+});

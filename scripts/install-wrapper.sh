@@ -196,7 +196,9 @@ if [[ -n $limit || ${1:-} == self-check || ${1:-} == health || ${1:-} == convent
   ready_read() {
     probe "v0/beads/ready?limit=${limit:-1}&sort=priority&exclude_type=epic&brief=true" |
       python3 -c '
-import json, sys
+import json, signal, sys
+# dibs ready | head: stop quietly when the reader closes, like other CLI tools.
+signal.signal(signal.SIGPIPE, signal.SIG_DFL)
 page = json.load(sys.stdin)
 rows = page.get("items")
 if not isinstance(rows, list):
@@ -207,6 +209,8 @@ if sys.argv[1]:
     if not rows:
         print("No ready work")
     if page.get("has_more"):
+        # Flush first so the notice never lands inside a buffered item line.
+        sys.stdout.flush()
         print("More available. Use dibs ready --limit 0 for all.", file=sys.stderr)
 ' "$limit"
   }

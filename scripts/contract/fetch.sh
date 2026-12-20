@@ -42,6 +42,7 @@ pin_problem() {
 
 # Builds or downloads the core in the stage, then renames it into place.
 prepare_core() {
+  echo "Preparing core ($arch)" >&2
   mkdir "$stage/release"
   "$@" bash "$repo/hub/prepare-core.sh" "$stage/release" "$stage"
   mv -f -- "$stage/release/core/bd" "$out/core/bd"
@@ -93,14 +94,18 @@ install_from() {
   if [[ -x $out/$name && -f $out/.verified/$name ]] &&
     read -r rec_sha rec_bin < "$out/.verified/$name" &&
     [[ $rec_sha == "$sha" ]] && check "$rec_bin" "$out/$name"; then
+    echo "Reusing verified $name" >&2
     return
   fi
+  echo "Downloading $name ($arch)" >&2
   mkdir "$stage/$name"
   curl -fsSL --retry 3 --max-time 180 -o "$stage/$name/archive.tar.gz" "$url"
+  echo "Verifying $name" >&2
   check "$sha" "$stage/$name/archive.tar.gz" || {
     echo "Checksum mismatch for $url. Retry; never replace the pinned digest." >&2
     exit 1
   }
+  echo "Extracting $name" >&2
   tar -xzf "$stage/$name/archive.tar.gz" -C "$stage/$name" "$member"
   chmod 755 "$stage/$name/$member"
   printf '%s %s\n' "$sha" "$(digest "$stage/$name/$member")" > "$stage/$name/verified"

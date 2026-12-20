@@ -2,7 +2,7 @@
 
 Agents with a shell use `dibs`. If setup detects another program called `dibs`,
 use `bdh` for all commands below. The installer leaves the other program alone.
-MCP clients such as ChatGPT, Claude and apps use `/mcp` or `/<space>/mcp`.
+Using chat? [Connect Dibs once per app](chat.md) at the owner’s `/mcp` address.
 
 There are two installers. This page's main flow is the pairing link:
 `https://<hub>/install` over HTTPS, which prints an approval link for the owner.
@@ -119,7 +119,11 @@ and logs to `~/.local/share/beads-hub/client/self-update.log`. Set
 `BEADS_HUB_NO_AUTO_UPDATE=1` to pin a machine. Health checks and updates report
 the client to the hub, whose `/admin` page lists machines behind. Write means
 issue updates. Plain `dibs ready` and `dibs ready --limit 1` show a compact
-list. `dibs ready` leaves out epics and blocked work. Use
+list. `dibs ready` leaves out epics and blocked work. On the work board,
+`dibs blocked` shows tasks waiting on dependencies. It needs the `blocked.list`
+read permission. If your client lacks it, use `dibs show <id>` to inspect
+dependencies and `dibs ready` to see what can start. A task waiting on a
+dependency can still have open status. Use
 `dibs list --status blocked --label parked` to see dispatch work waiting on a
 PR, a run, a source observation or recovery. Use `--json` for scripts. Filters,
 claims and JSON output use the native CLI.
@@ -229,12 +233,13 @@ comment, a close or `bdh heartbeat <id>`. Set `BEADS_HUB_IDLE_SECONDS`,
 `BEADS_HUB_IDLE_CPU_SECONDS` or `BEADS_HUB_ISSUE_IDLE_SECONDS` before claiming
 to change these. Running workers pick up an updated client automatically.
 
-Only the holder or a coordinator can release a claim. The holder runs
-`bdh unclaim <id>`. The hub owner designates a coordinator machine with
+Only the holder, a coordinator or the hub owner can release a claim. The holder
+runs `bdh unclaim <id>`. The hub owner designates a coordinator machine with
 `hub/grant-release.sh <machine>`. On that machine, release another session's
 abandoned claim with `bdh unclaim <id> --force --reason "<why>"`. It names the
 current holder, so the hub refuses it if the claim has moved, and the reason
-goes in the bead's notes.
+goes in the bead's notes. The owner releases one from the hub's `/admin` page
+(Claimed work), from a phone or any browser.
 
 ## Verify the installer
 

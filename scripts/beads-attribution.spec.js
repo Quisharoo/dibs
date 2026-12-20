@@ -709,6 +709,26 @@ with subprocess.Popen(["sleep", "60"]) as server:
   );
 });
 
+test('a later claim by the same holder replaces stale merge evidence', () => {
+  python(`
+from unittest.mock import patch
+holder = "test/codex/thread"
+old = {"holder": holder, "at": "2026-12-10T00:00:00Z"}
+row = dict(id="hub-x", status="in_progress", assignee=holder, revision=42,
+           heartbeat_at="2026-12-15T00:00:00Z", metadata={"claimed_via": old})
+def bd(args, **kw):
+    if args[1] == "update":
+        assert args[3:5] == ["--if-revision", "42"]
+        row["metadata"] = json.loads(args[args.index("--metadata") + 1])
+    return json.dumps([row])
+with patch("subprocess.check_output", side_effect=bd) as calls:
+    m["record_claim"]("bd", row, {"caller": "codex"})
+    assert row["metadata"]["claimed_via"] == dict(old, caller="codex", at=row["heartbeat_at"])
+    m["record_claim"]("bd", row, {"caller": "codex"})
+    assert calls.call_count == 3  # read/write, then read only for an identical retry
+`);
+});
+
 test('re-arms an idempotent native claim that has an assignee but no lease', () => {
   const calls = JSON.parse(
     python(`
@@ -926,6 +946,17 @@ with patch.dict(os.environ, BEADS_ACTOR="second"), \\
     row.update(notes="", assignee="second")
     attempt()
     assert bd.call_count == 4
+    import io
+    from contextlib import redirect_stderr
+    from subprocess import TimeoutExpired
+    row.update(assignee="first")
+    bd.side_effect = [json.dumps([row]), TimeoutExpired("update", 5)]
+    with redirect_stderr(io.StringIO()) as errors:
+        attempt()
+    assert "held by first" in errors.getvalue()
+    assert "dibs ready" in errors.getvalue()
+    assert "could not confirm the competing claim note" in errors.getvalue()
+    assert "Could not verify" not in errors.getvalue()
 `);
 });
 

@@ -171,6 +171,32 @@ check 'human gate resolve' bd gate resolve "$gate" --reason 'contract test'
 check 'resolved gate leaves inbox feed' test "$(open_gates)" = 0
 check 'close own claimed work' bd close "$id" --reason 'contract test'
 
+# The owner's release from /admin (hub/claims.js) against the live core: a
+# stale page writes nothing, a current one frees the bead in one fenced write,
+# and the old holder's heartbeat is then refused, so its worker stops.
+owner_release() {
+  node --input-type=module -e "
+    import { releaseClaim } from '$here/../../hub/claims.js';
+    const [id, holder, updated] = process.argv.slice(1);
+    console.log(await releaseClaim('$work/config', '$project', { id, holder, updated, reason: 'contract' }, 'http://127.0.0.1:$core_port'));
+  " "$@"
+}
+held=$(bd create 'owner release' -d probe --acceptance 'released by the test' -l ops,repo:contract --json | jq -r .id || true)
+check 'seed a bead for the owner release' test -n "$held"
+check 'a session claims it' bdh_session abandoner update "$held" --claim
+row=$(bd show "$held" --json)
+holder_now=$(jq -r '.[0].assignee' <<< "$row")
+updated_now=$(jq -r '.[0].updated_at' <<< "$row")
+check 'a stale page releases nothing' test "$(owner_release "$held" "$holder_now" 2000-01-01T00:00:00Z)" = moved
+check 'the claim survives a stale page' jq -e --arg h "$holder_now" \
+  '.[0] | .status == "in_progress" and .assignee == $h' <<< "$(bd show "$held" --json)"
+check 'a current page releases the claim' test "$(owner_release "$held" "$holder_now" "$updated_now")" = released
+check 'the released bead is open, unassigned and noted' jq -e \
+  '.[0] | .status == "open" and (.assignee // "") == "" and (.notes | test("owner via /admin"))' \
+  <<< "$(bd show "$held" --json)"
+refused 'the old holder can no longer heartbeat' '' bdh_session abandoner heartbeat "$held"
+check 'the released bead can be claimed again' bdh_session holder update "$held" --claim
+
 # Security abuse cases: a registered machine is still fenced in. Raw requests
 # carry forged identity and reserved labels that the native client never sends,
 # so these drive the gateway with curl and assert it refuses against the real

@@ -415,10 +415,12 @@ def record_claim(binary, row, identity):
     if any(current.get(key) != row.get(key) for key in lease):
         raise ValueError("the lease changed")
     previous = (current.get("metadata") or {}).get("claimed_via") or {}
-    # started_at survives reassignment. Preserve the first lease timestamp on retries.
-    if isinstance(previous, dict) and previous.get("at") and previous.get("holder") == row.get("assignee"):
-        return
+    # A release leaves metadata behind. Even the same actor can take a
+    # fresh lease after a merge. Deduplicate only the same lease timestamp.
     if row.get("heartbeat_at") and row.get("assignee"):
+        if (isinstance(previous, dict) and previous.get("holder") == row["assignee"]
+                and previous.get("at") == row["heartbeat_at"]):
+            return
         identity = dict(identity, at=row["heartbeat_at"], holder=row["assignee"])
     result = subprocess.check_output([
         binary, "update", row["id"], "--if-revision", str(current["revision"]),
@@ -434,11 +436,14 @@ def report_contention(binary, bead):
     holder = row.get("assignee")
     if not holder or holder == actor or row["status"] == "closed":
         return
-    print(f"{bead} held by {holder}. Stop duplicate work before opening a PR.", file=sys.stderr)
+    print(f"{bead} held by {holder}. Leave it with that holder. Run dibs ready to find another task.", file=sys.stderr)
     note = f"Competing claim by {actor} while held by {holder}."
     if note not in (row.get("notes") or "").splitlines():
-        subprocess.check_output([binary, "update", row["id"], "--if-revision", str(row["revision"]),
-                                 "--append-notes", note, "--json"], timeout=5)
+        try:
+            subprocess.check_output([binary, "update", row["id"], "--if-revision", str(row["revision"]),
+                                     "--append-notes", note, "--json"], timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            print(f"{bead}: could not confirm the competing claim note.", file=sys.stderr)
 
 
 def claim(binary, args, identity, process, timeout=None):
@@ -481,7 +486,7 @@ def claim(binary, args, identity, process, timeout=None):
             try:
                 report_contention(binary, flags[1])
             except (KeyError, ValueError, IndexError, TypeError, OSError, subprocess.SubprocessError):
-                print("Could not verify or record competing claim.", file=sys.stderr)
+                print("Could not verify the current holder.", file=sys.stderr)
     elif want_json:
         print(json.dumps(rows or [], indent=2))
     elif not quiet:

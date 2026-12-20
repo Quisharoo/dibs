@@ -13,3 +13,6 @@ tsconfig.tsbuildinfo
 
 # npm run dev data
 /.dev/
+
+# Python bytecode
+__pycache__/

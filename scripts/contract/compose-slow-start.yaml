@@ -1,0 +1,11 @@
+# CI override: hold the launcher for 120s to mimic a slow first start (an
+# emulated VM in the blind trial took about two minutes, hub-0fyi.21). The old
+# health budget (60s start period, then failures 15s apart) marked the hub
+# unhealthy about 90s in on CI and failed `docker compose up --wait`.
+services:
+  hub:
+    entrypoint:
+      - bash
+      - -c
+      - sleep 120 && exec bash hub/local.sh /data/state /opt/dibs/core/bd
+        /opt/dibs/bd /opt/dibs/dolt

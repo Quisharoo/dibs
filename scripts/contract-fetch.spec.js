@@ -176,12 +176,16 @@ test('a rerun after an interrupted prebuilt fetch completes and reuses verified 
   const f = fixture(t);
   const first = f.run({ FAIL_URL: 'dolt-linux' });
   assert.notEqual(first.status, 0);
+  assert.match(first.stderr, /Downloading dolt/);
+  assert.doesNotMatch(first.stderr, /Extracting dolt/);
   assert.ok(existsSync(join(f.out, 'core/bd')));
   assert.ok(!existsSync(join(f.out, 'dolt')));
 
   const rerun = f.run();
   assert.equal(rerun.status, 0, rerun.stderr);
   assert.doesNotMatch(rerun.stderr, /File exists/);
+  assert.match(rerun.stderr, /Reusing verified bd/);
+  assert.match(rerun.stderr, /Verifying dolt\nExtracting dolt/);
   assertInstalled(f.out);
   const downloads = f.downloads().map((url) => url.split('/').pop());
   assert.deepEqual(downloads, [
@@ -243,4 +247,45 @@ test('a stale pin stops --prebuilt with the fix and without downloading', (t) =>
   assert.match(result.stderr, /invalid or stale/);
   assert.match(result.stderr, /--auto/);
   assert.deepEqual(f.downloads(), []);
+});
+
+test('local setup overlaps installs, waits for both and propagates either failure', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'trial-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, 'scripts/contract'), { recursive: true });
+  copyFileSync('scripts/setup-local.sh', join(root, 'scripts/setup-local.sh'));
+  writeFileSync(
+    join(root, 'npm'),
+    '#!/bin/sh\necho npm >> calls\ncat signal > received\nexit "$PACKAGES"\n',
+    { mode: 0o755 }
+  );
+  writeFileSync(
+    join(root, 'scripts/contract/fetch.sh'),
+    'echo "$1 $2" >> calls\necho done > signal\nexit "$FETCH"\n'
+  );
+  for (const [packages, fetch] of [
+    [0, 0],
+    [1, 0],
+    [0, 2]
+  ]) {
+    writeFileSync(join(root, 'calls'), '');
+    execFileSync('mkfifo', ['signal'], { cwd: root });
+    const result = spawnSync('bash', ['scripts/setup-local.sh', 'my bin'], {
+      cwd: root,
+      timeout: 10000,
+      env: {
+        ...process.env,
+        PATH: root + ':' + process.env.PATH,
+        PACKAGES: String(packages),
+        FETCH: String(fetch)
+      }
+    });
+    assert.equal(result.status, packages || fetch, result.stderr.toString());
+    assert.equal(readFileSync(join(root, 'received'), 'utf8'), 'done\n');
+    assert.deepEqual(
+      readFileSync(join(root, 'calls'), 'utf8').trim().split('\n').sort(),
+      ['my bin --prebuilt', 'npm']
+    );
+    rmSync(join(root, 'signal'));
+  }
 });

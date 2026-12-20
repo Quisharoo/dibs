@@ -27,7 +27,7 @@ class Delivery(unittest.TestCase):
 
     def test_only_signed_completions_for_watched_main_workflows_wake_sync(self):
         self.assertEqual(self.send(), 202)
-        self.assertEqual(self.send(file="coach-evals.yml"), 202)
+        self.assertEqual(self.send(file="app-evals.yml"), 202)
         self.assertEqual(self.send(tamper=True), 403)
         for kwargs in (dict(event="push"), dict(action="requested"), dict(branch="feature"),
                        dict(repo="other/app"), dict(file="unwatched.yml")):

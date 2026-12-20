@@ -10,8 +10,15 @@ Only joining someone else's hub? Skip this page and use the
 
 ## Try it on one machine
 
-A local trial needs no invitation, domain or public server. Pick
-[Docker Compose](#try-docker-compose) or, without Docker,
+A local trial needs no invitation, domain or public server. Get the code first
+(on a bare Debian or Ubuntu, `sudo apt-get install -y git` before cloning):
+
+```bash
+git clone https://github.com/Quisharoo/dibs.git
+cd dibs
+```
+
+Then pick [Docker Compose](#try-docker-compose) or, without Docker,
 [the local launcher](#run-a-local-hub).
 
 Know its limits before you start:
@@ -47,6 +54,11 @@ Apple Silicon). The build downloads the pinned core, Beads CLI and Dolt for your
 architecture; without a core pin for it, the image builds the core itself. You
 need no host Go, systemd or Tailscale. Leave host port 28132 free.
 
+The first `up -d` builds the image before starting the container. On an emulated
+machine this can take several minutes. Watch the build output for layer
+downloads and package installs. Container logs become available after the build.
+If you interrupt it, repeat `docker compose up -d` to reuse completed layers.
+
 ```bash
 docker compose up -d
 docker compose up --wait
@@ -62,9 +74,21 @@ docker compose up --wait
 docker compose exec hub dibs show hub-abc
 ```
 
-The health check runs an authenticated `dibs ready` query. Dolt and core listen
-only on container loopback. Docker publishes the CLI gateway on host
-`127.0.0.1:28132`. This single-client evaluation has no owner page or invites.
+The health check runs an authenticated `dibs ready` query. A first start can
+take a few minutes on a slow or emulated machine; `docker compose logs hub`
+shows each step, and `up --wait` returns once the hub is ready. Each service
+gets up to 240 seconds (`DIBS_START_TIMEOUT`) to open its port after launch.
+Workspace creation runs separately. Compose applies its own health check to the
+entire startup. Dolt and core listen only on container loopback. Docker
+publishes the CLI gateway on host `127.0.0.1:28132`. This single-client
+evaluation has no owner page or invites.
+
+Nothing leaves the machine at runtime from this image or the local launcher
+below. Stock bd 1.4.0 sends anonymous usage metrics by default (each command's
+name, the bd version and OS, keyed by a machine-derived ID, to
+`gastownhall-eventsapi.com`); both set `BD_DISABLE_METRICS=1`, so bd shows no
+metrics notice. Set `BD_DISABLE_METRICS=0` to opt in. Dolt's metrics and release
+check are off too. Building the image downloads the pinned binaries.
 
 The Compose project's named `state` volume holds the database, workspace,
 credentials and service logs under `/data/state`. Keep it private and retain the
@@ -76,40 +100,86 @@ the tasks and credentials.
 For one machine, use the foreground launcher from the checkout. It binds Dolt,
 core and the CLI gateway to loopback ports 28130–28132. No front door or systemd
 setup is needed. Use Bash 4.3+, Node.js 22.16+, npm, Git, Python 3, jq, OpenSSL
-and the pinned binaries below. On Linux amd64 or arm64, the
-`fetch.sh --prebuilt` line below downloads those binaries and checks each
-SHA-256 against this checkout's pins. It needs only curl, sha256sum and tar, not
-Go. Rerun it after an interruption; it keeps files it already verified. If it
-reports a missing or stale `hub/core-linux-<arch>.pin`, run `git pull` and
-retry. To build the core from source instead, install Go 1.26.5+ with toolchain
-downloads enabled and Git, then use `--auto`.
+and the pinned binaries below.
+
+Run it as a regular user, not root: Beads refuses a root-owned workspace. In a
+fresh container, create one first (`useradd -m dibs && su - dibs`).
+
+<details>
+<summary>Fresh Debian 12 or 13? Install the prerequisites</summary>
+
+Run these commands in Bash. If you already have Node.js 22.16 or newer and npm,
+keep them. Debian 12's default Node.js 18 is too old.
 
 ```bash
-npm ci --prefix hub --ignore-scripts
-bin="$HOME/dibs-bin"
-bash scripts/contract/fetch.sh "$bin" --prebuilt
-bash hub/local.sh "$HOME/dibs-state" "$bin/core/bd" "$bin/bd" "$bin/dolt"
+sudo apt-get update
+sudo apt-get install -y ca-certificates curl git jq openssl python3 tar xz-utils
+node --version && npm --version
 ```
 
-Startup runs an authenticated ready query. In another terminal run
-`"$HOME/dibs-state/client/bdh" ready`. This client has the standard CLI
-operations, including task writes, without cross-holder release. Keep the whole
-state directory private (0700). It contains the database, project, logs and
-credentials. Stop with Ctrl-C and repeat the launcher command with the same
-directory to resume. Keep the checkout and binaries in place for the generated
-wrapper.
+If either command is missing or Node is too old, install Node and npm under your
+home directory from the checkout root. This uses the latest Node 24 release for
+your CPU and checks the archive against the official checksum before unpacking
+it.
+
+```bash
+bash scripts/install-local-node.sh
+export PATH="$HOME/.local/node24/bin:$PATH"
+node --version && npm --version
+```
+
+Repeat the `export PATH="$HOME/.local/node24/bin:$PATH"` command in each new
+terminal where you run the launcher.
+
+</details>
+
+From the checkout root on Linux amd64 or arm64, run the setup script once. It
+installs npm dependencies while `fetch.sh --prebuilt` downloads the binaries and
+checks each SHA-256 against this checkout's pins. The download needs curl,
+sha256sum and tar. Rerun setup after an interruption to reuse verified binaries.
+If it reports a missing or stale `hub/core-linux-<arch>.pin`, run `git pull` and
+retry. To build the core from source instead, install Go 1.26.5+ with toolchain
+downloads enabled and Git, then run `npm ci --prefix hub --ignore-scripts` and
+`bash scripts/contract/fetch.sh "$HOME/dibs-bin" --auto` instead of setup.
+
+```bash
+bin="$HOME/dibs-bin"
+bash scripts/setup-local.sh "$bin" &&
+  bash hub/local.sh "$HOME/dibs-state" "$bin/core/bd" "$bin/bd" "$bin/dolt"
+```
+
+The launcher prints each startup step. Wait for `Local hub ready`, then in
+another terminal choose the [two-agent demo](#two-agents-on-one-trial-hub) or
+create a solo task below. The older `client/bdh` name still works.
+
+```bash
+dibs() { "$HOME/dibs-state/client/dibs" "$@"; }
+dibs create "Try Dibs" -d "My first local task"
+dibs ready
+```
+
+Before startup finishes, the client only reports the current step. Tool notes
+from the first start go to `startup.log` in the state directory and are shown
+only if a step fails. Each service has 240 seconds (`DIBS_START_TIMEOUT`) to
+open its port after launch. Workspace creation does not count against this wait.
+Ctrl-C also stops the database proxy the core starts, within 5 seconds. This
+client has the standard CLI operations, including task writes, without
+cross-holder release. Keep the whole state directory private (0700). It contains
+the database, project, logs and credentials. Stop with Ctrl-C and repeat the
+launcher command with the same directory to resume. Keep the checkout and
+binaries in place for the generated wrapper.
 
 ## Two agents on one trial hub
 
-Each agent session claims under its own name, so two sessions on one machine
-compete for tasks just as two machines would. `BEADS_CALLER_SESSION` names the
-session. Set it in each terminal; coding agents such as Claude Code and Codex
-set their own.
+Each agent session has its own holder ID, so two sessions on one machine compete
+for tasks just as two machines would. `BEADS_CALLER_SESSION` names the session.
+Set it in each terminal; coding agents such as Claude Code and Codex set their
+own.
 
 Terminal A creates two tasks and claims the first:
 
 ```bash
-dibs() { "$HOME/dibs-state/client/bdh" "$@"; }
+dibs() { "$HOME/dibs-state/client/dibs" "$@"; }
 export BEADS_CALLER_SESSION=a
 one=$(dibs create "Task one" -d demo --acceptance "closed" --silent)
 two=$(dibs create "Task two" -d demo --acceptance "closed" --silent)
@@ -121,17 +191,25 @@ Terminal B tries the same task, then takes the other one. Paste the two IDs from
 terminal A:
 
 ```bash
-dibs() { "$HOME/dibs-state/client/bdh" "$@"; }
+dibs() { "$HOME/dibs-state/client/dibs" "$@"; }
 export BEADS_CALLER_SESSION=b
-one=<task one ID> two=<task two ID>
+one='paste first ID here' two='paste second ID here'
 dibs update "$one" --claim # fails: 409 already_claimed
 dibs ready                 # lists only task two
 dibs update "$two" --claim # succeeds
 ```
 
-`dibs show "$one"` still names session A as the assignee. With Compose, run each
-command as `docker compose exec -e BEADS_CALLER_SESSION=a hub dibs …` (or `=b`),
-since each `exec` is a new process.
+Run `dibs show "$one"`. The assignee has a generated suffix. Under
+`claimed_via`, check that `holder` matches the assignee and `session` is still
+`a`. For JSON output, the session is under `metadata.claimed_via`:
+
+```bash
+dibs show "$one" --json | jq '.[0] | {session: .metadata.claimed_via.session, holderMatches: (.assignee == .metadata.claimed_via.holder)}'
+```
+
+With Compose, run each command as
+`docker compose exec -e BEADS_CALLER_SESSION=a hub dibs …` (or `=b`), since each
+`exec` is a new process.
 
 Sessions share their machine's key. On a shared hub, each separately enrolled
 machine has its own key, approved once by the owner, and can be disconnected on
@@ -444,10 +522,9 @@ Sources: `scripts/install-binary.sh`, `hub/prepare-core.sh`, `hub/deploy.sh`,
 `hub/autodeploy.sh`, `hub/inbox-github.js`, `hub/inbox-telegram.js`,
 `hub/inbox-matrix.js`, `hub/handoff-wake.js`, `hub/activity-feed.js`,
 `hub/public.js`, `ops/sync.py`, `hub/package-lock.json`. The two usage-metrics
-hostnames come from the
-[homelab retest](setup-friction/sovereign-homelab-retest.md), which saw them in
-the binaries and in a blocked connection, not from this repo's code. Calls made
-by your OS package manager, or by the tools you install, are out of scope.
+hostnames were seen in the binaries and in a blocked connection during a setup
+trial, not in this repo's code. Calls made by your OS package manager, or by the
+tools you install, are out of scope.
 
 ## What a default deploy also starts
 
@@ -482,18 +559,18 @@ approval.
 None of these is needed for a working hub. Most belong to one owner's own setup.
 Skip them until the core works.
 
-| Extra                | What it is                                                                                                      | Where                                                                                                                                |
-| -------------------- | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| Dispatch             | Starts coding agents for ready work. **macOS launchd only today.** Nothing ships for Linux systemd or cron.     | [dispatch.md](dispatch.md), `ops/install-dispatch.sh`                                                                                |
-| ops-sync             | A ten-minute job that syncs PRs, CI and incidents into beads. Needs `ops.json`.                                 | [Where the watch list lives](beads-hub.md#where-the-watch-list-lives), `ops/`                                                        |
-| Auto-merge           | PRs from the owner merge themselves when checks pass. Armed by ops-sync, single author.                         | [Decision records](decisions/README.md)                                                                                              |
-| Codex review         | An automated review gate on pull requests.                                                                      | [Decision records](decisions/README.md)                                                                                              |
-| Decision inbox       | Human decisions sent to GitHub issues, Telegram or Matrix. Needs the hub host's own `dibs` (step 7).            | [Human gate alerts](beads-hub.md#human-gate-alerts)                                                                                  |
-| Handoff wake         | The hub POSTs to an agent's HTTPS webhook when work is handed to it.                                            | [Wake an agent](beads-hub.md#wake-an-agent-for-its-handoffs)                                                                         |
-| Backup extras        | Off-host copies, the coach trace archive, host health incidents. Local backups already run in a default deploy. | [Revocation and recovery](beads-hub.md#revocation-and-recovery), [Host and backup incidents](beads-hub.md#host-and-backup-incidents) |
-| Chat apps            | ChatGPT and Claude connectors over MCP. Needs `oauth-signing-key` and callback URLs in `enroll.json`.           | [ChatGPT and Claude](beads-hub.md#chatgpt-and-claude)                                                                                |
-| Spaces and household | Separate databases for separate projects, and a household board.                                                | [Create a space](beads-hub.md#create-a-space), [Household](beads-hub.md#optional-household-board)                                    |
-| Weekly report        | A weekly summary job.                                                                                           | [weekly.md](weekly.md)                                                                                                               |
+| Extra          | What it is                                                                                                  | Where                                                                                                                                |
+| -------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Dispatch       | Starts coding agents for ready work. **macOS launchd only today.** Nothing ships for Linux systemd or cron. | [dispatch.md](dispatch.md), `ops/install-dispatch.sh`                                                                                |
+| ops-sync       | A ten-minute job that syncs PRs, CI and incidents into beads. Needs `ops.json`.                             | [Where the watch list lives](beads-hub.md#where-the-watch-list-lives), `ops/`                                                        |
+| Auto-merge     | PRs from the owner merge themselves when checks pass. Armed by ops-sync, single author.                     | [Decision records](decisions/README.md)                                                                                              |
+| Codex review   | An automated review gate on pull requests.                                                                  | [Decision records](decisions/README.md)                                                                                              |
+| Decision inbox | Human decisions sent to GitHub issues, Telegram or Matrix. Needs the hub host's own `dibs` (step 7).        | [Human gate alerts](beads-hub.md#human-gate-alerts)                                                                                  |
+| Handoff wake   | The hub POSTs to an agent's HTTPS webhook when work is handed to it.                                        | [Wake an agent](beads-hub.md#wake-an-agent-for-its-handoffs)                                                                         |
+| Backup extras  | Off-host copies and host health incidents. Local backups already run in a default deploy.                   | [Revocation and recovery](beads-hub.md#revocation-and-recovery), [Host and backup incidents](beads-hub.md#host-and-backup-incidents) |
+| Chat apps      | ChatGPT and Claude connectors over MCP. Needs `oauth-signing-key` and callback URLs in `enroll.json`.       | [ChatGPT and Claude](beads-hub.md#chatgpt-and-claude)                                                                                |
+| Named spaces   | Separate project and personal lists with their own tools.                                                   | [Create a space](beads-hub.md#create-a-space), [Chat guide](chat.md)                                                                 |
+| Weekly report  | A weekly summary job.                                                                                       | [weekly.md](weekly.md)                                                                                                               |
 
 The runbook mentions machines such as hel, the Pro and a NAS, a private inbox
 repo and Better Stack. Those are the owner's own estate. Replace each with

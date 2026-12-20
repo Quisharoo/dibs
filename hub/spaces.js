@@ -33,8 +33,13 @@ export const spaceName = z
 export const definition = z.strictObject({
   port: z.number().int().min(18200).max(18299),
   tools: z
-    .array(z.enum(workTools))
+    .array(z.enum([...workTools, ...householdTools]))
     .nonempty()
+    .refine(
+      (list) =>
+        list.every((t) => workTools.includes(t)) ||
+        list.every((t) => householdTools.some((h) => h === t))
+    )
     .refine((list) => new Set(list).size === list.length)
 });
 
@@ -88,8 +93,11 @@ export async function loadSpaces(state, directory, home, custom) {
           port,
           name === 'work' ? join(directory, 'policy.json') : undefined
         ),
-        name === 'household'
-          ? { householdLock: join(state, 'household.lock') }
+        householdTools.some((t) => tools.includes(t))
+          ? {
+              itemPrefix: name === 'household' ? 'home' : name,
+              householdLock: join(state, name + '.lock')
+            }
           : {}
       )
     });

@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { createFileCache } from './cache.js';
+import { registerSpaces } from './connector.js';
 import { bearerToken, createGatewayApp } from './http.js';
 import { serveMcp } from './mcp.js';
 import {
@@ -88,10 +89,23 @@ export async function authenticate(file, token, rotation = false) {
 /**
  * @param {Gateway} gateway
  * @param {string} file
+ * @param {import('./spaces.js').Space[]} [spaces]
  * @param {Parameters<typeof createGatewayApp>[0]} [limits]
  */
-export function createAutomationApp(gateway, file, limits) {
+export function createAutomationApp(gateway, file, limits, spaces) {
   const app = createGatewayApp(limits);
+  if (spaces)
+    app.all('/mcp', async (req, res, next) => {
+      const identity = await authenticate(
+        join(dirname(file), 'cli.json'),
+        bearerToken(req)
+      );
+      if (!identity?.grants || identity.tools.length) return next();
+      const { actor, grants } = identity;
+      return serveMcp(req, res, (server) =>
+        registerSpaces(server, spaces, actor, grants)
+      );
+    });
   mountTasks(app, file, { name: 'work', gateway, tools: workTools });
   return app;
 }

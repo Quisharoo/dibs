@@ -638,7 +638,11 @@ async function authorize(with_resource = true, resource = RESOURCE, approve) {
   const consentPage = await page.text();
   assert.match(
     consentPage,
-    resource === HOME ? /household board/ : /work board/
+    resource === HOME
+      ? /household board/
+      : approve
+        ? /Dibs spaces and tools/
+        : /work board/
   );
   // Consent adds only the stylesheet hash; form targets are unchanged.
   const consentPolicy = String(page.headers.get('content-security-policy'));
@@ -907,93 +911,107 @@ function mockGithubExchange(t) {
   });
 }
 
-test('private approval binds a single-use browser proof to the selected household tools', async (t) => {
-  const directory = await mkdtemp(join(tmpdir(), 'join-'));
-  const admin = createGatewayApp();
-  const host = new URL(ORIGIN).hostname;
-  const app = enrollment(
-    admin,
-    directory,
-    'workspace',
-    { host, owner: 'owner' },
-    Date.now,
-    { household: ['list_items', 'add_items'] }
-  );
-  const oauth = await createPublicApp(gateway, {
-    app,
-    approval: app.approval,
-    household: gateway,
-    origin: ORIGIN,
-    secret: randomBytes(32).toString('hex'),
-    redirect_uris: [CALLBACK],
-    labels: {},
-    database_path: ':memory:'
-  });
-  const socket = await listenPrivate(admin, directory);
-  await once(socket, 'listening');
-  const prior = public_base;
-  t.after(async () => {
-    public_base = prior;
-    socket.close();
-    oauth.close();
-    await rm(directory, { recursive: true, force: true });
-  });
-  public_base = (await listen(t, app)).base;
-  const flow = await authorize(true, HOME, async (url, code) => {
-    const send = (method = 'GET') =>
-      new Promise((resolve, reject) => {
-        request(
-          {
-            socketPath: join(directory, 'serve.sock'),
-            path: new URL(url).pathname,
-            method,
-            headers: {
-              'X-Forwarded-Host': host + ':10000',
-              'Tailscale-User-Login': 'owner',
-              Origin: ORIGIN + ':10000'
-            }
-          },
-          (res) => {
-            let body = '';
-            res.on('data', (chunk) => {
-              body += chunk;
-            });
-            res.on('end', () => resolve({ status: res.statusCode, body }));
-          }
-        )
-          .on('error', reject)
-          .end(
-            method === 'POST' ? 'household=list_items&work=show' : undefined
-          );
+for (const unified of [false, true])
+  test(
+    unified
+      ? 'one Dibs approval scopes and revokes tools across spaces'
+      : 'private approval binds a single-use browser proof to the selected household tools',
+    async (t) => {
+      const resource = unified ? RESOURCE : HOME;
+      const path = new URL(resource).pathname;
+      const directory = await mkdtemp(join(tmpdir(), 'join-'));
+      const admin = createGatewayApp();
+      const host = new URL(ORIGIN).hostname;
+      const app = enrollment(
+        admin,
+        directory,
+        'workspace',
+        { host, owner: 'owner' },
+        Date.now,
+        { work: ['show', 'create'], household: ['list_items', 'add_items'] }
+      );
+      const oauth = await createPublicApp(gateway, {
+        app,
+        approval: app.approval,
+        household: gateway,
+        origin: ORIGIN,
+        secret: randomBytes(32).toString('hex'),
+        redirect_uris: [CALLBACK],
+        labels: {},
+        database_path: ':memory:'
       });
-    const page = await send();
-    assert(page.body.includes(code));
-    assert(!page.body.includes('name="work"'));
-    const approved = await send('POST');
-    assert.equal(approved.status, 200);
-    assert.match(approved.body, /<h1>Access approved<\/h1>/);
-    assert.match(approved.body, /Go back to the app that asked/);
-    assert.equal((await send('POST')).status, 410);
-  });
-  const token = await exchange(flow, { resource: HOME });
-  assert.equal(token.status, 200, await token.clone().text());
-  const { access_token } = await token.json();
-  const list = { method: 'tools/list' };
-  assert.equal((await callMcp(access_token, list)).status, 401);
-  const result = await (
-    await callMcp(access_token, list, '/household/mcp')
-  ).json();
-  assert.deepEqual(
-    result.result.tools.map(
-      /** @param {{name:string}} tool */ (tool) => tool.name
-    ),
-    ['list_items']
+      const socket = await listenPrivate(admin, directory);
+      await once(socket, 'listening');
+      const prior = public_base;
+      t.after(async () => {
+        public_base = prior;
+        socket.close();
+        oauth.close();
+        await rm(directory, { recursive: true, force: true });
+      });
+      public_base = (await listen(t, app)).base;
+      const flow = await authorize(true, resource, async (url, code) => {
+        const send = (method = 'GET') =>
+          new Promise((resolve, reject) => {
+            request(
+              {
+                socketPath: join(directory, 'serve.sock'),
+                path: new URL(url).pathname,
+                method,
+                headers: {
+                  'X-Forwarded-Host': host + ':10000',
+                  'Tailscale-User-Login': 'owner',
+                  Origin: ORIGIN + ':10000'
+                }
+              },
+              (res) => {
+                let body = '';
+                res.on('data', (chunk) => {
+                  body += chunk;
+                });
+                res.on('end', () => resolve({ status: res.statusCode, body }));
+              }
+            )
+              .on('error', reject)
+              .end(
+                method === 'POST' ? 'household=list_items&work=show' : undefined
+              );
+          });
+        const page = await send();
+        assert(page.body.includes(code));
+        assert.equal(page.body.includes('name="work"'), unified);
+        if (unified)
+          assert.doesNotMatch(page.body, /type="checkbox"[^>]* checked/);
+        const approved = await send('POST');
+        assert.equal(approved.status, 200);
+        assert.match(approved.body, /<h1>Access approved<\/h1>/);
+        assert.match(approved.body, /Go back to the app that asked/);
+        assert.equal((await send('POST')).status, 410);
+      });
+      const token = await exchange(flow, { resource });
+      assert.equal(token.status, 200, await token.clone().text());
+      const { access_token } = await token.json();
+      const list = { method: 'tools/list' };
+      assert.equal(
+        (await callMcp(access_token, list, unified ? '/household/mcp' : '/mcp'))
+          .status,
+        401
+      );
+      const result = await (await callMcp(access_token, list, path)).json();
+      assert.deepEqual(
+        result.result.tools.map(
+          /** @param {{name:string}} tool */ (tool) => tool.name
+        ),
+        unified
+          ? ['work__show', 'household__list_items', 'list_spaces']
+          : ['list_items']
+      );
+      const [grant] = oauth.grants.list();
+      assert.deepEqual(grant.grants, {
+        ...(unified ? { work: ['show'] } : {}),
+        household: ['list_items']
+      });
+      assert(oauth.grants.revoke(grant.actor));
+      assert.equal((await callMcp(access_token, list, path)).status, 401);
+    }
   );
-  const [grant] = oauth.grants.list();
-  assert.deepEqual(grant.grants, { household: ['list_items'] });
-  assert(oauth.grants.revoke(grant.actor));
-  assert.equal(
-    (await callMcp(access_token, list, '/household/mcp')).status,
-    401
-  );
-});

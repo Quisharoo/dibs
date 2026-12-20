@@ -110,6 +110,17 @@ set -eu
 work=$1
 name=hub
 client_bin=$work/native
+placeholder_client
+configure_client
+set_status 'starting the core'
+rc=0
+"$work/client/dibs" create early 2>"$work/early" || rc=$?
+[[ $rc == 75 ]]
+grep -q 'not ready yet (starting the core)' "$work/early"
+DIBS_LOCAL_PROBE=1 BEADS_CALLER=claude BEADS_CALLER_SESSION=demo quiet "$work/client/bdh" ready
+set_status ready
+BEADS_CALLER=claude BEADS_CALLER_SESSION=demo "$work/client/dibs" ready
+placeholder_client
 configure_client
 BEADS_CALLER=claude BEADS_CALLER_SESSION=demo "$work/client/bdh" ready`,
     'test',

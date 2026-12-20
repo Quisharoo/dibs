@@ -32,9 +32,10 @@ enforced, so these are the invariants it keeps:
   hand work to an agent holding the operator's keys; acceptance-criteria and
   project policies hold across every create envelope; memory writes are limited
   to `memory_actors` ([`policy.spec.js`](hub/policy.spec.js)).
-- **Public tokens are bound to one board.** OAuth verification fails closed,
-  binds each token to a single resource (audience), and re-checks the owner on
-  every request ([`gateway.spec.js`](hub/gateway.spec.js)).
+- **Public tokens are bound to one resource.** OAuth verification fails closed,
+  binds each token to a single resource (audience), and checks the owner or
+  saved grant on every request. Dibs exposes only tools selected for each space
+  ([`gateway.spec.js`](hub/gateway.spec.js)).
 - **Destructive routes are off.** Delete and sweep are not exposed through the
   gateway.
 

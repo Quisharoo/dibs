@@ -83,38 +83,55 @@ jobs:
         run: |
           b=$RUNNER_TEMP/contract-bin
           scripts/contract/dev-restart.sh "$b/core/bd" "$b/bd" "$b/dolt"
-      - name: Compose quickstart survives container replacement
-        run: |
-          set -euo pipefail
-          docker compose up -d
-          docker compose up --wait --wait-timeout 120
-          test "$(docker compose port hub 28132)" = 127.0.0.1:28132
-          test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:28132/v0/beads/issues)" = 401
-          docker inspect "$(docker compose ps -q hub)" | jq -e '.[0].HostConfig.PortBindings | keys == ["28132/tcp"]'
-          id=$(docker compose exec -T hub dibs create "Try Dibs" -d "Check persistence" --json | jq -er .id)
-          docker compose down
-          docker compose up --wait --wait-timeout 120
-          docker compose exec -T hub dibs show "$id" --json |
-            jq -e --arg id "$id" '.[0] | .id == $id and .title == "Try Dibs"'
-          docker compose down
 
-  # The same quickstart on native arm64 (Apple Silicon, Graviton, Ampere).
-  compose-arm64:
-    runs-on: ubuntu-24.04-arm
+  # The Compose quickstart on each architecture, in parallel with the contract
+  # test. The image build reuses cached layers, so a core built from source is
+  # built once, not on every run.
+  compose:
+    name: compose (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+            machine: x86_64
+          # Native arm64 (Apple Silicon, Graviton, Ampere).
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            machine: aarch64
+    runs-on: ${{ matrix.runner }}
+    env:
+      # Compose then runs the image built below instead of building its own.
+      COMPOSE_PROJECT_NAME: dibs
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Compose quickstart survives container replacement on arm64
+        with:
+          persist-credentials: false
+      - name: Use Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build the hub image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          tags: dibs-hub:latest
+          cache-from: type=gha,scope=compose-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=compose-${{ matrix.arch }}
+      - name: Compose quickstart survives container replacement
+        run: scripts/contract/compose-quickstart.sh ${{ matrix.machine }}
+      # hub-0fyi.21: a first start slower than the old health budget (about
+      # 90s in CI) must pass the first `up --wait`, with no retry.
+      - name: Compose first start survives slow initialization
         run: |
           set -euo pipefail
-          docker compose up -d
-          docker compose up --wait --wait-timeout 120
-          test "$(docker compose exec -T hub uname -m)" = aarch64
-          test "$(docker compose port hub 28132)" = 127.0.0.1:28132
-          test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:28132/v0/beads/issues)" = 401
-          id=$(docker compose exec -T hub dibs create "Try Dibs" -d "Check persistence" --json | jq -er .id)
-          docker compose down
-          docker compose up --wait --wait-timeout 120
-          docker compose exec -T hub dibs show "$id" --json |
-            jq -e --arg id "$id" '.[0] | .id == $id and .title == "Try Dibs"'
-          docker compose down
+          docker compose down --volumes
+          slow=(-f compose.yaml -f scripts/contract/compose-slow-start.yaml)
+          docker compose "${slow[@]}" up -d
+          docker compose "${slow[@]}" up --wait --wait-timeout 330
+          # Captured first: grep -q closing the pipe early fails pipefail.
+          logs=$(docker compose "${slow[@]}" logs hub)
+          grep -q 'Local hub ready. In another terminal' <<< "$logs"
+          docker compose "${slow[@]}" exec -T hub dibs ready --limit 1
+          docker compose "${slow[@]}" down --volumes

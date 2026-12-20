@@ -14,6 +14,7 @@ import { loadPolicy, refusal } from './policy.js';
 const key = '[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,254}';
 const routes = Object.entries({
   'GET context': 'context',
+  'GET blocked': 'blocked.list',
   'GET ready': 'ready.list',
   'GET ready:count': 'ready.count',
   'GET stats': 'stats.get',

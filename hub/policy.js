@@ -210,7 +210,7 @@ export function refusal(policy, operation, body, machine) {
     return (
       'Principle 9. Name the project, so the owner and each queue see only their own work: ' +
       `give every new issue exactly one of ${projects.join(', ')}. ` +
-      "For example dibs create ... -l app,repo:onemore, or -l personal for the owner's own tasks."
+      "For example dibs create ... -l app,repo:myapp, or -l personal for the owner's own tasks."
     );
   return undefined;
 }

@@ -9,13 +9,26 @@ import { ToolError } from './tools.js';
 
 /** @import {Gateway, CoreRequest} from './tools.js' */
 
-const id = z.string().regex(/^home-[a-z0-9]+$/);
+const id = z.string().regex(/^[a-z][a-z0-9]{1,19}-[a-z0-9]+$/);
 const title = z.string().trim().min(1).max(255);
 const status = z.enum(['open', 'closed']);
+const timestamp = z.iso.datetime({ offset: true });
+const schedule = {
+  due_at: timestamp
+    .optional()
+    .describe('Deadline with UTC offset. Does not send a reminder.'),
+  remind_at: timestamp
+    .optional()
+    .describe(
+      'Schedule a Dibs inbox reminder with UTC offset. Check list_items with inbox=true for delivery. The hub may also alert its configured decision chat.'
+    )
+};
 const item = z.object({
   id,
   title,
   status,
+  ...schedule,
+  reminded_at: timestamp.optional(),
   close_reason: z.string().optional(),
   quantity: z.number().int().positive().optional(),
   description: z.string().optional(),
@@ -24,10 +37,18 @@ const item = z.object({
 const stored = item
   .extend({
     revision: z.string().optional(),
-    metadata: z.object({ quantity: item.shape.quantity }).optional()
+    metadata: z
+      .object({
+        quantity: item.shape.quantity,
+        dibs_remind_at: timestamp.optional(),
+        dibs_reminded_at: timestamp.optional()
+      })
+      .optional()
   })
   .transform(({ metadata, ...row }) => ({
     ...row,
+    remind_at: metadata?.dibs_remind_at,
+    reminded_at: metadata?.dibs_reminded_at,
     quantity: metadata?.quantity
   }));
 const added = item.extend({ merged: z.boolean().optional() });
@@ -36,13 +57,19 @@ const changes = z
     id: id.optional(),
     title: title.optional(),
     new_title: title.optional(),
+    due_at: schedule.due_at.nullable(),
+    remind_at: schedule.remind_at.nullable(),
     reason: z.enum(['completed', 'removed']).optional(),
     reopen: z.literal(true).optional()
   })
   .refine(
     (a) =>
       !!a.id !== !!a.title &&
-      !!(a.reason || a.reopen || a.new_title) &&
+      (a.reason ||
+        a.reopen ||
+        a.new_title ||
+        a.due_at !== undefined ||
+        a.remind_at !== undefined) &&
       !(a.reason && a.reopen)
   );
 const cursor = z.string().max(4096).optional();
@@ -65,26 +92,34 @@ const tools = /** @type {const} */ ({
         title: title.optional(),
         items: z.array(title).min(1).max(40).optional(),
         shopping: z.boolean().default(false),
+        ...schedule,
         idempotency_key
       })
+      .refine(
+        (a) => !a.shopping || !(a.due_at || a.remind_at),
+        'Schedule to-dos separately from shopping.'
+      )
       .refine((a) => !!a.title !== !!a.items, 'Supply either title or items.'),
     z.object({ items: z.array(added), candidates: z.array(item).optional() })
   ],
   list_items: [
-    'List household items. Defaults to open unless looking up ids. Search matches part of a title or description.',
+    'List items. inbox=true returns delivered reminders on open items. due_before and due_after filter deadlines. Defaults to open unless looking up ids. Search matches part of a title or description.',
     z
       .strictObject({
         cursor,
         ids: z.array(id).min(1).max(40).optional(),
         kind: z.enum(['todo', 'shopping', 'meal']).optional(),
         status: status.optional(),
+        inbox: z.boolean().optional(),
+        due_before: timestamp.optional(),
+        due_after: timestamp.optional(),
         search: title.optional()
       })
       .refine((a) => !a.cursor || !a.ids),
     page
   ],
   update_items: [
-    'Change one or more items together. Use exact id or exact title (case insensitive, open first). Set reason completed for bought/done or removed for cancelled. Use reopen to undo and new_title to rename, together if needed. If ambiguous ask which candidate and retry the whole batch by ID.',
+    'Change one or more items together. Use exact id or exact title (case insensitive, open first). Set reason completed for bought/done or removed for cancelled. Set due_at or remind_at to null to clear it. Use reopen to undo and new_title to rename, together if needed. If ambiguous ask which candidate and retry the whole batch by ID.',
     z.strictObject({ items: z.array(changes).min(1).max(40) }),
     z.object({ items: z.array(item), candidates: z.array(item).optional() })
   ],
@@ -158,13 +193,21 @@ async function lookup(call, id) {
  * @param {Call} call
  * @param {string} [cursor]
  * @param {string} [status]
+ * @param {{due_before?:string,due_after?:string,inbox?:boolean}} [filters]
  */
-async function readPage(call, cursor, status = 'open') {
+async function readPage(call, cursor, status = 'open', filters = {}) {
   return page.extend({ items: z.array(stored) }).parse(
     await call({
       method: 'GET',
       path: '/issues',
-      params: { status, limit: 100, cursor }
+      params: {
+        status,
+        limit: 100,
+        cursor,
+        due_before: filters.due_before,
+        due_after: filters.due_after,
+        has_metadata_key: filters.inbox ? 'dibs_reminded_at' : undefined
+      }
     })
   );
 }
@@ -248,6 +291,8 @@ async function update(call, actor, args, grants) {
     !grants.includes('update_items') &&
     args.items.some(
       (a) =>
+        a.due_at !== undefined ||
+        a.remind_at !== undefined ||
         (a.reason && !grants.includes('done')) ||
         (a.new_title && !grants.includes('edit')) ||
         (a.reopen && !grants.includes('reopen')) ||
@@ -280,13 +325,38 @@ async function update(call, actor, args, grants) {
       throw new ToolError('Changed', 409);
     const target = { id: targetId };
     const expected_version = current.revision;
-    if (a.new_title || a.reopen) {
+    if (a.remind_at && (a.reason || (current.status === 'closed' && !a.reopen)))
+      throw new ToolError('Open item required', 400);
+    const reminder =
+      a.reason && (current.remind_at || current.reminded_at)
+        ? null
+        : a.remind_at;
+    const change =
+      a.new_title ||
+      a.reopen ||
+      a.due_at !== undefined ||
+      reminder !== undefined;
+    if (change) {
       writes.push({
         kind: 'update',
         update: {
           target,
           expected_version,
-          patch: { title: a.new_title, status: a.reopen ? 'open' : undefined }
+          patch: {
+            ...(a.due_at === undefined ? {} : { due_at: a.due_at }),
+            ...(reminder === undefined
+              ? {}
+              : {
+                  metadata: reminder
+                    ? {
+                        set: { dibs_remind_at: reminder },
+                        unset: ['dibs_reminded_at']
+                      }
+                    : { unset: ['dibs_remind_at', 'dibs_reminded_at'] }
+                }),
+            title: a.new_title,
+            status: a.reopen ? 'open' : undefined
+          }
         }
       });
       ids.push(targetId);
@@ -296,7 +366,7 @@ async function update(call, actor, args, grants) {
         kind: 'close',
         close: {
           target,
-          expected_version: a.new_title ? undefined : expected_version,
+          expected_version: change ? undefined : expected_version,
           reason: a.reason
         }
       });
@@ -306,6 +376,11 @@ async function update(call, actor, args, grants) {
       item.parse({
         ...current,
         title: a.new_title ?? current.title,
+        due_at:
+          a.due_at === undefined ? current.due_at : (a.due_at ?? undefined),
+        remind_at:
+          reminder === undefined ? current.remind_at : (reminder ?? undefined),
+        reminded_at: reminder === undefined ? current.reminded_at : undefined,
         status: a.reopen ? 'open' : a.reason ? 'closed' : current.status,
         close_reason: a.reopen
           ? undefined
@@ -360,7 +435,7 @@ async function serialized(path, run) {
  * @param {string} actor
  * @param {z.output<typeof tools.add_items[1]> | z.output<typeof tools.plan_meal[1]>} args
  */
-async function create(call, actor, args) {
+async function create(call, actor, args, prefix = 'home') {
   const meal = 'date' in args;
   const shopping = !meal && args.shopping;
   const titles = meal
@@ -369,12 +444,15 @@ async function create(call, actor, args) {
   const rows = titles.map((title) => ({
     title,
     issue_type: 'task',
+    due_at: meal ? undefined : args.due_at,
     priority: 2,
     labels: [meal ? 'meal' : shopping ? 'shopping' : 'todo'],
     description: meal ? [args.date, ...args.ingredients].join('\n') : ''
   }));
   const key = args.idempotency_key;
-  const request_hash = digest(rows);
+  const request_hash = digest(
+    !meal && args.remind_at ? [rows, args.remind_at] : rows
+  );
   const tag = 'receipt_' + digest([actor, key, 0]).slice(0, 32);
   const receipt = z.object({ request_hash: z.string(), items: z.array(added) });
   if (key) {
@@ -407,7 +485,8 @@ async function create(call, actor, args) {
         .parse(
           await call({
             method: 'GET',
-            path: '/issues/home-' + digest([actor, key, 0]).slice(0, 32)
+            path:
+              '/issues/' + prefix + '-' + digest([actor, key, 0]).slice(0, 32)
           })
         );
       if (prior.metadata?.request_hash !== request_hash)
@@ -416,7 +495,7 @@ async function create(call, actor, args) {
         items: rows.map((row, i) =>
           added.parse({
             ...row,
-            id: 'home-' + digest([actor, key, i]).slice(0, 32),
+            id: prefix + '-' + digest([actor, key, i]).slice(0, 32),
             status: 'open'
           })
         )
@@ -464,10 +543,12 @@ async function create(call, actor, args) {
       items.push(added.parse({ ...current, quantity, merged: true }));
     } else {
       const id =
-        'home-' +
+        prefix +
+        '-' +
         (key
           ? digest([actor, key, items.length]).slice(0, 32)
           : randomUUID().replaceAll('-', ''));
+      if (!meal && args.remind_at) metadata.dibs_remind_at = args.remind_at;
       if (count > 1) metadata.quantity = count;
       writes.push({
         kind: 'create',
@@ -478,6 +559,7 @@ async function create(call, actor, args) {
           ...row,
           id,
           status: 'open',
+          remind_at: meal ? undefined : args.remind_at,
           quantity: count > 1 ? count : undefined,
           merged: count > 1 ? true : undefined
         })
@@ -495,7 +577,7 @@ async function create(call, actor, args) {
 }
 
 /**
- * @param {Gateway & {householdLock?:string}} gateway
+ * @param {Gateway & {householdLock?:string,itemPrefix?:string}} gateway
  * @param {string} actor
  * @param {Name} name
  * @param {unknown} input
@@ -503,19 +585,27 @@ async function create(call, actor, args) {
  */
 async function invoke(gateway, actor, name, input, grants) {
   /** @type {Call} */
-  const call = (req) => gateway(name, actor, req);
+  const call = (req) => {
+    if (
+      req.path.startsWith('/issues/') &&
+      !req.path.startsWith('/issues/' + (gateway.itemPrefix ?? 'home') + '-')
+    )
+      throw new ToolError('Wrong space', 400);
+    return gateway(name, actor, req);
+  };
   if (name === 'add_items' || name === 'plan_meal') {
     const args = tools[name][1].parse(input);
     // Old add-only clients never had permission to look up existing groceries.
     if (
       'shopping' in args &&
-      args.shopping &&
       !grants.includes('add_items') &&
-      !permitted(grants).includes('list_items')
+      (args.due_at ||
+        args.remind_at ||
+        (args.shopping && !permitted(grants).includes('list_items')))
     )
       throw new ToolError('Permission required', 403);
     const receipt = await serialized(gateway.householdLock, () =>
-      create(call, actor, args)
+      create(call, actor, args, gateway.itemPrefix)
     );
     return 'date' in args ? item.parse(receipt.items[0]) : receipt;
   }
@@ -525,13 +615,18 @@ async function invoke(gateway, actor, name, input, grants) {
     const args = tools.list_items[1].parse(input);
     const result = args.ids
       ? { items: /** @type {Item[]} */ ([]) }
-      : await readPage(call, args.cursor, args.status);
+      : await readPage(call, args.cursor, args.status, args);
     for (const id of args.ids ?? []) result.items.push(await lookup(call, id));
     const search = args.search?.toLowerCase();
     return page.parse({
       ...result,
       items: result.items.filter(
         (i) =>
+          (!args.inbox || (i.reminded_at && i.status === 'open')) &&
+          (!args.due_before ||
+            (i.due_at && Date.parse(i.due_at) < Date.parse(args.due_before))) &&
+          (!args.due_after ||
+            (i.due_at && Date.parse(i.due_at) > Date.parse(args.due_after))) &&
           (!args.status || args.status === i.status) &&
           (!args.kind || i.labels?.includes(args.kind)) &&
           (!search ||
@@ -572,27 +667,24 @@ function failure(error) {
     error.message === 'Permission required'
   )
     return error;
-  if (status === 404) return new ToolError('Household item not found.', 404);
+  if (status === 404) return new ToolError('Item not found.', 404);
   if (status === 400 || status === 422)
-    return new ToolError(
-      'Invalid household input. Check the tool arguments.',
-      400
-    );
+    return new ToolError('Invalid item input. Check the tool arguments.', 400);
   if (status === 409 || status === 412)
     return new ToolError(
       error instanceof ToolError && error.message === keyConflict
         ? error.message
-        : 'Household item changed. Check it before retrying.',
+        : 'Item changed. Check it before retrying.',
       409
     );
   return new ToolError(
-    'Household service unavailable. Try later. For uncertain adds or meals, reuse the same key or check the list first.',
+    'Dibs service unavailable. Try later. For uncertain adds or meals, reuse the same key or check the list first.',
     503
   );
 }
 /**
  * @param {import('express').Express} app
- * @param {Gateway & {householdLock?:string}} gateway
+ * @param {Gateway & {householdLock?:string,itemPrefix?:string}} gateway
  * @param {string} file
  */
 export function mountHousehold(app, gateway, file) {
@@ -629,15 +721,17 @@ export function mountHousehold(app, gateway, file) {
 
 /**
  * @param {import('@modelcontextprotocol/sdk/server/mcp.js').McpServer} server
- * @param {Gateway & {householdLock?:string}} gateway
+ * @param {Gateway & {householdLock?:string,itemPrefix?:string}} gateway
  * @param {string} actor
  * @param {string[]} [allowed]
+ * @param {string} [prefix]
  */
 export function registerHousehold(
   server,
   gateway,
   actor,
-  allowed = householdTools
+  allowed = householdTools,
+  prefix = ''
 ) {
   for (const name of permitted(allowed)) {
     const [summary, inputSchema, outputSchema] = tools[name];
@@ -651,7 +745,7 @@ export function registerHousehold(
           '.'
         : summary;
     server.registerTool(
-      name,
+      prefix + name,
       {
         description,
         inputSchema,
@@ -682,7 +776,7 @@ export function registerHousehold(
                       ? 'Merged matching groceries and increased quantity.'
                       : 'items' in result
                         ? result.items.length + ' items returned.'
-                        : 'Household item confirmed.'
+                        : 'Item confirmed.'
               }
             ]
           };

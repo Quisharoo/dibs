@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # npm run dev: a local hub on loopback (Dolt, core and the CLI gateway), with
 # its data under .dev/ so it survives restarts and never touches the contract
-# tests' throwaway stacks. Ctrl-C stops every server and frees the ports.
+# tests' throwaway stacks. Ctrl-C stops every server, including the database
+# proxy the core leaves behind (hub/local.sh stop_local), and frees the ports.
 #
 # Binaries: BEADS_DEV_CLIENT (default bd-hub, as the installer puts it in
 # ~/.local/bin), BEADS_DEV_CORE (default the client) and BEADS_DEV_DOLT
@@ -50,6 +51,7 @@ shutdown() {
 trap shutdown EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+echo "dev: starting in $work. Use the client once dev reports the hub ready below."
 start_local
 
 # Keep one default session across invocations of the dev client.

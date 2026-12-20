@@ -12,6 +12,7 @@ import { z } from 'zod';
 import { administration, agentInvite, inviteScriptHash } from './admin.js';
 import { approvePage, approvedPage, stoppedPage } from './approval-page.js';
 import { authenticate } from './automation.js';
+import { heldClaims, releaseClaim } from './claims.js';
 import {
   cliReadTools,
   cliTools,
@@ -574,6 +575,7 @@ export function ownerKey(config, now, directory) {
  * @param {string} project
  * @param {unknown} config
  * @param {()=>number} [now]
+ * @param {()=>Promise<string[]>} [inbox]
  * @param {Record<string,string[]>} [spaces]
  * @param {import('./cli.js').CliSpace[]} [custom] - Custom spaces, served
  * here as on the private listener, for machines that use this endpoint.
@@ -585,7 +587,8 @@ export function enrollment(
   config,
   now = Date.now,
   spaces = { work: workTools },
-  custom = []
+  custom = [],
+  inbox
 ) {
   const parsed = settings.parse(config);
   const { host } = parsed;
@@ -643,13 +646,19 @@ export function enrollment(
         .filter(([, e]) => !e.failure && !e.busy && e.expires > now())
         .map(([id, e]) => ({
           id,
-          actor: e.kind === 'oauth' ? 'App for ' + e.space : e.actor,
+          actor:
+            e.kind === 'oauth'
+              ? 'App for ' + (e.space === 'work' ? 'Dibs' : e.space)
+              : e.actor,
           kind: e.kind + (e.approved ? ' approved, awaiting exchange' : ''),
           code: e.digest.slice(0, 12)
         })),
     (id) => !pending.get(id)?.busy && pending.delete(id),
     () => openHumanGates(directory),
-    async () => clientsBehind(directory, await clientRelease())
+    async () => clientsBehind(directory, await clientRelease()),
+    () => heldClaims(directory, project),
+    (choice) => releaseClaim(directory, project, choice),
+    inbox
   );
   /** @param {string} from */
   function waitingFrom(from) {
@@ -917,11 +926,13 @@ export function enrollment(
         );
     const { actor, digest } = entry;
     const cli = entry.kind === 'machine' || entry.kind === 'cloud';
-    const choices = entry.space
-      ? { [entry.space]: spaces[entry.space] }
-      : cli
-        ? { work: cliTools }
-        : spaces;
+    const unified = entry.space === 'work';
+    const choices =
+      entry.space && !unified
+        ? { [entry.space]: spaces[entry.space] }
+        : cli
+          ? { work: cliTools }
+          : spaces;
     const read = (/** @type {string} */ tool) =>
       cli
         ? cliReadTools.includes(tool)
@@ -932,7 +943,7 @@ export function enrollment(
           id,
           entry,
           choices,
-          checked: cli || Boolean(entry.space),
+          checked: cli || (!unified && Boolean(entry.space)),
           cli,
           read,
           nav,
@@ -965,7 +976,11 @@ export function enrollment(
           })
         );
     if (entry.space) {
-      entry.approved = grants[entry.space];
+      entry.approved = unified
+        ? Object.entries(grants).flatMap(([name, tools]) =>
+            tools.map((t) => name + '/' + t)
+          )
+        : grants[entry.space];
       return res.type('html').send(approvedPage({ entry, grants, read, nav }));
     }
     entry.busy = true;

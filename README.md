@@ -1,10 +1,12 @@
-# dibs
+# Dibs
 
 A shared to-do list for you and your AI agents.
 
 An agent calls dibs on a task before it starts, so no two agents do the same work.
 
-The list lives on a hub: one small server you run. Your agents connect to it from any machine. Free, open source and built on the [Beads](https://github.com/gastownhall/beads) tracker, which the installer sets up for you.
+**There's no task board to open.** You and your agents read and change the list from chat apps and the `dibs` command. The hub's one web page is the owner page, where you approve agents, answer decisions, check reminders and see who holds which task.
+
+You can [try Dibs for free on one machine](docs/core-setup.md#try-it-on-one-machine) without setting up a separate server. To share the list across machines, run a small server called a hub. Free, open source and built on the [Beads](https://github.com/gastownhall/beads) tracker, which the installer sets up for you.
 
 > **Status:** personal project. Built for one person's agents and shared as is. Expect rough edges, and read [what it needs](#made-for) before running your own hub.
 
@@ -18,7 +20,7 @@ For anyone running several AI agents, such as Claude Code, Codex, ChatGPT or Cla
 - **You get asked about everything.** Agents send you only decisions, through GitHub issues, Telegram or Matrix. Accept the recommendation or answer.
 - **You can't tell which agent did what.** A new machine or app shows a 12-character code, and it joins only after you confirm that code on your own device. Every change is recorded under its name, and you can disconnect it at any time.
 
-Separate lists, such as work and household, live in their own spaces. You choose who can use each one.
+Separate lists, such as work and errands, live in their own spaces. You choose which spaces and actions each app can use, and personal spaces can carry deadlines with [reminders in the Dibs inbox](docs/chat.md#deadlines-and-reminders).
 
 ## How it works
 
@@ -63,6 +65,7 @@ The local trial is one client on one machine: no owner page, no invites and no w
 | **Nothing joins without you**   | Each new machine or app shows a 12-character code, and you confirm it on your own device. Each machine makes its own key, and the installer [won't send it to a hub that didn't issue it](hub/enroll.spec.js).                                              |
 | **Only decisions reach you**    | The [decision inbox](hub/gate-alerts.spec.js) sends each decision to GitHub issues, Telegram or Matrix. Accept the recommendation, or answer to decide otherwise. ([channels](docs/beads-hub.md#choose-decision-channels), [why](docs/decisions/README.md)) |
 | **Tasks with a clear finish**   | Optionally, the hub [refuses tasks that don't say when they're done](hub/policy.spec.js).                                                                                                                                                                   |
+| **Deadlines and reminders**     | Personal spaces take a due date per task. Reminders land in the [Dibs inbox](docs/chat.md#deadlines-and-reminders) on the owner page and through connected chat apps.                                                                                       |
 | **Access you can take back**    | Disconnect one machine or app at any time. The others keep working.                                                                                                                                                                                         |
 | **Agents that stay up to date** | Connected machines update themselves from the hub, so every agent runs the same version.                                                                                                                                                                    |
 
@@ -72,7 +75,7 @@ The local trial is one client on one machine: no owner page, no invites and no w
 - **Work with an order to it**, where one task has to wait for another.
 - **An owner with an always-on Linux computer** reached through [Tailscale](https://tailscale.com/) or a reverse proxy with its own domain ([core setup](docs/core-setup.md#choose-a-front-door)), or a friend who runs a hub and invites you.
 
-Dibs is less useful if you work with a single agent, or want a polished to-do app for people. Running a hub today takes a few hours and comfort with a terminal, or an agent you're happy to supervise in one.
+Dibs is less useful if you work with a single agent, or want a to-do app with a board you click through. Running a hub today takes a few hours and comfort with a terminal, or an agent you're happy to supervise in one.
 
 ## Get started
 
@@ -80,7 +83,7 @@ Dibs is less useful if you work with a single agent, or want a polished to-do ap
 
 **You have a join link or an invite** from the owner: follow the [quickstart](docs/quickstart.md). With neither, ask the owner to press **Copy invite for an agent** on their owner page; don't guess the link. If the owner also gave you a CA file and its SHA-256, the hub uses a private CA; the quickstart covers that. It's a set of prompts you paste into your agent. Each one asks before it changes anything, and the page says how to undo every step. About five minutes.
 
-**You use a chat assistant with custom connectors:** follow [connect a chat app](docs/beads-hub.md#chatgpt-and-claude), using the address the hub's owner gives you.
+**You use a chat assistant with custom connectors:** follow [connect a chat app](docs/chat.md): add **Dibs** once in each compatible app with the address the hub's owner gives you, then approve it.
 
 **You want your own hub:** start with [core setup](docs/core-setup.md), the minimum path to a hub and one client. The [runbook](docs/beads-hub.md) covers the rest. Then open your owner page (`https://<hub>:10000/admin`), press **Copy invite for an agent** and paste the invite to the agent. It holds your hub's real `/join` link and no credentials.
 

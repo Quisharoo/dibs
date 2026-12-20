@@ -2,7 +2,8 @@
 
 Status: Accepted 2026-12-14 (hub-jsx3.14, hub-segw.13, hub-segw.25,
 beads-hub#59, #79); CPU budget and worker upgrade 2026-12-15 (hub-eaas7);
-per-bead activity and owner release 2026-12-19 (hub-ieeym)
+per-bead activity and coordinator release 2026-12-19 (hub-ieeym, hub-w85gv);
+owner release from /admin 2026-12-19 (hub-ieeym)
 
 ## Decision
 
@@ -22,11 +23,24 @@ per-bead activity and owner release 2026-12-19 (hub-ieeym)
   where a holder heartbeats the issue it is working on.
 - A running worker re-executes when its installed script changes, so new rules
   reach existing claims. Both idle windows restart.
-- An agent can release its own claim with `bdh unclaim`. A machine the owner
-  granted with `hub/grant-release.sh` can release another holder's claim with
-  `bdh unclaim <id> --force --reason "<why>"`. It sends core's
-  `expected_assignee` compare-and-set naming the current holder, never `force`,
-  so a claim that moved is left alone. The reason goes in the bead's notes.
+- An agent can release its own claim with `bdh unclaim`. Another holder's claim
+  has two release paths, and both name the holder they expect, so a claim that
+  moved is left alone. Neither uses core's `force`.
+- The owner, from a phone or any browser, uses `/admin` → Claimed work. The row
+  lists held beads stalest first. Release needs the confirm box, and the reason
+  goes in the bead's notes. The form carries the holder and the bead's
+  `updated_at`: lease renewals leave both alone, and any real write, a release
+  and re-claim included, moves `updated_at`. The hub re-reads the bead and
+  writes nothing if either changed. It then makes one update, as `owner/admin`:
+  it clears the holder, reopens the bead and adds the note, fenced by core on
+  the revision it just read (`expected_version`) and on the holder
+  (`expected_assignee`). This is an action the owner starts, not a question to
+  the owner, so it is not a decision for the inbox (0002).
+- A coordinator agent, without the owner, uses
+  `bdh unclaim <id> --force --reason "<why>"` on a machine the owner granted
+  with `hub/grant-release.sh`. It sends core's `expected_assignee`
+  compare-and-set naming the current holder, and the note records the
+  authenticated coordinator, the prior holder and the reason (hub-w85gv).
 
 ## Why
 
@@ -49,6 +63,10 @@ per-bead activity and owner release 2026-12-19 (hub-ieeym)
   thread running unrelated automation, after its PR merged. Every route to
   release it was refused (hub-dh5zn), so the owner's reassignment could not take
   effect.
+- Coordinator sessions clear other agents' stale claims during triage, with no
+  owner present, so they keep the command-line grant. The owner rarely sits at a
+  machine with a granted shell, and `/admin` already holds the owner's sign-in
+  and works on a phone, so the owner's release lives there and needs no grant.
 
 ## Revisit if
 

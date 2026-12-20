@@ -57,11 +57,15 @@ const registry = z.record(
 );
 /**
  * @param {string} directory
+ * @param {()=>Promise<string[]>} [inbox]
  * @param {Record<string,string[]>} spaces
  * @param {()=>{id:string,actor:string,kind:string,code:string}[]} pending
  * @param {(id:string)=>boolean} deny
  * @param {()=>Promise<{id:string,description?:string}[]>} gates - Open human gates.
  * @param {()=>Promise<{actor:string,seen?:string}[]>} [behind] - Machines on another client.
+ * @param {()=>Promise<import('./claims.js').Claim[]>} [claimed] - Held claims, stalest first.
+ * @param {(choice:{id:string,holder:string,updated:string,reason?:string})=>Promise<'released'|'moved'|'missing'>} [release]
+ * Releases one claim if its holder and last write are unchanged (claims.js releaseClaim).
  */
 export function administration(
   directory,
@@ -69,7 +73,10 @@ export function administration(
   pending,
   deny,
   gates,
-  behind = async () => []
+  behind = async () => [],
+  claimed = async () => [],
+  release = async () => 'missing',
+  inbox = async () => []
 ) {
   /** @type {OAuthAdmin|undefined} */
   let oauth;
@@ -112,6 +119,20 @@ export function administration(
       const action = form.get('action');
       if (action === 'deny') {
         if (!deny(form.get('id') ?? '')) return res.sendStatus(410);
+      } else if (action === 'release' && form.get('confirm') === 'yes') {
+        const outcome = await release({
+          id: form.get('id') ?? '',
+          holder: form.get('holder') ?? '',
+          updated: form.get('updated') ?? '',
+          reason: form.get('reason') ?? ''
+        });
+        if (outcome === 'moved')
+          return res
+            .status(409)
+            .send(
+              'That claim changed since the page loaded. Nothing was released. Go back and refresh.'
+            );
+        if (outcome === 'missing') return res.sendStatus(410);
       } else if (action === 'revoke' && form.get('confirm') === 'yes') {
         const row = (await access()).find(
           (r) =>
@@ -150,6 +171,25 @@ export function administration(
           .join('') || empty('Nothing waiting'),
       () => empty('Could not read gates. Run <code>dibs gate list</code>.')
     );
+    const ago = (/** @type {string|undefined} */ when) => {
+      const ms = Date.now() - Date.parse(when ?? '');
+      if (!Number.isFinite(ms)) return 'unknown';
+      const hours = Math.floor(ms / 3600000);
+      if (hours >= 48) return Math.floor(hours / 24) + ' days ago';
+      if (hours >= 1) return hours + (hours === 1 ? ' hour ago' : ' hours ago');
+      return Math.max(0, Math.floor(ms / 60000)) + ' min ago';
+    };
+    const claimRows = await claimed().then(
+      (list) =>
+        list
+          .map(
+            (c) =>
+              `<details class="row"><summary><span class="t"><span class="dot wait" aria-hidden="true"></span>${html(c.id)}</span><span class="s">${html(c.holder)} · claimed ${html(ago(c.started))}</span><span class="more" aria-hidden="true">•••</span></summary><div class="body"><p class="meta">${html(c.title)}</p><p class="meta">Status ${html(c.status)} · lease ${c.heartbeat ? 'renewed ' + html(ago(c.heartbeat)) : 'none'} · last change ${html(ago(c.updated))}</p>${c.dispatched ? '<p class="meta">Dispatched work goes straight back to the queue and may be picked up again at once.</p>' : ''}${c.pr ? `<p class="meta">Names PR ${html(c.pr)}, which can still merge itself after a release.</p>` : ''}<form method="post"><input type="hidden" name="id" value="${html(c.id)}"><input type="hidden" name="holder" value="${html(c.holder)}"><input type="hidden" name="updated" value="${html(c.updated ?? '')}"><label class="field">Why (saved in the notes) <input name="reason" maxlength="500" placeholder="abandoned"></label><label class="confirm"><input type="checkbox" required name="confirm" value="yes">Release ${html(c.holder)}'s claim on ${html(c.id)}</label><button class="textbtn small" name="action" value="release">Release claim</button></form></div></details>`
+          )
+          .join('') || '<p class="meta">Nothing claimed</p>',
+      () =>
+        '<p class="meta">Could not read claims. Run <code>bdh list --status in_progress</code>.</p>'
+    );
     const lagging = await behind().then(
       (list) =>
         list
@@ -173,6 +213,9 @@ export function administration(
           `<li><div class="grow"><p class="title">${html(name)}</p><p class="meta">${html(tools.join(', '))}</p></div></li>`
       )
       .join('');
+    const reminders = await inbox().catch(() => [
+      'Reminder inbox unavailable. Refresh to retry.'
+    ]);
     const saved = await access();
     const rows = saved
       .map(({ actor, kind, label, grants, version }) => {
@@ -195,7 +238,7 @@ export function administration(
         title: 'Requests',
         nav: { current: 'admin', passkeys },
         script: invite ? inviteScript : undefined,
-        body: `<h1>Requests</h1><h2>Waiting to connect <span class="pill gray">${waiting.length}</span></h2><p class="meta">Check the code on the requesting device before you approve.</p><ul class="rows">${requests || empty('None pending')}</ul><p><a class="back" href="/admin">Refresh</a></p>${inviting}<h2>Needs your answer</h2><ul class="rows">${gateRows}</ul><h2>Machines behind</h2><p class="meta">Each updates itself at its next bdh command.</p><ul class="rows">${lagging}</ul><h2>Spaces</h2><ul class="rows">${boards || empty('None')}</ul><h2>Saved access <span class="pill gray">${saved.length}</span></h2><p class="meta">A space also limits which tools a grant can use.</p><div class="rows">${rows || '<p class="meta">None</p>'}</div>`
+        body: `<h1>Requests</h1><h2>Waiting to connect <span class="pill gray">${waiting.length}</span></h2><p class="meta">Check the code on the requesting device before you approve.</p><ul class="rows">${requests || empty('None pending')}</ul><p><a class="back" href="/admin">Refresh</a></p>${inviting}<h2>Reminder inbox</h2><ul class="rows">${reminders.map((r) => '<li>' + html(r) + '</li>').join('') || empty('No reminders')}</ul><h2>Needs your answer</h2><ul class="rows">${gateRows}</ul><h2>Claimed work</h2><p class="meta">Stalest first. A claim also lapses by itself once its holder stops naming it for 12 hours. Release one to put it back in the queue.</p><div class="rows">${claimRows}</div><h2>Machines behind</h2><p class="meta">Each updates itself at its next bdh command.</p><ul class="rows">${lagging}</ul><h2>Spaces</h2><ul class="rows">${boards || empty('None')}</ul><h2>Saved access <span class="pill gray">${saved.length}</span></h2><p class="meta">A space also limits which tools a grant can use.</p><div class="rows">${rows || '<p class="meta">None</p>'}</div>`
       })
     );
   }
