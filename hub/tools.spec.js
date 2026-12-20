@@ -488,7 +488,7 @@ test('a write returns the revision the next update needs (hub-i781l)', async (t)
   const directory = await mkdtemp(join(tmpdir(), 'revision-'));
   /** @type {string[]} */
   const seen = [];
-  let current = 'a';
+  let current = 't';
   const server = createServer(async (request, response) => {
     request.resume();
     await once(request, 'end');
@@ -496,8 +496,8 @@ test('a write returns the revision the next update needs (hub-i781l)', async (t)
     response.setHeader('content-type', 'application/json');
     response.end(
       request.method === 'GET'
-        ? JSON.stringify({ id: 'hub-g1', revision: '7', updated_at: current })
-        : '{"id":"hub-g1","title":"t","updated_at":"a"}'
+        ? JSON.stringify({ id: 'hub-g1', revision: '7', title: current })
+        : '{"id":"hub-g1","title":"t"}'
     );
   }).listen(0, '127.0.0.1');
   t.after(async () => {
@@ -514,22 +514,17 @@ test('a write returns the revision the next update needs (hub-i781l)', async (t)
     address.port
   );
   const created = await invokeTool(gateway, 'create', 'pro', { title: 't' });
-  assert.deepEqual(created, {
-    id: 'hub-g1',
-    title: 't',
-    updated_at: 'a',
-    revision: '7'
-  });
+  assert.deepEqual(created, { id: 'hub-g1', title: 't', revision: '7' });
   assert.deepEqual(seen, [
     'POST /v0/beads/issues',
     'GET /v0/beads/issues/hub-g1'
   ]);
-  // Someone else edited between the write and the read: no revision, so the
-  // caller's next update cannot overwrite an edit it never saw.
-  current = 'b';
+  // Someone else retitled it between the write and the read, possibly in the
+  // same second: no revision, so the caller's next update cannot overwrite a
+  // title it never saw.
+  current = 'theirs';
   assert.deepEqual(await invokeTool(gateway, 'create', 'pro', { title: 't' }), {
     id: 'hub-g1',
-    title: 't',
-    updated_at: 'a'
+    title: 't'
   });
 });

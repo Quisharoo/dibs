@@ -187,13 +187,18 @@ function tool(description, shape, buildRequest) {
 /** Writes whose reply carries the revision the next update needs (hub-i781l). */
 const WITH_REVISION = new Set(['create', 'update', 'close']);
 
+/** The fields update can change. A returned revision must match them all. */
+const PATCHABLE = ['title', 'description', 'priority', 'due_at'];
+
 /**
  * Add the issue's revision to a write's reply, so an assistant can edit right
  * away without a show call. Core's write replies omit it, so it is read after
- * the write, and kept only when the read shows this write's updated_at: a
- * revision that already includes someone else's later edit would let the next
- * update overwrite an edit the caller never saw. Then, or if the read fails,
- * the reply stays as it was and the caller reads the revision with show.
+ * the write, and kept only when the read shows every field update can change
+ * exactly as the write's reply does. A revision that included someone else's
+ * edit to one of those fields would let the next update overwrite a value the
+ * caller never saw, and updated_at alone cannot tell (core stores it to the
+ * second). On a reply without those fields, a mismatch or a failed read, the
+ * reply stays as it was and the caller reads the revision with show.
  *
  * @param {Gateway} gateway
  * @param {string} actor
@@ -206,9 +211,12 @@ async function withRevision(gateway, actor, result) {
     !('id' in result) ||
     typeof result.id !== 'string' ||
     !ID.safeParse(result.id).success ||
-    'revision' in result
+    'revision' in result ||
+    !('title' in result)
   )
     return result;
+  /** @type {Record<string, unknown>} */
+  const written = { ...result };
   try {
     const current = await gateway('show', actor, {
       method: 'GET',
@@ -218,13 +226,19 @@ async function withRevision(gateway, actor, result) {
       current &&
       typeof current === 'object' &&
       'revision' in current &&
-      typeof current.revision === 'string' &&
-      'updated_at' in result &&
-      'updated_at' in current &&
-      typeof result.updated_at === 'string' &&
-      current.updated_at === result.updated_at
-    )
-      return { ...result, revision: current.revision };
+      typeof current.revision === 'string'
+    ) {
+      /** @type {Record<string, unknown>} */
+      const read = { ...current };
+      if (
+        PATCHABLE.every(
+          (field) =>
+            JSON.stringify(written[field] ?? null) ===
+            JSON.stringify(read[field] ?? null)
+        )
+      )
+        return { ...result, revision: current.revision };
+    }
   } catch {
     // The write succeeded; the caller can still read the revision with show.
   }
