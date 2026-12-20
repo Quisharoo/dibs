@@ -769,11 +769,13 @@ export function enrollment(
     res.set('Cache-Control', 'no-store').type('text');
     const digest = res.locals.raw_body.toString('utf8');
     const kind = req.get('X-Beads-Kind') ?? 'machine';
-    if (!['machine', 'cloud', 'person', 'agent', 'app'].includes(kind))
+    if (
+      !['machine', 'cloud', 'session', 'person', 'agent', 'app'].includes(kind)
+    )
       return res.sendStatus(400);
     const proposed =
-      kind === 'cloud'
-        ? 'cloud-' + digest.slice(0, 12)
+      kind === 'cloud' || kind === 'session'
+        ? kind + '-' + digest.slice(0, 12)
         : req.get('X-Beads-Client');
     if (!/^[a-f0-9]{64}$/.test(digest))
       return res
@@ -791,11 +793,16 @@ export function enrollment(
     // Only the fixed prefixes are refused here. A name someone already
     // registered is queued like any other, so this unauthenticated route never
     // says which names exist; approving it fails instead (register.sh).
-    if (proposed && kind !== 'cloud' && /^(cloud-|oauth-)/i.test(proposed))
+    if (
+      proposed &&
+      kind !== 'cloud' &&
+      kind !== 'session' &&
+      /^(cloud-|session-|oauth-)/i.test(proposed)
+    )
       return res
         .status(400)
         .send(
-          'Names starting cloud- or oauth- are reserved. Choose another BEADS_CLIENT_NAME.'
+          'Names starting cloud-, session- or oauth- are reserved. Choose another BEADS_CLIENT_NAME.'
         );
     const source = clientAddress(req);
     for (const [id, entry] of pending) {
@@ -943,7 +950,7 @@ export function enrollment(
             })
           );
       const { actor, digest } = entry;
-      const cli = entry.kind === 'machine' || entry.kind === 'cloud';
+      const cli = ['machine', 'cloud', 'session'].includes(entry.kind);
       const unified = entry.space === 'work';
       const choices =
         entry.space && !unified
@@ -1014,6 +1021,9 @@ export function enrollment(
             digest,
             JSON.stringify({
               kind: entry.kind,
+              ...(entry.kind === 'session'
+                ? { expires_at: Date.now() + 24 * 60 * 60 * 1000 }
+                : {}),
               tools: cli ? grants.work : [],
               grants: cli ? {} : grants
             })

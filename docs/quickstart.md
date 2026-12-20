@@ -1,5 +1,13 @@
 # Quickstart
 
+**Already in a trusted project with Dibs hooks?** Tell your agent “Connect to
+Dibs and send me the approval link.” If
+[discovery](client.md#let-your-agent-bring-you-the-approval-link) is set up,
+check the code, approve and let the agent finish. Skip the manual connection
+prompts below.
+
+## Connect with an invite
+
 Connect a machine to Dibs and run a first task. Each step is a prompt to paste
 into your agent; you don't need to run commands yourself. The prompts have the
 agent show you what it changes before it commits to anything, and [Undo](#undo)
@@ -14,9 +22,9 @@ says how to reverse every step.
   certificate error (curl exit 60).
 - A Mac or Linux shell for the installer. In a chat app, use the
   [connector](beads-hub.md#chatgpt-and-claude) if the hub is publicly reachable.
-  For a one-off cloud shell, ask the owner for a join link and the hub hostname.
-  Allow HTTPS to that host, github.com and release-assets.githubusercontent.com.
-  The shell needs a public hub address or a reachable `BEADS_HUB_PROXY`. Ask the
+  For a one-off cloud shell with current hooks, prefer `--pair-session`. Allow
+  HTTPS to that host, github.com and release-assets.githubusercontent.com. The
+  shell needs a public hub address or a reachable `BEADS_HUB_PROXY`. Ask the
   owner to disconnect the temporary machine when finished.
 - curl, Python 3, Node.js and tar. The installer names anything missing and how
   to install it.

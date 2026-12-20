@@ -153,6 +153,11 @@ if [[ \${@: -1} == "https://hub.example.test/install" ]]; then
   exit
 fi
 if [[ $* == *"https://hub.example.test/enroll"* ]]; then
+  if [[ -n \${TEST_SESSION:-} ]]; then
+    [[ $* == *"X-Beads-Kind: session"* ]]
+    [[ $* =~ X-Beads-Client:.([^[:space:]]+) ]]
+    echo "\${BASH_REMATCH[1]}" > "$HOME/session-name"
+  fi
   touch "$HOME/requested"
   [[ ! -e $HOME/approved ]]
   touch "$HOME/approved"
@@ -193,6 +198,7 @@ fi
 if [[ $out == */identity ]]; then
   if [[ -e $HOME/approved || -n \${EXPECTED_KEY:-} ]]; then echo 200; else echo 401; fi
 fi
+if [[ -f $HOME/session-name ]]; then TEST_NAME=$(cat "$HOME/session-name"); fi
 echo "\${TEST_NAME:-test-client} workspace context ready.list issues.update \${TEST_SPACES:-}core=\${TEST_CORE:-1.4.0} \${pin}client=\${TEST_RELEASE:-}" > "$out"
 `,
     { mode: 0o700 }
@@ -332,6 +338,43 @@ echo "\${TEST_NAME:-test-client} workspace context ready.list issues.update \${T
     code: 'ENOENT'
   });
   await rm(saved);
+  // A fresh disposable agent discovers the owner's private directory, waits
+  // for approval, then finishes on its own using the pinned installer.
+  const agentHome = join(directory, 'disposable');
+  await mkdir(join(agentHome, '.local/bin'), { recursive: true });
+  await copyFile(join(bin, 'bd-hub'), join(agentHome, '.local/bin/bd-hub'));
+  await writeFile(join(agentHome, 'portable'), portable);
+  await writeFile(join(agentHome, 'release'), '');
+  await writeFile(join(bin, 'tailscale'), '#!/bin/sh\nexit 1\n', {
+    mode: 0o700
+  });
+  await writeFile(
+    join(bin, 'gh'),
+    `#!/bin/bash
+case "\${@: -1}" in
+  user) echo '{"login":"example","id":123}' ;;
+  repos/example/dibs-home) echo '{"full_name":"example/dibs-home","private":true,"fork":false,"owner":{"id":123},"homepage":"https://hub.example.test/join"}' ;;
+  *) exit 1 ;;
+esac
+`,
+    { mode: 0o700 }
+  );
+  const agent = spawnSync(
+    'python3',
+    ['-I', join(checkout, '.claude/hooks/beads-cloud.py'), '--pair-session'],
+    {
+      env: { ...env, HOME: agentHome, TEST_SESSION: 'yes' },
+      timeout: 15000,
+      encoding: 'utf8'
+    }
+  );
+  assert.equal(agent.status, 0, agent.stderr);
+  assert.match(
+    agent.stdout,
+    /status=pending machine=session-([a-f0-9]{12}) approval_url=https:\/\/hub\.example\.test:10000\/approve\/[a-f0-9]{32} match_code=\1/
+  );
+  assert.match(agent.stdout, /connected=true/);
+  assert.ok(existsSync(join(agentHome, '.local/bin/bdh')));
   const pending = spawnSync('bash', ['-s', '--', 'install', '--no-wait'], {
     input: script,
     encoding: 'utf8',
@@ -871,13 +914,49 @@ echo "\${TEST_NAME:-test-client} workspace context ready.list issues.update \${T
   assert.match(await (await status()).text(), /BEADS_CLIENT_NAME/);
   assert.equal(await (await identity()).text(), info);
 
+  const sessionKey = randomBytes(32).toString('hex');
+  const hash = createHash('sha256').update(sessionKey).digest('hex');
+  const sessionIdentity = () =>
+    fetch(gateway + '/identity', {
+      headers: { Authorization: 'Bearer ' + sessionKey }
+    });
+  path = new URL(
+    await (
+      await fetch(gateway + '/enroll', {
+        method: 'POST',
+        headers: { 'X-Beads-Kind': 'session', 'X-Beads-Client': 'ignored' },
+        body: hash
+      })
+    ).text()
+  ).pathname;
+  assert.equal((await sessionIdentity()).status, 401);
+  assert.equal(await approve(admin, 'other'), 403);
+  const started = Date.now();
+  assert.equal(await approve(admin), 200);
+  assert.equal(await approve(admin), 410);
+  const actor = 'session-' + hash.slice(0, 12);
+  assert.ok(
+    (await (await sessionIdentity()).text()).startsWith(actor + ' workspace ')
+  );
+  const entries = JSON.parse(await readFile(file, 'utf8'));
+  assert.equal(entries[actor].sha256, undefined);
+  assert.equal(entries[actor].session_sha256, hash);
+  assert.ok(
+    entries[actor].expires_at >= started + 86400000 &&
+      entries[actor].expires_at <= Date.now() + 86400000
+  );
+  entries[actor].expires_at = 1;
+  await writeFile(file, JSON.stringify(entries));
+  assert.equal((await sessionIdentity()).status, 401);
+  assert.equal((await identity()).status, 200);
+
   const config = join(directory, '.config/beads-hub');
   const registry = join(config, 'cli.json');
   await writeFile(join(config, 'core-tokens'), '');
   await writeFile(
     registry,
     JSON.stringify({
-      ...JSON.parse(await readFile(file, 'utf8')),
+      'workstation.local': entries['workstation.local'],
       other: { tools: [] }
     })
   );

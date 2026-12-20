@@ -372,3 +372,103 @@ exit 22
   assert.equal(readFileSync(join(root, 'cacert.seen'), 'utf8'), pem);
   assert.equal(existsSync(call.split(' ')[2]), false);
 });
+
+test('agent pairing uses one trusted owner directory or a unique tagged hub and refuses ambiguity', (t) => {
+  const root = fixture(t);
+  const bin = join(root, 'bin');
+  mkdirSync(bin);
+  const hook = join(root, '.claude/hooks/beads-cloud.py');
+  assert.equal(setup(root).status, 0);
+  const log = join(root, 'request');
+  const issuer = join(root, '.config/beads-hub/issuer');
+  writeFileSync(join(bin, 'tailscale'), '#!/bin/sh\necho "$TAILNET"\n', {
+    mode: 0o700
+  });
+  writeFileSync(
+    join(bin, 'gh'),
+    `#!/bin/bash
+case "\${@: -1}" in
+user) echo '{"login":"example","id":123}' ;;
+repos/example/dibs-home) echo "$DIRECTORY" ;;
+-) cat > "$HOME/request"; cat "$HOME/request" ;;
+*) exit 1 ;;
+esac
+`,
+    { mode: 0o700 }
+  );
+  writeFileSync(
+    join(bin, 'curl'),
+    '#!/bin/bash\necho "${@: -1}" > "$HOME/request"\necho "untrusted installer"\n',
+    { mode: 0o700 }
+  );
+  const env = { HOME: root, PATH: bin + ':' + process.env.PATH };
+  const directory = {
+    full_name: 'example/dibs-home',
+    owner: { id: 123 },
+    private: true,
+    fork: false,
+    homepage: 'https://hub.example.test/join'
+  };
+  /**
+   * @param {object} [changes]
+   * @param {object[]} [peers]
+   */
+  const run = (changes = {}, peers = []) => {
+    rmSync(log, { force: true });
+    const result = spawnSync('python3', ['-I', hook, '--pair'], {
+      encoding: 'utf8',
+      env: {
+        ...env,
+        DIRECTORY: JSON.stringify({ ...directory, ...changes }),
+        TAILNET: JSON.stringify({
+          Peer: peers.length
+            ? Object.fromEntries(peers.map((peer, i) => [i, peer]))
+            : {}
+        })
+      }
+    });
+    assert.equal(result.status, 1);
+    assert.ok(!existsSync(join(root, '.config/beads-hub/enrolling.token')));
+    return result.stderr;
+  };
+  for (const change of [
+    { private: false },
+    { fork: true },
+    { owner: { id: 456 } },
+    { full_name: 'other/dibs-home' },
+    { homepage: 'https://user@hub.example.test/join' },
+    { homepage: 'https://hub.example.test/join?token=unsafe' }
+  ]) {
+    assert.match(run(change), /No trusted Dibs hub/);
+    assert.ok(!existsSync(log));
+  }
+  assert.match(run(), /release mismatch/);
+  assert.equal(
+    readFileSync(log, 'utf8').trim(),
+    'https://hub.example.test/install/v2'
+  );
+  const peer = { DNSName: 'private.example.test.', Tags: ['tag:dibs-hub'] };
+  assert.match(run({}, [peer, peer]), /Multiple tagged/);
+  assert.ok(!existsSync(log));
+  assert.match(run({}, [peer]), /release mismatch/);
+  assert.equal(
+    readFileSync(log, 'utf8').trim(),
+    'https://private.example.test/install/v2'
+  );
+  writeFileSync(issuer, 'saved.example.test\n');
+  assert.match(run({}, [peer]), /release mismatch/);
+  assert.equal(
+    readFileSync(log, 'utf8').trim(),
+    'https://saved.example.test/install/v2'
+  );
+  const enable = spawnSync(
+    process.execPath,
+    [SCRIPT, 'setup', '--github-discovery'],
+    { env, encoding: 'utf8' }
+  );
+  assert.equal(enable.status, 0, enable.stderr);
+  const payload = JSON.parse(readFileSync(log, 'utf8'));
+  assert.equal(payload.private, true);
+  assert.equal(payload.name, 'dibs-home');
+  assert.equal(payload.homepage, 'https://saved.example.test/join');
+});

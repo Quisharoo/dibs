@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "if [ ! -x \"$HOME/.local/bin/bdh\" ]; then\n  if [ -z \"${BEADS_CLOUD_TOKEN:-}\" ]; then\n    echo \"Dibs skipped. Set BEADS_CLOUD_TOKEN if you use a hub.\"\n  elif ! { root=$(git rev-parse --show-toplevel) && python3 -I \"$root/.claude/hooks/beads-cloud.py\"; } 2>/dev/null; then\n    echo \"Dibs setup failed. Check Python and rerun dibs setup on a connected machine.\"\n  fi\nfi\nexit 0"
+            "command": "if [ ! -x \"$HOME/.local/bin/bdh\" ]; then\n  if [ -z \"${BEADS_CLOUD_TOKEN:-}\" ]; then\n    echo \"Dibs skipped. Run python3 -I .claude/hooks/beads-cloud.py --pair in a trusted checkout. Use --pair-session for a disposable home.\"\n  elif ! { root=$(git rev-parse --show-toplevel) && python3 -I \"$root/.claude/hooks/beads-cloud.py\"; } 2>/dev/null; then\n    echo \"Dibs setup failed. Check Python and rerun dibs setup on a connected machine.\"\n  fi\nfi\nexit 0"
           }
         ]
       },
