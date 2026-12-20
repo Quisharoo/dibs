@@ -61,6 +61,7 @@ stop() {
 bdh() { "$BEADS_DEV_DIR/bdh" "$@"; }
 
 start 'first start'
+node "$here/docs.js"
 id=$(bdh create 'survives a restart' -d probe --acceptance 'still listed after restart' \
   -l repo:contract --json | jq -r .id) || fail 'create'
 [[ -n $id && $id != null ]] || fail 'create returned no id'

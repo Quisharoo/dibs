@@ -84,7 +84,7 @@ jobs:
         run: |
           b=$RUNNER_TEMP/contract-bin
           scripts/contract/run.sh "$b/core/bd" "$b/bd" "$b/dolt"
-      - name: Dev hub survives a restart
+      - name: Documented wrapper commands and dev hub restart
         run: |
           b=$RUNNER_TEMP/contract-bin
           scripts/contract/dev-restart.sh "$b/core/bd" "$b/bd" "$b/dolt"
