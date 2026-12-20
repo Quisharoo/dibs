@@ -893,7 +893,7 @@ def auto_merge(repo, apply):
     required, hub = landing_checks(repo, REVIEWED_REPOS, HUB_REPOSITORY)
     fields = "number,isDraft,autoMergeRequest,baseRefName,headRefOid,mergeStateStatus"
     if hub:
-        fields += ",reviewDecision,statusCheckRollup,body"
+        fields += ",reviewDecision,statusCheckRollup,body,title,headRefName"
     prs = command("gh", "pr", "list", "-R", repo, "--state", "open", "--author", AUTO_MERGE_AUTHOR,
                   "-L", "200", "--json", fields)
     if hub:
@@ -939,9 +939,16 @@ def auto_merge(repo, apply):
 
 
 def turn_priorities(prs):
-    """PR number -> the most urgent priority among the beads its body names.
+    """PR number -> the most urgent priority among the beads it names.
     Beads are read in one call; if that fails the queue stays oldest first."""
-    named = {pr["number"]: bead_lines(pr) for pr in prs}
+    def beads(pr):
+        # Dispatch PRs name their bead in the title and branch, not a Bead: line.
+        ids = bead_lines(pr)
+        for field in ("headRefName", "title"):
+            ids.update(re.findall(r"(?<![a-zA-Z0-9])" + BEAD_ID_PATTERN, pr.get(field) or ""))
+        return ids
+
+    named = {pr["number"]: beads(pr) for pr in prs}
     ids = sorted(set().union(*named.values())) if named else []
     if not ids:
         return {}

@@ -684,10 +684,11 @@ class AutoMerge(unittest.TestCase):
 
     def test_turn_priorities_reads_beads_once_and_falls_back(self):
         prs = [{"number": 1, "body": "Bead: hub-a"}, {"number": 2, "body": "Bead: hub-b\nBead: hub-c"},
-               {"number": 3, "body": "none"}]
+               {"number": 3, "body": "none"},
+               {"number": 4, "title": "chore: dispatch hub-c Fix it", "headRefName": "dispatch/hub-c-abc123"}]
         rows = [{"id": "hub-a", "priority": 2}, {"id": "hub-b", "priority": 3}, {"id": "hub-c", "priority": 1}]
         with patch.object(sync, "command", return_value=rows) as command:
-            self.assertEqual(sync.turn_priorities(prs), {1: 2, 2: 1, 3: 9})
+            self.assertEqual(sync.turn_priorities(prs), {1: 2, 2: 1, 3: 9, 4: 1})
         self.assertEqual(command.call_count, 1)
         self.assertEqual(command.call_args.args[:2], ("bdh", "show"))
         with patch.object(sync, "command", side_effect=RuntimeError("hub down")):
