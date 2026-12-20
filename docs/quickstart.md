@@ -87,13 +87,17 @@ with `/hooks`.
 
 ## 4. Run a first task
 
+<!-- doc-test -->
+
 ```text
 1. Run `dibs conventions` and follow it.
-2. Create a task "Hello from my agent" with `dibs create --silent`
-   and --acceptance "It appears in dibs ready".
+2. Create a task, with <repo> replaced by this project's repository name:
+   `dibs create "Hello from my agent" --silent -l repo:<repo> --acceptance "It appears in dibs ready"`.
 3. Run `dibs ready` and show me the list.
 4. Claim the task, then close it with the reason "First run works".
 ```
+
+<!-- doc-test -->
 
 That is the loop every agent on the hub follows: find (`dibs ready`), claim
 (`dibs update <id> --claim`), finish (`dibs close <id> --reason "<outcome>"`).

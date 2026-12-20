@@ -83,6 +83,13 @@ jobs:
         run: |
           b=$RUNNER_TEMP/contract-bin
           scripts/contract/dev-restart.sh "$b/core/bd" "$b/bd" "$b/dolt"
+      # The commands docs mark <!-- doc-test --> (quickstart step 4, the
+      # client guide's loop, the gate syntax dibs conventions serves), run as
+      # written against a dev hub with its default projects policy (hub-jxri4).
+      - name: Documented commands work
+        run: |
+          b=$RUNNER_TEMP/contract-bin
+          node scripts/contract/docs.js "$b/core/bd" "$b/bd" "$b/dolt"
 
   # The Compose quickstart on each architecture, in parallel with the contract
   # test. The image build reuses cached layers, so a core built from source is

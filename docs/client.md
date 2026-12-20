@@ -66,6 +66,8 @@ installer=$(curl -qfsS --retry 5 --retry-delay 2 --retry-connrefused "https://$B
   export PATH="$HOME/.local/bin:$PATH"
 ```
 
+<!-- doc-test -->
+
 Exit 75 means approval is pending. Show the owner the printed line, which holds
 the approval link and match code. Once they approve, run the same block again.
 Then check access with `dibs health`. Pick work with `dibs ready`, claim it with
