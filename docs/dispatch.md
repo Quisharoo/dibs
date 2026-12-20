@@ -17,9 +17,11 @@ Install `ops/run-latest.sh` as `~/.local/bin/beads-run-latest` and run
 `ops/install-dispatch.sh` in the permanent checkout. Switch launchd only when
 the previous job is idle. The launcher fetches the dispatcher from hub main. The
 hub's ops-sync timer owns merge retirement, CI and verification waits. Include
-their repositories in `pr_repos` (ops.json or watch.json). The workflow
-repository is the default for older merge links. Disable the previous client
-merge timer when switching over. Keep its saved configuration for rollback.
+their repositories in `pr_repos`
+([where the watch list lives](beads-hub.md#where-the-watch-list-lives)). The
+workflow repository is the default for older merge links. Disable the previous
+client merge timer when switching over. Keep its saved configuration for
+rollback.
 
 ## Launchd heartbeats
 
@@ -86,18 +88,17 @@ One run starts at most 12 beads. Optional `dispatch.json` settings:
   `needs:media` or `needs:metrics` at intake. These labels restrict execution
   and never grant access. The checkout worker skips unknown needs too, except
   `needs:repo`, which it can meet. It also leaves host-health and deploy-lag
-  tasks to the operator. If a worker discovers missing access, it reports
-  `blocked` with `needs` set to `host`, `media` or `metrics`. An authorized
-  operator can find the original item with `dibs ready --label needs:host` (or
-  its equivalent), claim it and remove the need only after resolving it. No
-  extra task or owner gate is needed. A CI bead (GitHub, TestFlight, Xcode
-  Cloud) is the exception: a fresh failure on it, unassigned, removes
-  `needs:host`, since the new run carries new evidence. Attempts stay counted,
-  so a second miss opens recovery.
-- Host health and stalled deployment observations go directly to ops. A held
-  release already has its own incident or decision. The health monitor checks
-  disk, health and backup freshness together. It leaves assigned, blocked and
-  separately recovering work alone.
+  tasks to the operator
+  ([host and backup incidents](beads-hub.md#host-and-backup-incidents)). If a
+  worker discovers missing access, it reports `blocked` with `needs` set to
+  `host`, `media` or `metrics`. An authorized operator can find the original
+  item with `dibs ready --label needs:host` (or its equivalent), claim it and
+  remove the need only after resolving it. No extra task or owner gate is
+  needed. A CI bead (GitHub, TestFlight, Xcode Cloud) is the exception: a fresh
+  failure on it, unassigned, removes `needs:host`, since the new run carries new
+  evidence. Attempts stay counted, so a second miss opens recovery.
+- Stalled deployment observations go directly to ops. A held release already has
+  its own incident or decision.
 - Before spending an attempt on a stuck PR, dispatch checks whether it has
   already merged or closed. A worker's verified report on a monitored PR or CI
   job waits for ops-sync (`awaiting_source`). Fresh failure releases the wait

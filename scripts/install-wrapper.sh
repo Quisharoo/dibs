@@ -1,3 +1,7 @@
+# Commands that act on the work queue only, so `dibs --space` refuses them.
+# This line is their one definition: the generated wrapper below, the
+# client guide (scripts/docs-gen.js) and hub/enroll.spec.js all read it.
+work_queue_only=(setup agent-hook self-update self-check health doctor conventions unclaim)
 # Never hide or overwrite another program. Old clients can still self-update.
 dibs_path=$(command -v dibs || :)
 if [[ -n $dibs_path && $dibs_path != "$bin/dibs" ]] ||
@@ -30,6 +34,7 @@ if command -v git >/dev/null; then git -C "$client" init -q --template=; fi
   printf 'client_release=%s\n' CLIENT_RELEASE_PLACEHOLDER
   printf 'hub_ca=%q\n' "$hub_ca"
   declare -f use_hub_proxy hub_curl
+  declare -p work_queue_only
   cat <<'CHECK'
 # dibs --space NAME COMMAND... runs the native client against a custom hub
 # space with this machine's credential, in a workspace of its own.
@@ -39,10 +44,12 @@ if [[ ${1:-} == --space ]]; then
     echo 'Usage: dibs --space NAME COMMAND... (dibs health lists the spaces you can use)' >&2
     exit 2
   fi
-  case $3 in setup|agent-hook|self-update|self-check|health|doctor|conventions|unclaim)
-    echo "dibs $3 is for the work queue. Run it without --space." >&2
-    exit 2 ;;
-  esac
+  for refused in "${work_queue_only[@]}"; do
+    if [[ $3 == "$refused" ]]; then
+      echo "dibs $3 is for the work queue. Run it without --space." >&2
+      exit 2
+    fi
+  done
   space_dir="${BEADS_DIR%/.beads}/spaces/$2"
   if [[ ! -f $space_dir/.beads/http_target.json ]]; then
     use_hub_proxy

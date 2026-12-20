@@ -18,7 +18,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import { format } from 'node:util';
+import { workQueueOnly } from '../scripts/docs-gen.js';
 import { approvePage } from './approval-page.js';
 import {
   NO_CONVENTIONS,
@@ -549,8 +551,12 @@ esac
     assert.equal(help.status, 0, help.stderr);
     assert.match(help.stdout, /^dibs --space NAME COMMAND .*\n\nnative-help$/m);
   }
+  // Every work-queue command is refused in a space, read from the wrapper's
+  // one list of them.
   for (const args of [
-    ['--space', 'house', 'health'],
+    ...(await workQueueOnly(fileURLToPath(new URL('..', import.meta.url)))).map(
+      (command) => ['--space', 'house', command]
+    ),
     ['--space', 'House', 'ready'],
     ['--space', 'house']
   ]) {
