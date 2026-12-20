@@ -434,20 +434,29 @@ def record_claim(binary, row, identity):
 
 
 def report_contention(binary, bead):
-    """Record a competing claim without changing ownership or chasing a moved lease."""
+    """Say who holds the task in one line and leave the holder a comment.
+
+    Comments are collaborative, so the hub accepts one from a session that does
+    not hold the task; an edit to the task's own fields would be refused.
+    """
     actor = os.environ["BEADS_ACTOR"]
     row = json.loads(subprocess.check_output([binary, "show", bead, "--json"], timeout=5))[0]
     holder = row.get("assignee")
     if not holder or holder == actor or row["status"] == "closed":
-        return
-    print(f"{bead} held by {holder}. Leave it with that holder. Run dibs ready to find another task.", file=sys.stderr)
+        return False
+    print(f"{bead} is held by {holder}. Leave it with them; run dibs ready to find another task.",
+          file=sys.stderr)
     note = f"Competing claim by {actor} while held by {holder}."
-    if note not in (row.get("notes") or "").splitlines():
-        try:
-            subprocess.check_output([binary, "update", row["id"], "--if-revision", str(row["revision"]),
-                                     "--append-notes", note, "--json"], timeout=5)
-        except (OSError, subprocess.SubprocessError):
-            print(f"{bead}: could not confirm the competing claim note.", file=sys.stderr)
+    try:
+        comments = json.loads(subprocess.check_output(
+            [binary, "comments", bead, "--json"], stderr=subprocess.DEVNULL, timeout=5) or b"[]")
+        if any(c.get("text") == note for c in comments or []):
+            return True
+        subprocess.run([binary, "comment", bead, note], stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=5, check=True)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass  # The holder misses a courtesy note; the refusal above is the answer.
+    return True
 
 
 def claim(binary, args, identity, process, timeout=None):
@@ -456,7 +465,7 @@ def claim(binary, args, identity, process, timeout=None):
     want_json = any(flag in ("--json", "--json=true") for flag in flags)
     quiet = any(flag in ("-q", "--quiet", "--quiet=true") for flag in flags)
     result = subprocess.run([binary, *flags, "--json", *args[end:]],
-                            stdout=subprocess.PIPE, timeout=timeout)
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
     # A partial multi-ID update can emit successful rows before its error JSON.
     try:
         rows, _ = json.JSONDecoder().raw_decode(result.stdout.decode().lstrip())
@@ -486,12 +495,19 @@ def claim(binary, args, identity, process, timeout=None):
                     print(f"Claim succeeded; could not start heartbeat: {error}", file=sys.stderr)
     if result.returncode:
         sys.stdout.buffer.write(result.stdout)
+        explained = False
         if flags[0] == "update" and len(flags) > 1 and BEAD_ID.fullmatch(flags[1]):
             try:
-                report_contention(binary, flags[1])
+                explained = report_contention(binary, flags[1])
             except (KeyError, ValueError, IndexError, TypeError, OSError, subprocess.SubprocessError):
                 print("Could not verify the current holder.", file=sys.stderr)
-    elif want_json:
+        # A refused claim gets one line naming the holder in place of the raw
+        # 409. Any other failure keeps the native error.
+        if not (explained and b"already_claimed" in (result.stderr or b"")):
+            sys.stderr.write((result.stderr or b"").decode(errors="replace"))
+        return result.returncode
+    sys.stderr.write((result.stderr or b"").decode(errors="replace"))
+    if want_json:
         print(json.dumps(rows or [], indent=2))
     elif not quiet:
         for row in rows or []:
@@ -501,7 +517,7 @@ def claim(binary, args, identity, process, timeout=None):
                     print(f"For isolated edits, run in the repository: dibs worktree {row['id']}", file=sys.stderr)
         if not rows:
             print("○ No ready work to claim")
-    return result.returncode or int(lease_failed)
+    return int(lease_failed)
 
 
 def hook_claim(binary, bead, log, metadata, process):

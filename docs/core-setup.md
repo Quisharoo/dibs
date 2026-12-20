@@ -203,7 +203,7 @@ terminal A:
 dibs() { "$HOME/dibs-state/client/dibs" "$@"; }
 export BEADS_CALLER_SESSION=b
 one='paste first ID here' two='paste second ID here'
-dibs update "$one" --claim # fails: 409 already_claimed
+dibs update "$one" --claim # refused: "<id> is held by <holder>..."
 dibs ready                 # lists only task two
 dibs update "$two" --claim # succeeds
 ```
