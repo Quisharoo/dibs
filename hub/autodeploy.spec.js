@@ -186,6 +186,44 @@ test(
 );
 
 test(
+  'a merge that changes no runtime file is recorded without a restart (hub-ioq4p)',
+  { skip: !GPG && 'needs gpg' },
+  (t) => {
+    const { dir, sha, run, log, git } = fixture(t);
+    writeFileSync(join(dir, 'root/deployed'), sha + '\n');
+    const identity = ['-c', 'user.name=t', '-c', 'user.email=t@t'];
+    const sign = ['-c', 'user.signingkey=' + owner?.fpr];
+    /** @param {string} file */
+    const land = (file) => {
+      mkdirSync(join(dir, 'repo', file, '..'), { recursive: true });
+      writeFileSync(join(dir, 'repo', file), file);
+      git('add', '.');
+      git(...identity, ...sign, 'commit', '-S', '-qm', file);
+      git('push', '-q', 'origin', 'HEAD:main');
+      return git('rev-parse', 'HEAD').trim();
+    };
+    const prose = land('docs/guide.md');
+    land('README.md');
+    const docsOnly = git('rev-parse', 'HEAD').trim();
+    const result = run();
+    assert.equal(result.status, 0);
+    assert.equal(log(), '', 'restarted the hub for prose: ' + prose);
+    assert.equal(
+      readFileSync(join(dir, 'root/deployed'), 'utf8'),
+      docsOnly + '\n'
+    );
+    // /join serves docs/client.md, so it is runtime.
+    const served = land('docs/client.md');
+    assert.equal(run().status, 0);
+    assert.equal(log(), `deploy deploy ${served}\n`);
+    writeFileSync(join(dir, 'root/deployed'), served + '\n');
+    const code = land('hub/tools.js');
+    assert.equal(run().status, 0);
+    assert.equal(log(), `deploy deploy ${code}\n`);
+  }
+);
+
+test(
   "keeps the operator's public listener across unattended deploys (hub-cwt1x)",
   { skip: !GPG && 'needs gpg' },
   (t) => {

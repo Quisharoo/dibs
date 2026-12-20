@@ -38,6 +38,7 @@ const ISSUE_TYPE = z.enum(['task', 'bug', 'feature', 'epic', 'chore']);
 // so the assistant gets its message rather than a generic schema error.
 const GATE_REASON = z.union([z.string(), z.record(z.string(), z.unknown())]);
 
+/** @typedef {Pick<import('./policy.js').Policy, 'require_acceptance' | 'projects'>} CreatePolicy */
 /** @typedef {{method: string, path: string, params?: Record<string, string | number | undefined>, body?: object}} CoreRequest */
 /**
  * gateFormat reads the hub's human_gate setting; a gateway without one checks
@@ -46,7 +47,7 @@ const GATE_REASON = z.union([z.string(), z.record(z.string(), z.unknown())]);
  * createRules reads the create rules the hub's policy enforces; a gateway
  * without one enforces none.
  *
- * @typedef {((name: string, actor: string, request: CoreRequest) => Promise<unknown>) & {gateFormat?: () => Promise<import('./human-gate.js').GateFormat | false>, createRules?: () => Promise<string[]>}} Gateway
+ * @typedef {((name: string, actor: string, request: CoreRequest) => Promise<unknown>) & {gateFormat?: () => Promise<import('./human-gate.js').GateFormat | false>, createRules?: () => Promise<string[]>, createPolicy?: () => Promise<CreatePolicy | undefined>}} Gateway
  */
 
 export class ToolError extends Error {
@@ -148,6 +149,7 @@ export function createGateway(tokenFile, project_id, port, policyFile) {
     const rules = await policy();
     return rules ? createRules(rules) : [];
   };
+  gateway.createPolicy = policy;
   return gateway;
 }
 
@@ -170,13 +172,77 @@ function tool(description, shape, buildRequest) {
      * @param {string} [holder] - Session attribution in core. Policy checks the approved connection.
      */
     async execute(gateway, name, actor, input, holder = actor) {
-      return gateway(
+      const result = await gateway(
         name,
         actor,
         await buildRequest(schema.parse(input), holder, gateway)
       );
+      return WITH_REVISION.has(name)
+        ? withRevision(gateway, actor, result)
+        : result;
     }
   };
+}
+
+/** Writes whose reply carries the revision the next update needs (hub-i781l). */
+const WITH_REVISION = new Set(['create', 'update', 'close']);
+
+/** The fields update can change. A returned revision must match them all. */
+const PATCHABLE = ['title', 'description', 'priority', 'due_at'];
+
+/**
+ * Add the issue's revision to a write's reply, so an assistant can edit right
+ * away without a show call. Core's write replies omit it, so it is read after
+ * the write, and kept only when the read shows every field update can change
+ * exactly as the write's reply does. A revision that included someone else's
+ * edit to one of those fields would let the next update overwrite a value the
+ * caller never saw, and updated_at alone cannot tell (core stores it to the
+ * second). On a reply without those fields, a mismatch or a failed read, the
+ * reply stays as it was and the caller reads the revision with show.
+ *
+ * @param {Gateway} gateway
+ * @param {string} actor
+ * @param {unknown} result
+ */
+async function withRevision(gateway, actor, result) {
+  if (
+    !result ||
+    typeof result !== 'object' ||
+    !('id' in result) ||
+    typeof result.id !== 'string' ||
+    !ID.safeParse(result.id).success ||
+    'revision' in result ||
+    !('title' in result)
+  )
+    return result;
+  /** @type {Record<string, unknown>} */
+  const written = { ...result };
+  try {
+    const current = await gateway('show', actor, {
+      method: 'GET',
+      path: `/issues/${result.id}`
+    });
+    if (
+      current &&
+      typeof current === 'object' &&
+      'revision' in current &&
+      typeof current.revision === 'string'
+    ) {
+      /** @type {Record<string, unknown>} */
+      const read = { ...current };
+      if (
+        PATCHABLE.every(
+          (field) =>
+            JSON.stringify(written[field] ?? null) ===
+            JSON.stringify(read[field] ?? null)
+        )
+      )
+        return { ...result, revision: current.revision };
+    }
+  } catch {
+    // The write succeeded; the caller can still read the revision with show.
+  }
+  return result;
 }
 
 const TOOLS = Object.freeze({
@@ -241,7 +307,7 @@ const TOOLS = Object.freeze({
     })
   ),
   update: tool(
-    'Update an issue using the revision returned by show.',
+    'Update an issue using the revision returned by show, create, update or close.',
     {
       id: ID,
       expected_version: z.string().min(1),
@@ -403,14 +469,53 @@ export async function toolGuidance(gateway) {
 }
 
 /**
+ * The input schemas this gateway's policy tightens: create requires the fields
+ * the policy refuses a create without, so a client fills them in on the first
+ * try instead of learning them from refusals (hub-k003g). The policy check
+ * still runs on every write; this only tells the client up front.
+ *
+ * @param {Gateway} gateway
+ * @returns {Promise<Partial<Record<keyof typeof TOOLS, z.ZodObject>>>}
+ */
+export async function toolSchemas(gateway) {
+  const rules = await gateway.createPolicy?.().catch(() => undefined);
+  if (!rules || (!rules.require_acceptance && !rules.projects)) return {};
+  return {
+    create: TOOLS.create.schema.extend({
+      ...(rules.require_acceptance
+        ? {
+            acceptance_criteria: DESCRIPTION.min(1).describe(
+              'Required in this space: what must be true for the task to be done.'
+            )
+          }
+        : {}),
+      ...(rules.projects
+        ? {
+            labels: z
+              .array(LABEL)
+              .min(1)
+              .max(20)
+              .describe(
+                `Required in this space: include exactly one project label, one of ${rules.projects.join(', ')}.`
+              )
+          }
+        : {})
+    })
+  };
+}
+
+/**
  * @param {string[]} scopes
  * @param {Record<string, string>} [guidance] - From toolGuidance.
+ * @param {Partial<Record<keyof typeof TOOLS, z.ZodObject>>} [schemas] - From toolSchemas.
  */
-export function toolIndex(scopes, guidance = {}) {
+export function toolIndex(scopes, guidance = {}, schemas = {}) {
   return scopes.filter(isTool).map((name) => ({
     name,
     description: TOOLS[name].description + (guidance[name] ?? ''),
-    inputSchema: z.toJSONSchema(TOOLS[name].schema, { io: 'input' })
+    inputSchema: z.toJSONSchema(schemas[name] ?? TOOLS[name].schema, {
+      io: 'input'
+    })
   }));
 }
 
@@ -442,6 +547,7 @@ export async function registerTools(
   sessions
 ) {
   const guidance = await toolGuidance(gateway);
+  const schemas = await toolSchemas(gateway);
   const start = prefix + 'start_session';
   if (sessions && allowed.some((name) => !workReadTools.includes(name))) {
     server.registerTool(
@@ -476,6 +582,8 @@ export async function registerTools(
   for (const [name, tool] of Object.entries(TOOLS)) {
     if (!allowed.includes(name)) continue;
     const description = tool.description + (guidance[name] ?? '');
+    const schema =
+      schemas[/** @type {keyof typeof TOOLS} */ (name)] ?? tool.schema;
     const scoped = !workReadTools.includes(name) ? sessions : undefined;
     /**
      * @param {unknown} input
@@ -514,11 +622,11 @@ export async function registerTools(
               ' For parallel agents, pass the session_id from ' +
               start +
               '.',
-            inputSchema: tool.schema.extend({
+            inputSchema: schema.extend({
               session_id: SESSION_ID.optional()
             })
           }
-        : { description, inputSchema: tool.schema },
+        : { description, inputSchema: schema },
       handle
     );
   }

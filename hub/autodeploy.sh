@@ -152,6 +152,23 @@ if ! GNUPGHOME=${gnupg:-$verify} git -c gpg.ssh.allowedSignersFile="${signers:-/
   exit 1
 fi
 
+# A verified merge that changes nothing the running hub reads (prose, CI) is
+# recorded as deployed without a restart: every restart drops the client calls
+# in flight (hub-ioq4p). docs/client.md is served by /join, so it deploys.
+deployed=$(cat "$root/deployed" 2>/dev/null || :)
+if [[ $deployed =~ ^[0-9a-f]{40}$ ]] && git merge-base --is-ancestor "$deployed" "$sha" 2>/dev/null; then
+  changed=$(git diff --name-only "$deployed" "$sha")
+  runtime=$(grep -v -E '^(docs/.+\.md|[A-Za-z_]+\.md|LICENSE|\.github/.+)$' <<<"$changed" | grep . || :)
+  if [[ -z $runtime ]] && ! grep -qx 'docs/client.md' <<<"$changed"; then
+    printf '%s\n' "$sha" > "$root/deployed.tmp"
+    mv -f -- "$root/deployed.tmp" "$root/deployed"
+    rm -f -- "$held" "$deferred"
+    echo "Recorded $sha as deployed without a restart: it changes no runtime file."
+    recover
+    exit 0
+  fi
+fi
+
 log=$verify/deploy.log
 echo "Deploying $sha"
 set +e

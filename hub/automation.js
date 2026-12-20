@@ -14,6 +14,7 @@ import {
   registerTools,
   toolGuidance,
   toolIndex,
+  toolSchemas,
   workTools
 } from './tools.js';
 
@@ -151,6 +152,9 @@ export function mountTasks(app, file, { name: space, gateway, tools }) {
     async (request, response) => {
       const identity = await spaceIdentity(file, bearerToken(request), space);
       if (!identity) {
+        response.locals.reason = bearerToken(request)
+          ? 'bearer_not_granted_for_' + space
+          : 'no_bearer';
         response.set('WWW-Authenticate', 'Bearer').status(401).json({
           error:
             'Missing or invalid automation bearer. Ask the hub owner for a registered credential.'
@@ -162,9 +166,10 @@ export function mountTasks(app, file, { name: space, gateway, tools }) {
       if (request.path === base + '/tools') {
         if (request.method !== 'GET')
           return response.set('Allow', 'GET').sendStatus(405);
-        return response
-          .set('Cache-Control', 'no-store')
-          .json({ scopes: allowed, tools: toolIndex(allowed, guidance) });
+        return response.set('Cache-Control', 'no-store').json({
+          scopes: allowed,
+          tools: toolIndex(allowed, guidance, await toolSchemas(gateway))
+        });
       }
       if (request.params.tool === undefined)
         return serveMcp(

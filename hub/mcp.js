@@ -84,6 +84,7 @@ export async function serveMcp(
   try {
     body = JSON.parse(response.locals.raw_body.toString('utf8'));
   } catch {
+    response.locals.reason = 'parse_error';
     response.status(400).json({
       jsonrpc: '2.0',
       error: { code: -32700, message: 'Parse error' },
@@ -101,6 +102,11 @@ export async function serveMcp(
     sessionIdGenerator: undefined,
     enableJsonResponse: true
   });
+  // The SDK answers a bad request itself; keep its reason for the request log
+  // (unsupported protocol version, missing session and so on).
+  transport.onerror = (error) => {
+    response.locals.reason = error.message;
+  };
   let reusable = false;
   try {
     await server.connect(transport);

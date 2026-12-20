@@ -63,6 +63,13 @@ test('every new work item names exactly one project when enabled', () => {
   );
 });
 
+test('one refusal names every missing create field, so one fix lands (hub-2lirl)', () => {
+  const policy = { require_acceptance: true, projects: ['repo:*', 'personal'] };
+  const reason = refusal(policy, 'issues.create', { title: 't' }) ?? '';
+  assert.match(reason, /--acceptance/);
+  assert.match(reason, /exactly one of repo:\*, personal/);
+});
+
 test('acceptance is required on every create envelope when enabled', () => {
   const done = { title: 't', acceptance_criteria: 'done when' };
   const bare = { title: 't' };
@@ -115,7 +122,8 @@ test('the tools gateway refuses a create without acceptance before core', async 
   const directory = await mkdtemp(join(tmpdir(), 'policy-'));
   let hits = 0;
   const core = createServer((request, response) => {
-    hits++;
+    // The revision read after a create (hub-i781l) is not a write.
+    if (request.method !== 'GET') hits++;
     response.setHeader('content-type', 'application/json');
     response.end('{"id":"hub-1"}');
   }).listen(0, '127.0.0.1');
@@ -167,7 +175,7 @@ test('every create interface can carry the project the policy requires', async (
   const core = createServer(async (request, response) => {
     let text = '';
     for await (const chunk of request) text += chunk;
-    bodies.push(JSON.parse(text));
+    if (request.method !== 'GET') bodies.push(JSON.parse(text));
     response.setHeader('content-type', 'application/json');
     response.end('{"id":"hub-1"}');
   }).listen(0, '127.0.0.1');

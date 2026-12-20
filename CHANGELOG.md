@@ -13,6 +13,19 @@ what counts as the public interface.
 
 ### Added
 
+- The MCP and HTTP `create` tool schema marks what the space's `policy.json`
+  requires (acceptance criteria, a project label with its valid values), and a
+  refused create names every missing field at once.
+- `create`, `update` and `close` replies include the issue's `revision`, so the
+  next update needs no `show` call.
+- Gateway request logs name the path and, for a refusal, the reason.
+
+### Changed
+
+- Auto-deploy records a merge that changes no runtime file (prose, CI) as
+  deployed without restarting the hub, and a stopping gateway finishes the
+  requests in flight before it exits.
+
 - The [local trial](docs/core-setup.md#local-trial-without-docker) runs on macOS
   without Docker, Go or Homebrew. The same setup and launcher commands as on
   Linux download a pinned macOS core, the Beads client and Dolt, and verify each

@@ -162,15 +162,31 @@ export function createGatewayApp({
     requests.push({ address, at: now });
     counts.set(address, count + 1);
     response.on('finish', () => {
+      // The path (never the query, which can carry codes) and, for a refusal,
+      // why, so a client that saw tools vanish can be traced (hub-d3xqb).
+      const reason = response.locals.reason;
       console.info(
-        'request method=%s status=%s',
+        'request method=%s path=%s status=%s%s',
         request.method,
-        response.statusCode
+        logSafe(request.path),
+        response.statusCode,
+        reason ? ' reason=' + logSafe(reason) : ''
       );
     });
     bufferBody(request, response, next, body_timeout);
   });
   return app;
+}
+
+/**
+ * One log token: printable, no spaces, bounded, so a caller cannot forge lines.
+ *
+ * @param {unknown} value
+ */
+export function logSafe(value) {
+  return String(value)
+    .replace(/[^\w/.:@-]+/g, '_')
+    .slice(0, 160);
 }
 
 /**
@@ -213,8 +229,37 @@ export function createGatewayServer(
   );
   server.maxConnections = 128;
   if (trusted) server.on('connection', (socket) => fronted.add(socket));
+  drainOnStop(server);
   return server;
 }
+
+/** @type {Set<import('node:http').Server>} */
+const draining = new Set();
+
+/**
+ * On SIGTERM (systemd stop, so every deploy) stop accepting, let requests in
+ * flight finish, then exit. Node's default kills them mid-write, so a client
+ * sees a failure for a write that may have landed and retries it (hub-ioq4p).
+ * The stop waits at most DRAIN_MS, inside systemd's stop timeout.
+ *
+ * @param {import('node:http').Server} server
+ */
+function drainOnStop(server) {
+  draining.add(server);
+  if (draining.size > 1) return;
+  process.once('SIGTERM', () => {
+    const open = [...draining].map(
+      (each) =>
+        new Promise((resolve) => {
+          each.close(() => resolve(undefined));
+          each.closeIdleConnections();
+        })
+    );
+    setTimeout(() => process.exit(0), DRAIN_MS).unref();
+    Promise.all(open).then(() => process.exit(0));
+  });
+}
+const DRAIN_MS = 10000;
 
 /**
  * @param {Request} request
