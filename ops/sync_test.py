@@ -657,6 +657,24 @@ class AutoMerge(unittest.TestCase):
         self.assertEqual(armed, [7])
 
     @patch.object(sync, "HUB_REPOSITORY", "o/r")
+    def test_green_hub_prs_arm_while_another_holds_the_update_turn(self):
+        green = pr(baseRefName="main", mergeStateStatus="CLEAN", reviewDecision="APPROVED",
+                   statusCheckRollup=[check("validation", "SUCCESS"), check("codex-review", "SUCCESS")])
+        pending = dict(green, mergeStateStatus="BLOCKED",
+                       statusCheckRollup=[check("validation", None, "IN_PROGRESS")])
+        behind = dict(green, mergeStateStatus="BEHIND", headRefOid="old")
+        for holder, expected in [(dict(pending, autoMergeRequest={"mergeMethod": "SQUASH"}), []),
+                                 (behind, [{"expected_head_sha": "old"}])]:
+            prs = [holder, dict(behind, number=8, headRefOid="next"), dict(pending, number=9),
+                   dict(green, number=10), dict(green, number=11, statusCheckRollup=[]),
+                   dict(green, number=12)]
+            _, writes, armed, arm = self.gh(prs, strict=True)
+            with arm:
+                self.assertEqual(sync.auto_merge("o/r", True), [10, 12])
+            self.assertEqual(armed, [10, 12])
+            self.assertEqual(writes, expected)
+
+    @patch.object(sync, "HUB_REPOSITORY", "o/r")
     def test_strict_queue_spends_one_ci_cycle_per_armed_pr(self):
         queue = [pr(number=n, baseRefName="main", mergeStateStatus="BEHIND",
                     autoMergeRequest={"mergeMethod": "SQUASH"}, headRefOid=f"head-{n}")
