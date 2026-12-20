@@ -1185,33 +1185,46 @@ over the same key in `ops.json`, and the sync says so on stderr until you remove
 the duplicate. `watch.json` rejects any other key, naming it. Start from
 `ops/watch.json.example`, and keep the real values out of this repository.
 
-## Wake CI sync from GitHub
+## Wake ops-sync from GitHub
 
-By default the ten-minute timer still checks CI. To switch just CI to webhooks,
-leave the timer running for PRs, deploy lag, dispatch waits and other sources.
+By default the ten-minute timer does everything, so a green PR can wait up to
+ten minutes for its `codex-review` status and auto-merge. A webhook receiver
+wakes two fast passes instead, and the timer keeps running as the safety net and
+for everything else (dispatch waits, deploy lag, other sources, the heartbeat).
+
+- **Landing pass** (`sync.py --pr-only`): pull requests opened, pushed to or
+  marked ready; reviews submitted; comments on pull requests; check suites
+  completed; pushes to `main`, in any `pr_repos` repository. It posts
+  `codex-review` and arms auto-merge (or updates branches that fell behind).
+- **CI pass** (`sync.py --ci-only`): completed runs of the watched `main`
+  workflows in `workflow_repo`.
 
 1. Store a dedicated random GitHub webhook secret in
    `~/.config/beads-hub/workflow-webhook.secret` (mode 0600). Install
    `hub/units/beads-hub-workflow-webhook.service` in `~/.config/systemd/user/`,
    run `systemctl --user daemon-reload` and
    `systemctl --user enable --now beads-hub-workflow-webhook.service`.
-2. Route only HTTPS POST `/workflow-run` through an operator-managed proxy to
-   `127.0.0.1:18139/workflow-run`. Limit bodies to 1 MiB and preserve the raw
-   body and GitHub headers. On the watched repository configure a JSON webhook
-   for Workflow runs with the matching secret.
-3. Check a signed ping (204) and a watched main completion (202). Confirm the
-   scan in `journalctl --user -u beads-hub-workflow-webhook` before setting
-   `"workflow_webhook": true` in `ops.json`. Check that repeated failures share
-   one external reference and the next passing job closes the open, unclaimed
-   bead with its run URL. Claimed work receives evidence for its holder.
+2. Route only HTTPS POST `/github` (or the older `/workflow-run`) through an
+   operator-managed proxy to `127.0.0.1:18139`. Limit bodies to 1 MiB and
+   preserve the raw body and GitHub headers. On each `pr_repos` repository
+   configure a JSON webhook with the matching secret for Pull requests, Pull
+   request reviews, Issue comments, Check suites and Pushes, plus Workflow runs
+   on `workflow_repo` if you want the CI pass.
+3. Check a signed ping (204) and a pull request event (202), and confirm the
+   pass in `journalctl --user -u beads-hub-workflow-webhook`. For the CI pass,
+   also check a watched `main` completion (202) before setting
+   `"workflow_webhook": true` in `ops.json`, which stops the timer checking CI.
+   Check that repeated failures share one external reference and the next
+   passing job closes the open, unclaimed bead with its run URL.
 
-The receiver coalesces deliveries and runs `sync.py --ci-only --apply` under the
-timer's lock. Each scan reads the latest completed runs from GitHub. Failures
-retry after a minute. Restart the service after receiver updates or secret
-rotation. Startup also reconciles missed deliveries. The timer heartbeat covers
-only the timer. Redeliver missed events or restart the receiver to catch up. To
-roll back, remove `workflow_webhook` from `ops.json` before disabling the
-receiver and removing the proxy route and repository webhook.
+Deliveries are only wakeups: each pass reads the current state from GitHub, so a
+forged or replayed delivery can at most cause an extra pass, and the signature
+check stops even that. The receiver coalesces bursts and runs each pass under
+the timer's lock. A failed pass retries after a minute. Startup runs both passes
+once to catch up on missed deliveries. Restart the service after receiver
+updates or secret rotation. To roll back, remove `workflow_webhook` from
+`ops.json`, then disable the receiver and remove the proxy route and repository
+webhooks; the timer alone still lands everything.
 
 ## When ops-sync itself fails
 
