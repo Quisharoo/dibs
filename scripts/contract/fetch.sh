@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Fetch the hub's binaries on Linux amd64 or arm64, from the same pins the
-# hub ships: the core that hub/prepare-core.sh builds, the client digest in
+# Fetch the hub's binaries on Linux or macOS, amd64 or arm64, from the same pins
+# the hub ships: the core that hub/prepare-core.sh builds, the client digest in
 # scripts/install-binary.sh and the Dolt version hub/deploy.sh requires.
 # Usage: fetch.sh <out dir> [--prebuilt|--auto]  -> <out>/core/bd, <out>/bd, <out>/dolt
-#   --prebuilt  this arch's reviewed core pin; needs curl, sha256sum and tar, no Go
+#   --prebuilt  this platform's reviewed core pin; needs curl, tar and sha256sum
+#               (or shasum, as on older macOS), no Go
 #   --auto      use the pin when there is one, else build the core from source
 #   (no flag)   CI: build the core from source, then compare it with the pinned asset
 # Each file is downloaded and verified in a private staging directory inside
@@ -12,10 +13,14 @@
 set -euo pipefail
 usage='Usage: fetch.sh <out dir> [--prebuilt|--auto]'
 [[ $# -ge 1 && $# -le 2 && -n $1 ]] || { echo "$usage" >&2; exit 2; }
-if [[ $(uname -s) != Linux ]]; then
-  echo "Local trial: Linux or Docker only. On macOS, install Docker Desktop and follow docs/core-setup.md#try-docker-compose." >&2
-  exit 1
-fi
+case $(uname -s) in
+  Linux) os=linux ;;
+  Darwin) os=darwin ;;
+  *)
+    echo "Local trial: Linux or macOS only. Elsewhere, use Docker: docs/core-setup.md#try-docker-compose." >&2
+    exit 1
+    ;;
+esac
 # Let setup-local.sh check compatibility before starting npm.
 if [[ $# == 1 && $1 == --check-platform ]]; then exit 0; fi
 mode=${2:-}
@@ -24,31 +29,39 @@ repo=$(cd "$(dirname "$0")/../.." && pwd)
 case $(uname -m) in
   x86_64 | amd64) arch=amd64 ;;
   aarch64 | arm64) arch=arm64 ;;
-  *) echo "Hub binaries exist for Linux amd64 and arm64, not $(uname -m)" >&2; exit 1 ;;
+  *) echo "Hub binaries exist for amd64 and arm64, not $(uname -m)" >&2; exit 1 ;;
 esac
-pin="$repo/hub/core-linux-$arch.pin"
+pin="$repo/hub/core-$os-$arch.pin"
 mkdir -p "$1/core" "$1/.verified"
 out=$(cd "$1" && pwd)
 # Same filesystem as <out>, so each final mv is an atomic rename.
 stage=$(mktemp -d "$out/.fetch.XXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 
+# macOS before 15 ships shasum but no sha256sum. They take the same arguments
+# and print the same lines, so hub/prepare-core.sh runs unchanged on the shim.
+if ! command -v sha256sum >/dev/null && command -v shasum >/dev/null; then
+  mkdir "$stage/shim"
+  printf '#!/bin/sh\nexec %q -a 256 "$@"\n' "$(command -v shasum)" > "$stage/shim/sha256sum"
+  chmod 755 "$stage/shim/sha256sum"
+  PATH=$stage/shim:$PATH
+fi
 check() { printf '%s  %s\n' "$1" "$2" | sha256sum -c - >/dev/null 2>&1; }
 digest() { local d; d=$(sha256sum "$1"); echo "${d%% *}"; }
 
-# Prints why this arch's core pin can't be used, or nothing when it can.
+# Prints why this platform's core pin can't be used, or nothing when it can.
 pin_problem() {
   [[ -f $pin ]] || { echo "missing"; return; }
   local sha url inputs
   read -r sha url < "$pin" || true
   inputs=$(bash "$repo/hub/prepare-core.sh" --inputs)
-  [[ $sha =~ ^[0-9a-f]{64}$ && $url == */releases/download/core-$inputs/bd-linux-$arch ]] ||
+  [[ $sha =~ ^[0-9a-f]{64}$ && $url == */releases/download/core-$inputs/bd-$os-$arch ]] ||
     echo "invalid or stale for this checkout's hub/prepare-core.sh"
 }
 
 # Builds or downloads the core in the stage, then renames it into place.
 prepare_core() {
-  echo "Preparing core ($arch)" >&2
+  echo "Preparing core ($os $arch)" >&2
   mkdir "$stage/release"
   "$@" bash "$repo/hub/prepare-core.sh" "$stage/release" "$stage"
   mv -f -- "$stage/release/core/bd" "$out/core/bd"
@@ -64,7 +77,7 @@ if [[ $mode == --prebuilt || $mode == --auto ]]; then
   problem=$(pin_problem)
   if [[ $mode == --prebuilt && -n $problem ]]; then
     cat >&2 << EOF
-No usable prebuilt core for linux-$arch: hub/core-linux-$arch.pin is $problem.
+No usable prebuilt core for $os-$arch: hub/core-$os-$arch.pin is $problem.
 Fix: update this checkout (git pull) to get the current reviewed pin and rerun.
 Or build the core from source: install Go 1.26.5+ with toolchain downloads
 enabled and Git, then rerun with --auto instead of --prebuilt.
@@ -103,7 +116,7 @@ install_from() {
     echo "Reusing verified $name" >&2
     return
   fi
-  echo "Downloading $name ($arch)" >&2
+  echo "Downloading $name ($os $arch)" >&2
   mkdir "$stage/$name"
   curl -fsSL --retry 3 --max-time 180 -o "$stage/$name/archive.tar.gz" "$url"
   echo "Verifying $name" >&2
@@ -119,21 +132,23 @@ install_from() {
   mv -f -- "$stage/$name/verified" "$out/.verified/$name"
 }
 
-line=$(grep -F "platform=linux_$arch;" "$repo/scripts/install-binary.sh")
+line=$(grep -F "platform=${os}_$arch;" "$repo/scripts/install-binary.sh")
 sha=$(sed -E 's/.*sha=([0-9a-f]{64}).*/\1/' <<< "$line")
 version=$(grep -oE 'releases/download/v[0-9.]+' "$repo/scripts/install-binary.sh" | head -1 | sed 's|.*/v||')
 install_from bd "$sha" \
-  "https://github.com/gastownhall/beads/releases/download/v$version/beads_${version}_linux_${arch}.tar.gz" bd
+  "https://github.com/gastownhall/beads/releases/download/v$version/beads_${version}_${os}_${arch}.tar.gz" bd
 
 dolt_version=$(grep -oE "dolt version [0-9.]+" "$repo/hub/deploy.sh" | head -1 | cut -d' ' -f3)
-# SHA-256 of dolt-linux-<arch>.tar.gz, equal to the per-asset digests on the
+# SHA-256 of dolt-<os>-<arch>.tar.gz, equal to the per-asset digests on the
 # dolthub/dolt v$dolt_version release.
-case $arch in
-  amd64) dolt_sha=ab4f57f6031da5123d4edb9fa43676d5fe50cd08d099cdf3e0ae632bf378dbba ;;
-  arm64) dolt_sha=56d1fbf89f173ba386421f13d401efce1dc1bd50f7f981ce37479b6aaa548d69 ;;
+case $os-$arch in
+  linux-amd64) dolt_sha=ab4f57f6031da5123d4edb9fa43676d5fe50cd08d099cdf3e0ae632bf378dbba ;;
+  linux-arm64) dolt_sha=56d1fbf89f173ba386421f13d401efce1dc1bd50f7f981ce37479b6aaa548d69 ;;
+  darwin-amd64) dolt_sha=e20c7b2964eacb983cb2bc17ec2e40dca40c47c38ffae01a97fd4325e662cdc9 ;;
+  darwin-arm64) dolt_sha=b9d2bcd08f84b710c32ccfb3d87e5f91cddffccdc7c0f3b475ddbeacbb781416 ;;
 esac
 [[ $dolt_version == 2.7.5 ]] || { echo "deploy.sh requires Dolt $dolt_version; update the digest in $0" >&2; exit 1; }
 install_from dolt "$dolt_sha" \
-  "https://github.com/dolthub/dolt/releases/download/v$dolt_version/dolt-linux-$arch.tar.gz" \
-  "dolt-linux-$arch/bin/dolt"
+  "https://github.com/dolthub/dolt/releases/download/v$dolt_version/dolt-$os-$arch.tar.gz" \
+  "dolt-$os-$arch/bin/dolt"
 "$out/core/bd" --version; "$out/bd" --version; v=$("$out/dolt" version); echo "${v%%$'\n'*}"

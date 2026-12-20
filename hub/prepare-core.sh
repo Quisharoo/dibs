@@ -16,18 +16,21 @@ release=$1
 stage=$(cd "$2" && pwd)
 candidate="$stage/bd-core"
 case $(uname -s)-$(uname -m) in
-  Linux-x86_64) arch=amd64 ;;
-  Linux-aarch64 | Linux-arm64) arch=arm64 ;;
-  *) arch= ;;
+  Linux-x86_64) platform=linux-amd64 ;;
+  Linux-aarch64 | Linux-arm64) platform=linux-arm64 ;;
+  # macOS runs the local trial only. Hubs deploy on Linux.
+  Darwin-arm64) platform=darwin-arm64 ;;
+  Darwin-x86_64) platform=darwin-amd64 ;;
+  *) platform= ;;
 esac
-pin="$here/core-linux-$arch.pin"
+pin="$here/core-$platform.pin"
 case ${DIBS_CORE_MODE:-auto} in
   auto|source) ;;
   *) echo 'DIBS_CORE_MODE must be auto or source' >&2; exit 2 ;;
 esac
-if [[ ${DIBS_CORE_MODE:-auto} == auto && -n $arch && -f $pin ]]; then
+if [[ ${DIBS_CORE_MODE:-auto} == auto && -n $platform && -f $pin ]]; then
   read -r digest url < "$pin"
-  [[ $digest =~ ^[0-9a-f]{64}$ && $url =~ ^https://github[.]com/[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+/releases/download/core-$inputs/bd-linux-$arch$ ]] || {
+  [[ $digest =~ ^[0-9a-f]{64}$ && $url =~ ^https://github[.]com/[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+/releases/download/core-$inputs/bd-$platform$ ]] || {
     echo 'Invalid or stale core pin. Rebuild the release or set DIBS_CORE_MODE=source.' >&2
     exit 1
   }

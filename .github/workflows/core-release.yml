@@ -10,14 +10,25 @@ jobs:
   release:
     if: github.ref == 'refs/heads/main'
     strategy:
-      # One arch at a time, so the first creates the release and the next adds to it.
+      # One platform at a time, so the first creates the release and the rest add
+      # to it. A failure on one platform never blocks the others.
       max-parallel: 1
+      fail-fast: false
       matrix:
         include:
-          - arch: amd64
+          - os: linux
+            arch: amd64
             runner: ubuntu-latest
-          - arch: arm64
+          - os: linux
+            arch: arm64
             runner: ubuntu-24.04-arm
+          # macOS assets serve the local trial only; hubs run on Linux.
+          - os: darwin
+            arch: arm64
+            runner: macos-15
+          - os: darwin
+            arch: amd64
+            runner: macos-15-intel
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: write
@@ -25,32 +36,54 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # A published asset never changes. Running again after a new platform
+      # joins the matrix builds only what the release still lacks.
+      - name: Is this platform already published?
+        id: published
+        env:
+          ASSET: bd-${{ matrix.os }}-${{ matrix.arch }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=core-$(bash hub/prepare-core.sh --inputs)
+          names=$(gh release view "$tag" --json assets --jq '.assets[].name' 2>/dev/null || true)
+          if grep -qxF "$ASSET" <<< "$names"; then
+            echo "done=true" >> "$GITHUB_OUTPUT"
+            echo "$ASSET is already published in $tag; nothing to build." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.published.outputs.done != 'true'
         with:
           node-version: '24.x'
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.published.outputs.done != 'true'
         with:
           go-version: '1.27.3'
           cache: false
-      - run: npm run setup
+      - if: steps.published.outputs.done != 'true'
+        run: npm run setup
       - name: Build from source and test authenticated memory authorship
+        if: steps.published.outputs.done != 'true'
         run: |
           b=$RUNNER_TEMP/contract-bin
           DIBS_CORE_MODE=source scripts/contract/fetch.sh "$b"
           scripts/contract/run.sh "$b/core/bd" "$b/bd" "$b/dolt"
       - name: Publish the tested binary and print the pin for review
+        if: steps.published.outputs.done != 'true'
         env:
+          OS: ${{ matrix.os }}
           ARCH: ${{ matrix.arch }}
           GH_TOKEN: ${{ github.token }}
         run: |
           tag=core-$(bash hub/prepare-core.sh --inputs)
-          asset=$RUNNER_TEMP/bd-linux-$ARCH
+          asset=$RUNNER_TEMP/bd-$OS-$ARCH
           cp "$RUNNER_TEMP/contract-bin/core/bd" "$asset"
           digest=$(sha256sum "$asset")
           gh release view "$tag" >/dev/null 2>&1 ||
             gh release create "$tag" --target "$GITHUB_SHA" --latest=false \
-              --title "Hub core for Linux" --notes "Built and contract tested at $GITHUB_SHA"
+              --title "Hub core" --notes "Built and contract tested at $GITHUB_SHA"
           # No --clobber: a published asset never changes.
           gh release upload "$tag" "$asset"
-          echo "Copy into hub/core-linux-$ARCH.pin:" >> "$GITHUB_STEP_SUMMARY"
-          echo "    ${digest%% *} https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/bd-linux-$ARCH" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "Copy into hub/core-$OS-$ARCH.pin:"
+            echo "    ${digest%% *} https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/bd-$OS-$ARCH"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
