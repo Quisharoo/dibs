@@ -1,0 +1,16 @@
+[Unit]
+Description=Send dispatch PR progress to the owner's Telegram inbox
+ConditionPathExists=%h/.config/beads-hub/ops.json
+ConditionPathExists=%h/.config/beads-hub/telegram.env
+StartLimitIntervalSec=2h
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.local/bin:/usr/bin:/bin
+ExecStart=%h/services/beads-hub/current/node %h/services/beads-hub/current/hub/digest.js
+TimeoutStartSec=10min
+Restart=on-failure
+RestartSec=10min
+Slice=beads-hub.slice
+UMask=0077

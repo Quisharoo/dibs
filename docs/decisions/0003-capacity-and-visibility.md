@@ -40,3 +40,7 @@ parallel workers and the `/admin` work page, see History.
 - 2026-12-19 (hub-bsxrn, beads-hub#245) Dispatch gained `max_workers`, acting on
   the "add a second worker" revisit trigger; default stays one. The `/admin`
   claimed-work page came from 0004. Recorded here 2026-12-20 (hub-4nchz).
+- 2026-12-20 (hub-78iqx, hub-2delv) The owner repeatedly checked progress and
+  missed roughly 40 dispatch merges in two days. The owner chose one evening
+  Telegram digest covering merged, still open, stuck and reworked PRs. See
+  [dispatch](../dispatch.md).
