@@ -1,4 +1,5 @@
 from pathlib import Path
+import json
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -75,6 +76,26 @@ class Evidence(unittest.TestCase):
         self.assertIn("flow:dispatch:wait", args)
         self.assertIn("ops,dispatch,repo:beads-hub", args)
         self.assertEqual(args[2], "Flow: dispatch wait rose to 3.0h from 0.5h")
+
+    @patch.object(weekly, "file_attention")
+    def test_flow_mode(self, attention_check):
+        with tempfile.TemporaryDirectory() as folder, patch.object(weekly, "STATE", Path(folder)), \
+                patch.object(weekly, "load_config", return_value={}) as config, \
+                patch.object(weekly, "record") as record, patch.object(weekly, "file_slowdowns") as dispatch, \
+                patch.object(weekly, "select", return_value=[dict(id="a", issue_type="task", label="small",
+                    created_at="2026-12-06T00:00:00Z", started_at=None, closed_at="2026-12-06T04:00:00Z")]):
+            weekly.run(START)
+            dispatch.assert_called_once_with(START)
+            config.return_value = {"flow_mode": "measure"}
+            weekly.run(START)
+            report = json.loads((Path(folder) / "flow.json").read_text())
+            self.assertEqual(report["labels"]["small"]["week"], dict(done=1, total=4, wait=None, work=None))
+            self.assertEqual(record.call_count, 2)
+            self.assertEqual(attention_check.call_count, 2)
+            config.return_value = {"flow_mode": "typo"}
+            with self.assertRaises(ValueError):
+                weekly.run(START)
+            dispatch.assert_called_once()
 
     def test_only_mature_weeks_once_and_catch_up_after_failure(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(weekly, "collect") as collect:

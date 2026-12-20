@@ -267,3 +267,13 @@ export function renderGate(id, ask) {
     answer: `Accepted the recommendation: ${choice.label}. ${choice.outcome}`
   };
 }
+
+/** @param {GateFormat | false} format */
+export function gateInstructions(format) {
+  if (!format) return 'Use a plain-text reason or a JSON object.';
+  return (
+    format.rule +
+    ' Use a JSON reason. Examples: ' +
+    format.examples.map((e) => JSON.stringify(e)).join(' ')
+  );
+}

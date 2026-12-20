@@ -5,10 +5,11 @@ import { ClaimConflict, guardClaim } from './claim-guard.js';
 import {
   PRINCIPLE_5,
   gateFormat,
+  gateInstructions,
   parseGate,
   unlinkedReference
 } from './human-gate.js';
-import { createRules, loadPolicy, refusal } from './policy.js';
+import { createRules, invalidPolicy, loadPolicy, refusal } from './policy.js';
 
 /** @import { CallToolResult } from '@modelcontextprotocol/server' */
 /** @import { McpServer } from '@modelcontextprotocol/server' */
@@ -103,10 +104,7 @@ export function createGateway(tokenFile, project_id, port, policyFile) {
   const policy = async () =>
     policyFile
       ? await loadPolicy(policyFile).catch(() => {
-          throw new ToolError(
-            'The hub write policy is invalid. The hub owner must fix policy.json.',
-            503
-          );
+          throw new ToolError(invalidPolicy(policyFile), 503);
         })
       : undefined;
   /** @type {Gateway} */
@@ -558,8 +556,20 @@ export function isTool(name) {
  * @returns {Promise<Record<string, string>>}
  */
 export async function toolGuidance(gateway, space = 'work', show = 'show') {
+  const format = gateway.gateFormat
+    ? await gateway.gateFormat().catch(() => undefined)
+    : PRINCIPLE_5;
   const rules = (await gateway.createRules?.().catch(() => [])) ?? [];
   return {
+    ...(format && format.builtin
+      ? {}
+      : {
+          gate:
+            'Ask a human to unblock an issue. ' +
+            (format === undefined
+              ? 'The hub gate policy is invalid.'
+              : gateInstructions(format))
+        }),
     show: ' ' + bareId(space, show),
     ...(rules.length ? { create: ' ' + rules.join(' ') } : {})
   };
@@ -601,6 +611,14 @@ export async function toolSchemas(gateway) {
   };
 }
 
+/** @param {string} name
+ * @param {string} base
+ * @param {Record<string,string>} guidance */
+function describeTool(name, base, guidance) {
+  if (name === 'gate' && guidance.gate) return guidance.gate;
+  return base + (guidance[name] ?? '');
+}
+
 /**
  * @param {string[]} scopes
  * @param {Record<string, string>} [guidance] - From toolGuidance.
@@ -609,7 +627,7 @@ export async function toolSchemas(gateway) {
 export function toolIndex(scopes, guidance = {}, schemas = {}) {
   return scopes.filter(isTool).map((name) => ({
     name,
-    description: TOOLS[name].description + (guidance[name] ?? ''),
+    description: describeTool(name, TOOLS[name].description, guidance),
     inputSchema: z.toJSONSchema(schemas[name] ?? TOOLS[name].schema, {
       io: 'input'
     })
@@ -683,7 +701,7 @@ export async function registerTools(
   }
   for (const [name, tool] of Object.entries(TOOLS)) {
     if (!allowed.includes(name)) continue;
-    const description = tool.description + (guidance[name] ?? '');
+    const description = describeTool(name, tool.description, guidance);
     const schema =
       schemas[/** @type {keyof typeof TOOLS} */ (name)] ?? tool.schema;
     const scoped = !workReadTools.includes(name) ? sessions : undefined;

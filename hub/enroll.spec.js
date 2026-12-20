@@ -1301,6 +1301,16 @@ test('the hub serves its own join guide and owner conventions', async (t) => {
     })?.includes(projectLabelRule(policy.projects))
   );
   assert.ok(rules.includes(projectLabelRule(policy.projects)));
+  await writeFile(
+    join(directory, 'policy.json'),
+    JSON.stringify({ ...policy, human_gate: false })
+  );
+  const plain = await (
+    await fetch(gateway + '/conventions', { headers })
+  ).text();
+  assert.match(plain, /plain-text reason/);
+  assert.doesNotMatch(plain, /irreversible_risk/);
+  assert.ok(plain.includes(projectLabelRule(policy.projects)));
   await copyFile(
     new URL('conventions.md.example', import.meta.url),
     join(directory, 'conventions.md')

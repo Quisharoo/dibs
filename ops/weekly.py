@@ -1,7 +1,9 @@
 """One private JSON line per mature Monday UTC cohort, and a dispatch task for
 an agent when a label's flow slows. See docs/weekly.md."""
 from datetime import datetime, timedelta, timezone
+import argparse
 import fcntl
+import tempfile
 import json
 from pathlib import Path
 import re
@@ -195,12 +197,16 @@ def bottleneck(stats):
     return best
 
 
-def file_slowdowns(now, apply=True):
+def measure(now):
     since = (now - WEEK - BASELINE).strftime("%Y-%m-%d")
     rows = select(f"""SELECT i.id, i.issue_type, i.created_at, i.started_at, i.closed_at, l.label
         FROM issues i LEFT JOIN labels l ON l.issue_id = i.id
         WHERE i.status = 'closed' AND i.closed_at >= '{since}'""")
-    stats = flow(rows, now)
+    return dict(as_of=now.isoformat(), labels=flow(rows, now))
+
+
+def file_slowdowns(now, apply=True):
+    stats = measure(now)["labels"]
     for hit in slowdowns(stats):
         ref = f"flow:{hit['label']}:{hit['metric']}"
         if select(f"SELECT id FROM issues WHERE external_ref = '{ref}' AND status != 'closed'"):
@@ -303,8 +309,29 @@ def file_attention(now, apply=True):
             "--json")
 
 
-if __name__ == "__main__":
-    now = datetime.now(timezone.utc)
+def run(now):
+    mode = load_config(CONFIG).get("flow_mode", "dispatch")
+    if mode == "measure":
+        # Publish independently of GitHub evidence collection, even if it fails.
+        with tempfile.TemporaryDirectory(dir=STATE) as folder:
+            snapshot = Path(folder) / "flow.json"
+            snapshot.write_text(json.dumps(measure(now)) + "\n")
+            snapshot.chmod(0o600)
+            snapshot.replace(STATE / "flow.json")
+    elif mode != "dispatch":
+        raise ValueError("ops.json flow_mode must be measure or dispatch")
     record(STATE / "weekly.jsonl", now)
-    file_slowdowns(now)
+    if mode == "dispatch":
+        file_slowdowns(now)
     file_attention(now)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--flow", action="store_true",
+                        help="Print current Flow medians in hours as JSON without writing files or creating tasks.")
+    now = datetime.now(timezone.utc)
+    if parser.parse_args().flow:
+        print(json.dumps(measure(now)))
+    else:
+        run(now)

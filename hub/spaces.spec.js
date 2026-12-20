@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import { createAutomationApp, mountTasks } from './automation.js';
 import { LOOPBACK, createGatewayServer } from './http.js';
 import { definition, loadSpaces, spaceName } from './spaces.js';
+import { invokeTool, toolGuidance, toolIndex } from './tools.js';
 
 test('space configuration rejects aliasing, invalid tools and reserved routes', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'spaces-'));
@@ -44,6 +45,41 @@ test('space configuration rejects aliasing, invalid tools and reserved routes', 
   await assert.rejects(load);
   await metadata(dir, 'beads_space_garden', randomUUID());
   const { spaces } = await load();
+  const [work, garden] = spaces.map((s) => s.gateway);
+  const description = async (gateway = garden) =>
+    toolIndex(['gate'], await toolGuidance(gateway))[0].description;
+  const original = await description();
+  assert.match(original, /irreversible_risk/);
+  const file = join(root, 'space-garden-policy.json');
+  await writeFile(
+    file,
+    JSON.stringify({
+      human_gate: {
+        rule: 'Ask plainly.',
+        schema: {
+          type: 'object',
+          required: ['ask'],
+          properties: { ask: { type: 'string' } }
+        },
+        examples: [{ ask: 'Water now?' }]
+      }
+    })
+  );
+  const custom = await description();
+  assert.match(custom, /Ask plainly/);
+  assert.match(custom, /Water now/);
+  assert.doesNotMatch(custom, /irreversible_risk/);
+  await assert.rejects(
+    invokeTool(garden, 'gate', 'actor', {
+      blocks: 'garden-1',
+      reason: 'invalid'
+    }),
+    /Ask plainly/
+  );
+  await writeFile(file, JSON.stringify({ human_gate: false }));
+  assert.match(await description(), /plain-text/);
+  assert.equal(await description(work), original);
+
   assert.deepEqual(
     spaces.map((s) => s.name),
     ['work', 'garden']
