@@ -58,6 +58,11 @@ what counts as the public interface.
 
 ### Changed
 
+- Telegram answers arrive within seconds of connecting from the owner page, with
+  no deploy or restart: the listener waits until `channels.json` lists Telegram
+  instead of exiting. Connecting again while the listener still reads no longer
+  fails, and an answer sent meanwhile is kept. Nothing to do.
+
 - A tap on a Telegram decision removes the buttons at once, before the answer is
   recorded. The listener's CPU ceiling rises from 15% to 100% of one core,
   because the old ceiling delayed the toast by seconds. Nothing to do.
