@@ -1397,6 +1397,8 @@ def main():
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--finish-hook", nargs=3, metavar=("REPO", "NUMBER", "HEAD"))
     parser.add_argument("--ci-only", action="store_true", help="reconcile watched main workflows only")
+    parser.add_argument("--pr-only", action="store_true",
+                        help="post review status and arm auto-merge only (webhook landing pass)")
     args = parser.parse_args()
     if args.finish_hook:
         return finish_hook(*args.finish_hook, args.apply)
@@ -1407,8 +1409,12 @@ def main():
     configure(config)
     with Path(os.environ.get("OPS_SYNC_LOCK") or Path(__file__).with_name("sync.lock")).open("a") as lock:
         # A webhook may overlap the timer. Read the source index only after the other writer finishes.
-        wait = args.ci_only or config.get("workflow_webhook") is True
+        wait = args.ci_only or args.pr_only or config.get("workflow_webhook") is True
         fcntl.flock(lock, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if args.pr_only:
+            # The landing path alone; the timer run still owns everything else
+            # and the heartbeat, so a webhook pass never stands in for it.
+            return landing_pass(args.apply)
         rows = command("bdh", "list", "--all", "--limit", "0", "--json")
         existing, conflicts = source_index(rows)
         ci_sources = [(workflow, lambda workflow=workflow: github(workflow, existing))
@@ -1460,19 +1466,26 @@ def main():
             errors += close_merged_claims(repo, prs, by_id, args.apply)
             errors += collect_sources([(f"{repo} late pushes", lambda: late_pushes(repo, existing, prs))],
                                       existing, conflicts, args.apply)
-        for repo in REVIEWED_REPOS:
-            try:
-                review_status(repo, args.apply)
-            except Exception as error:
-                errors += 1
-                print(f"{repo} {REVIEW_CHECK}: {type(error).__name__}: {error}", file=sys.stderr)
-        for repo in PR_REPOS:
-            try:
-                auto_merge(repo, args.apply)
-            except Exception as error:
-                errors += 1
-                print(f"{repo} auto-merge: {type(error).__name__}: {error}", file=sys.stderr)
+        errors += landing_pass(args.apply)
         return finish(errors, args.apply)
+
+
+def landing_pass(apply):
+    """Review status, then auto-merge, for each configured repository."""
+    errors = 0
+    for repo in REVIEWED_REPOS:
+        try:
+            review_status(repo, apply)
+        except Exception as error:
+            errors += 1
+            print(f"{repo} {REVIEW_CHECK}: {type(error).__name__}: {error}", file=sys.stderr)
+    for repo in PR_REPOS:
+        try:
+            auto_merge(repo, apply)
+        except Exception as error:
+            errors += 1
+            print(f"{repo} auto-merge: {type(error).__name__}: {error}", file=sys.stderr)
+    return bool(errors)
 
 
 def finish(errors, apply):
