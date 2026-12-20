@@ -8,6 +8,8 @@
 - Type: start incidents as `task`; switch to `bug` once triage finds a defect.
 - Every create needs `--acceptance "<done when>"`.
 
+<!-- doc-test -->
+
 ## Needing the owner
 
 Use `dibs gate create --type=human --blocks <id> --reason '<JSON>'`, or let

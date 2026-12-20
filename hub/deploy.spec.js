@@ -118,7 +118,7 @@ esac
    * Runs deploy.sh and resolves when it exits. Rejects, killing the script, if
    * it hangs past HANG_MS or the test is cancelled.
    *
-   * @param {{utc?: string, mode?: string, sha?: string, host?: string, branch?: string, sync?: string, held?: boolean, report?: string, proc?: string, enable_public?: boolean}} [options]
+   * @param {{utc?: string, mode?: string, sha?: string, host?: string, branch?: string, sync?: string, held?: boolean, report?: string, proc?: string, enable_public?: boolean, migrate?: boolean}} [options]
    * @returns {Promise<{status: number | null, signal: NodeJS.Signals | null, stdout: string, stderr: string}>}
    */
   function release({
@@ -131,10 +131,12 @@ esac
     held = false,
     report,
     proc,
-    enable_public = false
+    enable_public = false,
+    migrate = false
   } = {}) {
     const args = [SCRIPT, mode, sha];
     if (enable_public) args.push('--enable-public');
+    if (migrate) args.push('--migrate');
     if (held && REAL_FLOCK) {
       args.unshift(
         '-c',
@@ -593,6 +595,44 @@ ${read}
     { mode: 0o700 }
   );
   return fixtureRelease;
+}
+
+for (const pending of [false, true]) {
+  const behavior = pending
+    ? 'stops running ops-sync for migration'
+    : 'leaves running ops-sync alone';
+  test(`deploy disables the timer and ${behavior}`, async (t) => {
+    const { root, prepared, release, stub } = await upgradeWith(
+      t,
+      pending ? "echo 'schema migration(s) pending' >&2; exit 1" : 'exit 0'
+    );
+    const home = join(root, '..', '..');
+    const units = join(home, '.config/systemd/user');
+    await mkdir(units, { recursive: true });
+    await writeFile(join(units, 'beads-hub-ops-sync.timer'), '');
+    await cp(new URL('units', import.meta.url), join(prepared, 'hub/units'), {
+      recursive: true
+    });
+    if (process.platform === 'darwin') await stub('mv', 'exec gmv "$@"');
+    // Fail at Dolt restart to exercise cleanup too, without needing a server.
+    await stub(
+      'systemctl',
+      `
+case "$*" in
+  '--user is-active --quiet example-sync.service') exit 3 ;;
+  '--user disable --now beads-hub-ops-sync.timer') touch "$HOME/timer-disabled" ;;
+  '--user stop '*'beads-hub-ops-sync.service'*) touch "$HOME/job-stopped" ;;
+  '--user restart beads-hub-dolt.service') exit 42 ;;
+esac
+`
+    );
+    const result = await release({ migrate: pending });
+    assert.equal(result.status, 42, result.stderr);
+    await stat(join(home, 'timer-disabled'));
+    const stopped = stat(join(home, 'job-stopped'));
+    if (pending) await stopped;
+    else await assert.rejects(stopped, { code: 'ENOENT' });
+  });
 }
 
 test('refuses pending schema migrations without --migrate, before switching', async (t) => {
