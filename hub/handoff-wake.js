@@ -61,7 +61,7 @@ export const config = z.object({
     .describe('One entry per agent to wake.')
 });
 
-/** handoff-wake.json as JSON Schema, for the docs (zod lives in hub/ only). */
+/** The handoff-wake.json schema as JSON Schema, for the docs (zod lives in hub/ only). */
 export function configSchema() {
   return z.toJSONSchema(config, { io: 'input' });
 }
