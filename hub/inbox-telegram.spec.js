@@ -341,7 +341,18 @@ test('a waiting long poll acknowledges taps within two seconds independently of 
   await poll;
   assert.ok(performance.now() - start < 2000);
   assert.deepEqual(toasts, ['Tap received', 'Tap received']);
-  assert.deepEqual(api.calls, ['sendMessage', 'getUpdates']);
+  // Both acknowledgements are still held, and gate-alerts has not run.
+  assert.deepEqual(
+    api.messages[Number(ref) - 1].keyboard,
+    [],
+    'A tap must remove the buttons at once, before gate-alerts records it: listenOnce sends editMessageReplyMarkup for a listed approver'
+  );
+  assert.deepEqual(api.calls, [
+    'sendMessage',
+    'getUpdates',
+    'editMessageReplyMarkup',
+    'editMessageReplyMarkup'
+  ]);
   events.emit('release');
   const next = telegramChannel(config, stateDir, send);
   assert.equal((await next.read(ref)).choice, 'Accept');
@@ -350,6 +361,19 @@ test('a waiting long poll acknowledges taps within two seconds independently of 
     await readFile(join(stateDir, 'updates.json'), 'utf8')
   );
   assert.deepEqual(queue, { offset: 3, pending: [] });
+});
+
+test('a tap from someone who is not an approver leaves the buttons in place', async (t) => {
+  const stateDir = await dir(t);
+  const api = fakeTelegram();
+  const config = { token, chat, approvers: new Set([chat]) };
+  const channel = telegramChannel(config, stateDir, api.send);
+  const ref = await channel.open('g1', undefined, 'Approve?');
+  const buttons = [...api.messages[Number(ref) - 1].keyboard];
+  api.press(Number(ref), ids['someone-else'], 0);
+  await listenOnce(config, stateDir, api.send);
+  assert.deepEqual(api.messages[Number(ref) - 1].keyboard, buttons);
+  assert.ok(!api.calls.includes('editMessageReplyMarkup'));
 });
 
 test('the listener resumes the old offset and preserves multiple batches until sync', async (t) => {

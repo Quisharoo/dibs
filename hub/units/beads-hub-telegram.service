@@ -7,7 +7,9 @@ ExecStart=%h/services/beads-hub/current/node %h/services/beads-hub/current/hub/t
 Restart=on-failure
 RestartSec=3s
 Slice=beads-hub.slice
-CPUQuota=15%
+# A tap must be answered within a second or two, so bursts are not throttled
+# the way batch jobs are: at 15% the listener spent seconds waiting for CPU.
+CPUQuota=100%
 MemoryMax=128M
 UMask=0077
 
