@@ -548,7 +548,9 @@ export async function syncInbox({
       const { channel: name, vote } = posted[id];
       /**
        * Post a fresh copy and retire this one, keeping the gate open.
-       * @param {string} text - @param {typeof vote} [next]
+       *
+       * @param {string} text
+       * @param {typeof vote} [next]
        */
       const repost = async (text, next) => {
         const fresh = await channel.open(id, ask, legacy, text);
