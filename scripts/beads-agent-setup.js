@@ -1,7 +1,8 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   chmodSync,
+  existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -30,7 +31,12 @@ const HUB_GUIDANCE = [
 const BEGIN = '<!-- BEGIN BEADS HUB SETUP -->';
 const END = '<!-- END BEADS HUB SETUP -->';
 const HOOK_COMMAND = 'exec "$HOME/.local/bin/bdh" agent-hook';
-const CLAUDE_EVENTS = { PreToolUse: 'Bash', SessionStart: '', PreCompact: '' };
+const CLAUDE_EVENTS = {
+  PreToolUse: 'Bash',
+  SessionStart: '',
+  PreCompact: '',
+  UserPromptSubmit: ''
+};
 const LEGACY_CLAUDE_HOOKS = [
   'bd prime',
   'bd prime --stealth',
@@ -367,7 +373,8 @@ function installHooks(content, agent, file) {
         ];
     const add_hook =
       agent === 'codex' ||
-      (agent === 'claude' && (guard || event === 'SessionStart'));
+      (agent === 'claude' &&
+        (guard || event === 'SessionStart' || event === 'UserPromptSubmit'));
     const groups = Object.hasOwn(settings.hooks, event)
       ? settings.hooks[event]
       : [];
@@ -497,6 +504,36 @@ function setup() {
   );
 }
 
+const ATTENTION = join(homedir(), '.local/state/dibs-attention');
+
+/**
+ * Send one owner-attention tick for a typed prompt and return at once. Only a
+ * hash of the session id leaves this function, never the prompt. The first
+ * prompt in a session is a start; later ones answer the agent. Dispatch
+ * workers set DIBS_HEADLESS: their prompts are not the owner's.
+ *
+ * @param {'claude' | 'codex'} agent
+ * @param {{session_id?: unknown}} input - The hook's JSON on stdin.
+ * @param {(args: string[]) => void} [send]
+ */
+function attentionTick(
+  agent,
+  input,
+  send = (args) =>
+    spawn(BDH_PATH, args, { detached: true, stdio: 'ignore' }).unref()
+) {
+  if (process.env.DIBS_HEADLESS || typeof input.session_id !== 'string') return;
+  const session = createHash('sha256')
+    .update(input.session_id)
+    .digest('hex')
+    .slice(0, 16);
+  const marker = join(ATTENTION, session);
+  const kind = existsSync(marker) ? 'reply' : 'start';
+  mkdirSync(ATTENTION, { recursive: true, mode: 0o700 });
+  writeFileSync(marker, '');
+  send(['attention', agent, kind, session]);
+}
+
 /**
  * @param {'claude' | 'codex'} agent
  * @param {string} event
@@ -504,10 +541,22 @@ function setup() {
 function runHook(agent, event) {
   const supported =
     agent === 'claude'
-      ? event === 'SessionStart'
+      ? event === 'SessionStart' || event === 'UserPromptSubmit'
       : Object.hasOwn(CODEX_EVENTS, event);
   if (!supported) {
     throw new Error('Unsupported Dibs hook event.');
+  }
+  const stdin =
+    event === 'UserPromptSubmit' || agent === 'codex'
+      ? readFileSync(0)
+      : undefined;
+  if (event === 'UserPromptSubmit') {
+    try {
+      attentionTick(agent, JSON.parse(String(stdin)));
+    } catch {
+      // Measuring never blocks or fails the owner's prompt.
+    }
+    if (agent === 'claude') return;
   }
   // Claude re-runs SessionStart after compaction. Codex's upstream hook
   // schedules a refresh from UserPromptSubmit after PostCompact.
@@ -518,7 +567,7 @@ function runHook(agent, event) {
   const result = spawnSync(BDH_PATH, args, {
     // Prime checks the current directory for PRIME.md before the pinned BEADS_DIR.
     cwd: join(homedir(), '.local/share/beads-hub/client'),
-    input: agent === 'codex' ? readFileSync(0) : undefined,
+    input: stdin,
     encoding: 'utf8',
     timeout: 35_000
   });

@@ -12,6 +12,7 @@ import { promisify } from 'node:util';
 import { z } from 'zod';
 import { administration, agentInvite, inviteScriptHash } from './admin.js';
 import { approvePage, approvedPage, stoppedPage } from './approval-page.js';
+import { TICK, recordAttention } from './attention.js';
 import { authenticate } from './automation.js';
 import { heldClaims, releaseClaim } from './claims.js';
 import {
@@ -247,6 +248,19 @@ export function identityRoute(
   installer = undefined,
   owner = undefined
 ) {
+  app.post('/attention', async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const client = await authenticate(
+      join(directory, 'cli.json'),
+      bearerToken(req),
+      true
+    );
+    if (!client) return res.status(401).end();
+    const tick = TICK.safeParse(req.query);
+    if (!tick.success) return res.status(400).end();
+    await recordAttention(directory, client.actor, tick.data).catch(() => {});
+    return res.status(204).end();
+  });
   app.get('/identity', async (req, res) => {
     res.set('Cache-Control', 'no-store');
     const client = await authenticate(

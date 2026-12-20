@@ -262,6 +262,65 @@ echo '{"hookSpecificOutput":{"additionalContext":"workflow"}}'
   }
 });
 
+test('a typed prompt sends one attention tick, never its text', async (t) => {
+  const root = fixture(t);
+  const bin = join(root, '.local/bin');
+  const log = join(root, 'bdh.log');
+  mkdirSync(bin, { recursive: true });
+  mkdirSync(join(root, '.local/share/beads-hub/client'), { recursive: true });
+  writeFileSync(
+    join(bin, 'bdh'),
+    `#!/bin/sh
+if [ "$1" = agent-hook ]; then exec "${process.execPath}" "${SCRIPT}" "$@"; fi
+echo "$*" >> "${log}"
+`,
+    { mode: 0o755 }
+  );
+  assert.equal(setup(root).status, 0);
+  const hash = createHash('sha256').update('s-1').digest('hex').slice(0, 16);
+  for (const [file, agent] of /** @type {const} */ ([
+    ['.claude/settings.json', 'claude'],
+    ['.codex/hooks.json', 'codex']
+  ])) {
+    const { hooks } = JSON.parse(readFileSync(join(root, file), 'utf8'));
+    const command = hooks.UserPromptSubmit.at(-1).hooks[0].command;
+    const prompt = (/** @type {Record<string, string>} */ env = {}) =>
+      spawnSync('sh', ['-c', command], {
+        cwd: root,
+        env: { ...process.env, HOME: root, ...env },
+        encoding: 'utf8',
+        input: JSON.stringify({ session_id: 's-1', prompt: 'SECRET words' })
+      });
+    for (const env of /** @type {Record<string, string>[]} */ ([
+      {},
+      {},
+      { DIBS_HEADLESS: '1' }
+    ])) {
+      assert.equal(prompt(env).status, 0);
+    }
+    const want = [
+      `attention ${agent} start ${hash}`,
+      `attention ${agent} reply ${hash}`
+    ];
+    let lines = /** @type {string[]} */ ([]);
+    for (let i = 0; i < 50; i++) {
+      lines = readFileSync(log, { flag: 'a+', encoding: 'utf8' })
+        .split('\n')
+        .filter((l) => l.startsWith(`attention ${agent}`));
+      if (lines.length >= 2) break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    assert.deepEqual(lines, want, 'two ticks; a dispatch worker sends none');
+    assert.doesNotMatch(readFileSync(log, 'utf8'), /SECRET/);
+    rmSync(join(root, '.local/state/dibs-attention'), { recursive: true });
+  }
+  assert.match(
+    readFileSync(log, 'utf8'),
+    /codex-hook UserPromptSubmit/,
+    'Codex keeps its own hook'
+  );
+});
+
 test('cloud failure reports once at the next session without exposing settings', async (t) => {
   const root = fixture(t);
   assert.equal(setup(root).status, 0);
