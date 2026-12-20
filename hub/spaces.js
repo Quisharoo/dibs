@@ -2,10 +2,11 @@ import { existsSync } from 'node:fs';
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { loadAttachments } from './attachments.js';
 import { itemTools, usesItems } from './item-tools.js';
 import { policyPath } from './policy.js';
 import { PORTS } from './ports.js';
-import { createGateway, workTools } from './tools.js';
+import { availableTools, createGateway, workTools } from './tools.js';
 
 /** @typedef {{name:string, gateway:import('./tools.js').Gateway, tools:string[]}} Space */
 /** @typedef {Space & {project_id:string, port:number, token:string}} LoadedSpace */
@@ -90,14 +91,22 @@ export async function loadSpaces(state, directory, custom) {
       throw new Error('Duplicate project or port');
     projects.add(project_id.toLowerCase());
     ports.add(port);
+    const gateway = createGateway(
+      token,
+      project_id,
+      port,
+      policyPath(directory, name)
+    );
+    if (!usesItems(tools))
+      gateway.attachments = await loadAttachments(directory, project_id);
     spaces.push({
       name,
-      tools,
+      tools: availableTools(gateway, tools),
       project_id,
       port,
       token,
       gateway: Object.assign(
-        createGateway(token, project_id, port, policyPath(directory, name)),
+        gateway,
         usesItems(tools)
           ? {
               itemPrefix,

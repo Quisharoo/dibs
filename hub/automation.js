@@ -8,6 +8,7 @@ import { serveMcp } from './mcp.js';
 import {
   ACTOR,
   ToolError,
+  availableTools,
   invokeTool,
   isTool,
   registerTools,
@@ -161,7 +162,11 @@ export function mountTasks(app, file, { name: space, gateway, tools }) {
         });
         return;
       }
-      const allowed = tools.filter((tool) => identity.tools.includes(tool));
+      const allowed = availableTools(
+        gateway,
+        tools.filter((tool) => identity.tools.includes(tool))
+      );
+      response.set('Cache-Control', 'no-store');
       const guidance = await toolGuidance(gateway, space);
       if (request.path === base + '/tools') {
         if (request.method !== 'GET')

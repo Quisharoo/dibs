@@ -255,3 +255,21 @@ export function attachmentStore(client, Bucket, project, fileHosts = []) {
     }
   };
 }
+
+export const attachmentInputs = {
+  attach: { ...details.partial().shape, complete: z.boolean().optional() },
+  list_attachments: {
+    limit: z.number().int().min(1).max(25).optional(),
+    cursor: digest.optional()
+  },
+  get_attachment: { attachment_id: digest }
+};
+
+/** @param {ReturnType<typeof attachmentStore>} store @param {string} actor
+ * @param {string} id @param {unknown} args */
+export function upload(store, actor, id, args) {
+  const { complete, ...info } = z
+    .strictObject(attachmentInputs.attach)
+    .parse(args);
+  return store.attach(id, actor, details.parse(info), complete ?? false);
+}
