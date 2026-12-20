@@ -60,14 +60,16 @@ function hash(bytes) {
 }
 
 export class AttachmentError extends Error {
-  /** @param {number} status @param {string} message */
+  /** @param {number} status
+   * @param {string} message */
   constructor(status, message) {
     super(message);
     this.status = status;
   }
 }
 
-/** @param {string} directory @param {string} project */
+/** @param {string} directory
+ * @param {string} project */
 export async function loadAttachments(directory, project) {
   const raw = await readFile(join(directory, 'attachments.json'), 'utf8').catch(
     (error) => {
@@ -75,7 +77,12 @@ export async function loadAttachments(directory, project) {
     }
   );
   if (raw === undefined) return;
-  const parsed = settings.safeParse(JSON.parse(raw));
+  let parsed;
+  try {
+    parsed = settings.safeParse(JSON.parse(raw));
+  } catch {
+    throw new Error('Invalid attachments.json');
+  }
   if (!parsed.success) throw new Error('Invalid attachments.json');
   const { bucket, fileHosts, ...options } = parsed.data;
   return attachmentStore(
@@ -86,7 +93,8 @@ export async function loadAttachments(directory, project) {
   );
 }
 
-/** @param {unknown} error @param {number} status */
+/** @param {unknown} error
+ * @param {number} status */
 function hasStatus(error, status) {
   return (
     /** @type {{ $metadata?:{httpStatusCode?:number}}} */ (error)?.$metadata
@@ -107,21 +115,28 @@ async function bounded(stream) {
   return Buffer.concat(parts);
 }
 
-/** @param {S3Client} client @param {string} Bucket @param {string} project @param {string[]} [fileHosts] */
+/** @param {string|undefined} value */
+function decodeRecord(value) {
+  return record.parse(
+    JSON.parse(Buffer.from(value ?? '', 'base64url').toString())
+  );
+}
+
+/** @param {S3Client} client
+ * @param {string} Bucket
+ * @param {string} project
+ * @param {string[]} [fileHosts] */
 export function attachmentStore(client, Bucket, project, fileHosts = []) {
   /** @param {string} id */
   const prefix = (id) => 'v1/' + project + '/' + hash(id) + '/';
-  /** @param {string} id @param {string} attachment_id */
+  /** @param {string} id
+   * @param {string} attachment_id */
   async function head(id, attachment_id) {
     try {
       const result = await client.send(
         new HeadObjectCommand({ Bucket, Key: prefix(id) + attachment_id })
       );
-      const data = record.parse(
-        JSON.parse(
-          Buffer.from(result.Metadata?.record ?? '', 'base64url').toString()
-        )
-      );
+      const data = decodeRecord(result.Metadata?.record);
       if (
         data.id !== id ||
         data.attachment_id !== attachment_id ||
@@ -133,7 +148,11 @@ export function attachmentStore(client, Bucket, project, fileHosts = []) {
       if (!hasStatus(error, 404)) throw error;
     }
   }
-  /** @param {string} id @param {string} actor @param {z.infer<typeof details>} info @param {boolean} complete @param {Buffer} [bytes] */
+  /** @param {string} id
+   * @param {string} actor
+   * @param {z.infer<typeof details>} info
+   * @param {boolean} complete
+   * @param {Buffer} [bytes] */
   async function attach(id, actor, info, complete, bytes) {
     const attachment_id = hash(
       JSON.stringify([
@@ -214,7 +233,57 @@ export function attachmentStore(client, Bucket, project, fileHosts = []) {
   return {
     attach,
     fileHosts,
-    /** @param {string} id @param {number} limit @param {string} [cursor] */
+    // Offline operator sweep. A missing task can reflect a partial restore,
+    // so only report committed objects. Staging is never a durable reference.
+    /** @param {(id:string)=>Promise<boolean>} exists
+     * @param {boolean} [clean] */
+    async reconcile(exists, clean = false) {
+      const orphans = [];
+      let abandoned = 0;
+      for (const staging of [false, true]) {
+        const Prefix = (staging ? 'pending/' : '') + 'v1/' + project + '/';
+        let ContinuationToken;
+        do {
+          const page = await client.send(
+            new ListObjectsV2Command({ Bucket, Prefix, ContinuationToken })
+          );
+          for (const { Key, LastModified } of page.Contents ?? []) {
+            if (
+              !Key?.startsWith(Prefix) ||
+              !/^([a-f0-9]{64})\/[a-f0-9]{64}$/.test(Key.slice(Prefix.length))
+            )
+              continue;
+            if (staging) {
+              if (
+                !LastModified ||
+                Date.now() - LastModified.getTime() < 86400000
+              )
+                continue;
+              abandoned++;
+              if (clean)
+                await client.send(new DeleteObjectCommand({ Bucket, Key }));
+            } else {
+              const response = await client.send(
+                new HeadObjectCommand({ Bucket, Key })
+              );
+              const item = decodeRecord(response.Metadata?.record);
+              if (prefix(item.id) + item.attachment_id !== Key)
+                throw new Error('Invalid attachment key');
+              if (!(await exists(item.id)))
+                orphans.push({
+                  id: item.id,
+                  attachment_id: item.attachment_id
+                });
+            }
+          }
+          ContinuationToken = page.NextContinuationToken;
+        } while (ContinuationToken);
+      }
+      return { abandoned, orphans };
+    },
+    /** @param {string} id
+     * @param {number} limit
+     * @param {string} [cursor] */
     async list(id, limit, cursor) {
       const Prefix = prefix(id);
       const page = await client.send(
@@ -240,7 +309,8 @@ export function attachmentStore(client, Bucket, project, fileHosts = []) {
         cursor: page.IsTruncated ? items.at(-1)?.attachment_id : undefined
       };
     },
-    /** @param {string} id @param {string} attachment_id */
+    /** @param {string} id
+     * @param {string} attachment_id */
     async get(id, attachment_id) {
       const attachment = await head(id, attachment_id);
       if (!attachment) throw new AttachmentError(404, 'Attachment not found.');
@@ -276,8 +346,10 @@ export const attachmentInputs = {
   get_attachment: { attachment_id: digest }
 };
 
-/** @param {ReturnType<typeof attachmentStore>} store @param {string} actor
- * @param {string} id @param {unknown} args */
+/** @param {ReturnType<typeof attachmentStore>} store
+ * @param {string} actor
+ * @param {string} id
+ * @param {unknown} args */
 export async function upload(store, actor, id, args) {
   const { file, complete, ...info } = z
     .strictObject(attachmentInputs.attach)

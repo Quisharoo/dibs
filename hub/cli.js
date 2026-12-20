@@ -628,7 +628,9 @@ function mountGateway(app, directory, send, options) {
   });
 }
 
-/** @param {Express} app @param {string} directory @param {import('./spaces.js').LoadedSpace[]} spaces */
+/** @param {Express} app
+ * @param {string} directory
+ * @param {import('./spaces.js').LoadedSpace[]} spaces */
 export function mountAttachmentCli(app, directory, spaces) {
   for (const { gateway, name, tools, project_id } of spaces) {
     if (!gateway.attachments) continue;

@@ -335,7 +335,8 @@ async function withRevision(gateway, actor, result) {
   return result;
 }
 
-/** @param {Gateway} gateway @param {string[]} tools */
+/** @param {Gateway} gateway
+ * @param {string[]} tools */
 export function availableTools(gateway, tools) {
   return gateway.attachments && tools.includes('show')
     ? tools
@@ -353,7 +354,10 @@ function attachmentTool(description, shape, run) {
   return {
     description,
     schema,
-    /** @param {Gateway} gateway @param {string} name @param {string} actor @param {unknown} input */
+    /** @param {Gateway} gateway
+     * @param {string} name
+     * @param {string} actor
+     * @param {unknown} input */
     async execute(gateway, name, actor, input) {
       const parsed = schema.parse(input);
       const { id } = z.object({ id: ID }).parse(parsed);

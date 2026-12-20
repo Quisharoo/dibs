@@ -48,3 +48,67 @@ and HTTP clients can use the same form and GET protocol. Text-only agents can
 inspect metadata and ask a file-capable client to perform the transfer.
 Cloud-read is show-only, item boards and notification channels have no
 attachment operations.
+
+## Enable private storage
+
+Use a dedicated **private**, versioned, encrypted general-purpose bucket. Block
+all public access and disable ACLs. Require TLS, path-style SigV4, presigned
+form POST with length conditions, conditional PUT, SHA-256 checksums,
+ListObjectsV2 with StartAfter and signed GET. The endpoint must be reachable
+from both the gateway and transferring clients. Set a quota and alerts. Grant
+the service ListBucket and GetObject/PutObject within `v1/` and `pending/v1/`,
+DeleteObject only within `pending/v1/`. Expire pending objects after one day,
+including noncurrent versions according to backup policy. Never apply this rule
+to committed objects.
+
+Place `attachments.json` in BEADS_CONFIG_DIR with mode 0600, restart the
+gateways and reapprove only the required tools. Omit the file to disable. Use
+placeholders below only as a shape. Keep credentials outside the repo.
+
+```json
+{
+  "endpoint": "https://objects.example.test",
+  "region": "region",
+  "bucket": "private-files",
+  "credentials": { "accessKeyId": "REPLACE", "secretAccessKey": "REPLACE" },
+  "fileHosts": []
+}
+```
+
+For native chat import, add only verified, dedicated provider download hostnames
+to fileHosts. Every granted uploader can cause a GET to any path there. Restrict
+outbound access to public provider addresses at the network boundary. Redirects
+and arbitrary URLs are refused. Leave empty when the host cannot be verified. No
+credential or source URL is saved with the file.
+
+The installed machine needs issues.get alongside attachment operations. Custom
+spaces require show and those tools in both the definition and grant.
+
+```sh
+dibs attach demo-abc12 'test photo.jpg' image/jpeg
+dibs list_attachments demo-abc12
+dibs get_attachment demo-abc12 "$attachment_id" 'local copy.jpg'
+```
+
+## Retention and recovery
+
+No Dolt migration is needed. The first upload starts the v1 namespace. Each key
+is v1/project-UUID/SHA256(bead-ID)/attachment-ID. S3 user metadata `record`
+holds base64url JSON. Closing or reopening leaves it intact. Deleting a task
+hides the files and retains them for recovery. Never reuse task IDs within a
+project. With uploads paused and the core running, run
+`node hub/check-attachments.js` as the service user with BEADS_CONFIG_DIR set.
+Review the report privately. Repeat with `--clean-pending` to remove only
+staging keys older than 24 hours. Verify reported orphans against backups,
+retention and legal holds before an operator purges specific keys and versions
+with a separate privileged identity. The gateway cannot purge committed files.
+
+Dolt snapshots exclude S3. At each snapshot pause writes, back up v1/ to
+independent encrypted private storage preserving keys, versions, user metadata,
+content headers and checksums, and record the matching project UUIDs and Dolt
+snapshot. Protect encryption keys separately. To restore, keep writes paused,
+restore Dolt and original project IDs, restore the matching objects and headers,
+then audit, list and retrieve by ID and compare SHA-256 before resuming writes.
+A missing object disappears from listings. Use the backup inventory to locate
+its key and restore a verified version. Never replace missing content with an
+expired source link.

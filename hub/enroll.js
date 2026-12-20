@@ -677,7 +677,9 @@ export function enrollment(
   project,
   config,
   now = Date.now,
-  spaces = { work: workTools },
+  spaces = {
+    work: workTools.filter((name) => !Object.hasOwn(attachmentInputs, name))
+  },
   custom = [],
   inbox
 ) {
