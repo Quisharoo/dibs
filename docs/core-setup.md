@@ -459,7 +459,7 @@ later; a missing one fails the deploy then.
    sees it.
 
    ```sh
-   key=$(openssl rand -hex 32); printf '%s\n' "$key" > owner-key
+   umask 077; key=$(openssl rand -hex 32); printf '%s\n' "$key" > owner-key
    digest=$(printf %s "$key" | sha256sum | cut -d' ' -f1); unset key
    printf '{ "host": "hub.example.test", "approval": "owner-key", "owner_key_sha256": "%s" }\n' "$digest" > enroll.json
    ```

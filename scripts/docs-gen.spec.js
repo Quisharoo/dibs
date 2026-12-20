@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import process from 'node:process';
@@ -152,6 +152,7 @@ test('the documented owner-key step writes the key to a file and prints nothing'
     'docs/core-setup.md: the owner-key step prints output. An agent running setup would see the key; write it to the owner-key file only.'
   );
   const key = (await readFile(join(dir, 'owner-key'), 'utf8')).trim();
+  assert.equal((await stat(join(dir, 'owner-key'))).mode & 0o777, 0o600);
   assert.match(key, /^[0-9a-f]{64}$/);
   const enroll = JSON.parse(await readFile(join(dir, 'enroll.json'), 'utf8'));
   assert.equal(
