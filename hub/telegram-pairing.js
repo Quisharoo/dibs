@@ -124,13 +124,26 @@ export function telegramPairing({ directory, send = fetch, now = Date.now }) {
    */
   async function finish() {
     if (!pending) return 'waiting';
-    const bot = botApi(pending.token, send);
-    const updates = z
-      .array(startMessage)
-      .parse(
-        await bot('getUpdates', { timeout: 0, allowed_updates: ['message'] })
-      );
-    const code = pending.code;
+    const attempt = pending;
+    const bot = botApi(attempt.token, send);
+    // The listener's filter, so a tap made while pairing is still delivered.
+    const read = () =>
+      bot('getUpdates', {
+        timeout: 0,
+        allowed_updates: ['callback_query', 'message']
+      });
+    // Re-pairing the same bot: the listener's last long poll can still be
+    // open after telegram.env is removed. Telegram refuses overlapping reads
+    // with 409, the listener then exits, and the next read is alone.
+    const updates = z.array(startMessage).parse(
+      await read().catch((error) => {
+        if (!(error instanceof Error && error.cause === 409)) throw error;
+        return read();
+      })
+    );
+    // Cancelled, restarted or expired while Telegram answered.
+    if (pending !== attempt || attempt.expires <= now()) return 'waiting';
+    const code = attempt.code;
     const match = updates.find(
       (u) =>
         u.message?.chat.type === 'private' &&
@@ -141,17 +154,14 @@ export function telegramPairing({ directory, send = fetch, now = Date.now }) {
     const chat = String(match.chat.id);
     await replace(
       join(directory, channelFiles.telegram[0]),
-      `TELEGRAM_BOT_TOKEN=${pending.token}\nTELEGRAM_CHAT_ID=${chat}\n`
+      `TELEGRAM_BOT_TOKEN=${attempt.token}\nTELEGRAM_CHAT_ID=${chat}\n`
     );
     // Proves the file reads back before any run is told to use it.
     await telegramConfig(directory);
+    // Listing Telegram starts the listener. It alone confirms updates, so an
+    // answer that arrived beside the code still reaches the inbox.
     await listTelegram();
     pending = undefined;
-    // Confirm what was read, so the channel starts after the code.
-    const last = Math.max(...updates.map((u) => u.update_id));
-    await bot('getUpdates', { offset: last + 1, timeout: 0 }).catch(
-      () => undefined
-    );
     await bot('sendMessage', { chat_id: chat, text: testMessage }).catch(
       () => undefined
     );
