@@ -3,5 +3,5 @@ credentials-file: /home/<operator>/.config/beads-hub/<tunnel-uuid>.json
 ingress:
   - hostname: tasks.example.test
     path: ^/v1/task$
-    service: http://127.0.0.1:18139
+    service: http://127.0.0.1:18137
   - service: http_status:404

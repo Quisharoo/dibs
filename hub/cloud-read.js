@@ -11,6 +11,7 @@ import {
   createGatewayApp,
   createGatewayServer
 } from './http.js';
+import { PORTS } from './ports.js';
 import { loadSpaces } from './spaces.js';
 import { invokeTool } from './tools.js';
 
@@ -129,5 +130,5 @@ if (
   const app = cloudReader(spaces[0].gateway, () =>
     readFile(join(dir, 'cloud-read.json'), 'utf8')
   );
-  createGatewayServer(app).listen(18139, LOOPBACK);
+  createGatewayServer(app).listen(PORTS.cloud_read, LOOPBACK);
 }

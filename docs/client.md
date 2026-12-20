@@ -447,7 +447,7 @@ systemctl --user daemon-reload
 systemctl --user enable --now beads-hub-cloud-read.service
 ```
 
-Route only `POST /v1/task` over trusted HTTPS to `127.0.0.1:18139`. For a hub
+Route only `POST /v1/task` over trusted HTTPS to `127.0.0.1:18137`. For a hub
 behind NAT, one option is a dedicated locally managed Cloudflare Tunnel. The
 tunnel provider terminates TLS and can see the short-lived bearer and task
 summary. Use only a trusted provider. Create a named tunnel and point its DNS
