@@ -53,10 +53,12 @@ block() {
 # Runs a block in its own shell, reading the script from a file so commands in
 # it cannot consume the rest of the script from stdin.
 run() { bash -e "$work/$1"; }
-# A doc placeholder replaced with a value, in place.
+# A doc placeholder replaced with a value, in place. A placeholder the doc no
+# longer has fails here, not later as a command that runs on the wrong path.
 fill() {
   local text
   text=$(< "$work/$1")
+  [[ $text == *"$2"* ]] || fail "$1 no longer contains '$2': update this check to the doc's new text"
   printf '%s\n' "${text//"$2"/$3}" > "$work/$1"
 }
 
@@ -130,7 +132,9 @@ pass 'enroll.json uses owner-key approval'
 
 step 'Step 5: deploy'
 block deploy docs/core-setup.md '## Steps' sh deploy.sh
-fill deploy '<your checkout>' "$checkout"
+# The doc's literal clone path, replaced with this run's checkout.
+# shellcheck disable=SC2088
+fill deploy '~/code/beads-hub' "$checkout"
 run deploy
 for unit in beads-hub-dolt beads-hub-core beads-hub-automation; do
   systemctl --user is-active --quiet "$unit.service" || fail "$unit is not active"
