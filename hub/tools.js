@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { readTokenFile } from './cache.js';
+import { ClaimConflict, guardClaim } from './claim-guard.js';
 import { PRINCIPLE_5, gateFormat, parseGate } from './human-gate.js';
 import { createRules, loadPolicy, refusal } from './policy.js';
 
@@ -96,6 +97,26 @@ export function createGateway(tokenFile, project_id, port, policyFile) {
     if (rules && operation) {
       const reason = refusal(rules, operation, body, actor);
       if (reason) throw new ToolError(reason, 400);
+    }
+    if (
+      body &&
+      (method === 'PATCH' ||
+        path.endsWith(':close') ||
+        path === '/issues:batchApply')
+    ) {
+      body = structuredClone(body);
+      try {
+        await guardClaim(
+          path,
+          /** @type {Record<string,unknown>} */ (body),
+          (id) =>
+            gateway('show', actor, { method: 'GET', path: '/issues/' + id })
+        );
+      } catch (error) {
+        if (error instanceof ClaimConflict)
+          throw new ToolError(error.message, 409);
+        throw error;
+      }
     }
     const url = new URL(base + '/v0/beads' + path);
     for (const [key, value] of Object.entries(params ?? {})) {
