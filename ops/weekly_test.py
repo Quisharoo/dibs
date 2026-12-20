@@ -89,6 +89,35 @@ class Evidence(unittest.TestCase):
             self.assertEqual(path.read_text().splitlines(), [
                 '{"week": "2026-11-23"}', '{"week": "2026-11-30"}', '{"week": "2026-12-07"}'])
 
+    def test_attention_flags_a_rise_once(self):
+        now = weekly.timestamp("2026-12-21T00:00:00Z")
+        day = lambda n: (now - weekly.timedelta(days=n)).strftime("%Y-%m-%d")
+        rows = [dict(day=day(n), machine="pro", active_hours=10, prompts=200) for n in range(1, 8)]
+        rows += [dict(day=day(n), machine="air", active_hours=4, prompts=20) for n in range(1, 8)]
+        rows += [dict(day=day(n), machine="pro", active_hours=6, prompts=80) for n in range(8, 36)]
+        rows.append(dict(day=day(1), machine="pro", active_hours=12, prompts=250))  # resent day wins
+        stats = weekly.attention(rows, [dict(day=day(1), n=7)], now)
+        self.assertEqual(stats["week"]["days"], 7)
+        self.assertAlmostEqual(stats["week"]["hours"], (12 + 6 * 10) / 7, msg="busiest machine, not the sum")
+        self.assertAlmostEqual(stats["week"]["hub"], 1)
+        self.assertEqual(stats["before"]["hours"], 6)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(weekly, "STATE", Path(tmp)):
+            (Path(tmp) / "attention.jsonl").write_text("".join(weekly.json.dumps(r) + "\n" for r in rows))
+            with patch.object(weekly, "select", side_effect=[[dict(day=day(1), n=7)], []]), \
+                    patch.object(weekly, "command") as command:
+                weekly.file_attention(now)
+            self.assertEqual(command.call_args.args[2], "Owner attention rose to 10.3h a day from 6.0h")
+            self.assertIn("attention:owner", command.call_args.args)
+            with patch.object(weekly, "select", side_effect=[[], [{"id": "hub-z"}]]), \
+                    patch.object(weekly, "command") as again:
+                weekly.file_attention(now)
+            again.assert_not_called()
+            quiet = [r for r in rows if r["day"] > day(8)]
+            (Path(tmp) / "attention.jsonl").write_text("".join(weekly.json.dumps(r) + "\n" for r in quiet))
+            with patch.object(weekly, "select", side_effect=[[]]), patch.object(weekly, "command") as none:
+                weekly.file_attention(now)
+            none.assert_not_called()  # no baseline yet: no alarm
+
     def test_collect_records_merge_evidence(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(weekly, "CONFIG", Path(tmp) / "ops.json"):
             weekly.CONFIG.write_text('{"pr_repos":["o/r"]}')

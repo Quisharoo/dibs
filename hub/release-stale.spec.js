@@ -38,6 +38,7 @@ test('releases only open, unleased claims held by a session', async () => {
     ['stale', 'moved']
   );
   assert.equal(calls[0][5], 'hub reclaim');
+  assert.equal(calls[0][6], 'hub-reaper', 'never counted as the owner');
   assert.deepEqual(
     /** @type {any} */ (calls[0][2]).holder,
     'pro/codex/671beb9b69f9'

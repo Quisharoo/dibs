@@ -154,6 +154,7 @@ export async function heldClaims(
  * @param {string} [core]
  * @param {typeof fetch} [send]
  * @param {string} [by] - Who released it, for the bead's note.
+ * @param {string} [actor] - Core's actor: the owner's, unless a job releases it.
  * @returns {Promise<'released'|'moved'|'missing'>}
  */
 export async function releaseClaim(
@@ -162,7 +163,8 @@ export async function releaseClaim(
   choice,
   core = 'http://127.0.0.1:18131',
   send = fetch,
-  by = 'owner via /admin'
+  by = 'owner via /admin',
+  actor = OWNER_RELEASE_ACTOR
 ) {
   const { id, holder, updated } = choice;
   if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(id) || !holder.trim() || !updated)
@@ -187,7 +189,7 @@ export async function releaseClaim(
   const released = await call(
     path,
     {
-      actor: OWNER_RELEASE_ACTOR,
+      actor,
       expected_version: current.revision,
       expected_assignee: holder,
       patch: {

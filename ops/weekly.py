@@ -240,7 +240,71 @@ def file_slowdowns(now, apply=True):
                 "--json")
 
 
+ATTENTION_RISE = 1.25  # the owner's hours should fall; flag a quarter more
+
+
+def attention(rows, owner_events, now):
+    """Mean daily owner hours and prompts, this week and the four before, from
+    ops/attention.py rows (one per machine and day) and the owner's own hub writes.
+    Machines overlap in time, so a day's hours are its busiest machine's."""
+    latest = {}
+    for row in rows:
+        latest[(row["day"], row.get("machine", ""))] = row
+    per_day = {}
+    for (day, _), row in latest.items():
+        d = per_day.setdefault(day, dict(hours=0.0, prompts=0, hub=0))
+        d["hours"] = max(d["hours"], row.get("active_hours", 0))
+        d["prompts"] += row.get("prompts", 0)
+    for event in owner_events:
+        per_day.setdefault(event["day"], dict(hours=0.0, prompts=0, hub=0))["hub"] += event["n"]
+    windows = {}
+    for day, d in per_day.items():
+        at = timestamp(day + "T00:00:00Z")
+        if now - WEEK <= at < now:
+            windows.setdefault("week", []).append(d)
+        elif now - WEEK - BASELINE <= at < now - WEEK:
+            windows.setdefault("before", []).append(d)
+    mean = lambda ds, k: sum(d[k] for d in ds) / len(ds)
+    return {w: dict(days=len(ds), hours=mean(ds, "hours"), prompts=mean(ds, "prompts"), hub=mean(ds, "hub"))
+            for w, ds in windows.items()}
+
+
+def file_attention(now, apply=True):
+    path = STATE / "attention.jsonl"
+    rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()] if path.exists() else []
+    since = (now - WEEK - BASELINE).strftime("%Y-%m-%d")
+    # One per owner act: a release on the owner page, a gate answered in Telegram.
+    events = select(f"""SELECT DATE_FORMAT(created_at, '%Y-%m-%d') AS day, COUNT(*) AS n
+        FROM events WHERE created_at >= '{since}'
+        AND ((actor = 'owner/admin' AND event_type = 'updated')
+             OR (actor = 'inbox' AND event_type = 'closed'))
+        GROUP BY DATE_FORMAT(created_at, '%Y-%m-%d')""")
+    stats = attention(rows, events, now)
+    week, before = stats.get("week"), stats.get("before")
+    if not week or not before or week["days"] < 5 or before["days"] < 14:
+        return
+    if week["hours"] < ATTENTION_RISE * before["hours"] or week["hours"] - before["hours"] < MIN_HOURS:
+        return
+    if select("SELECT id FROM issues WHERE external_ref = 'attention:owner' AND status != 'closed'"):
+        return
+    title = f"Owner attention rose to {week['hours']:.1f}h a day from {before['hours']:.1f}h"
+    if not apply:
+        print(title)
+        return
+    command("bdh", "create", title, "--type", "task", "--priority", "2",
+            "--external-ref", "attention:owner", "--labels", "ops,dispatch,repo:beads-hub",
+            "-d", f"This week the owner averaged {week['hours']:.1f} active hours and {week['prompts']:.0f} "
+                  f"typed prompts a day, plus {week['hub']:.1f} owner-page or gate writes, against "
+                  f"{before['hours']:.1f}h, {before['prompts']:.0f} and {before['hub']:.1f} in the four weeks "
+                  "before (ops/weekly.py attention). Find what pulled the owner in: corrections, questions "
+                  "an agent could have answered, gates. Fix the most frequent cause at its source.",
+            "--acceptance", "The leading cause is fixed or recorded, and a later week's mean is "
+                            "back under 1.25x its baseline.",
+            "--json")
+
+
 if __name__ == "__main__":
     now = datetime.now(timezone.utc)
     record(STATE / "weekly.jsonl", now)
     file_slowdowns(now)
+    file_attention(now)
