@@ -235,15 +235,9 @@ export function mountTasks(app, file, { name: space, gateway, tools }) {
  * @param {string} file
  * @param {string|undefined} token
  * @param {string} space
- * @param {boolean} [dedicated]
  */
-export async function spaceIdentity(
-  file,
-  token,
-  space,
-  dedicated = space === 'work'
-) {
-  const existing = dedicated && (await authenticate(file, token));
+async function spaceIdentity(file, token, space) {
+  const existing = space === 'work' && (await authenticate(file, token));
   if (existing) return existing;
   const identity = await authenticate(join(dirname(file), 'cli.json'), token);
   const tools = identity?.grants?.[space];

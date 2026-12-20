@@ -6,9 +6,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { createAutomationApp } from './automation.js';
+import { authenticate, createAutomationApp } from './automation.js';
 import { LOOPBACK, createGatewayServer } from './http.js';
-import { itemTools, mountItems } from './items.js';
+import { invokeItem, itemTools, registerItems } from './item-tools.js';
+import { serveMcp } from './mcp.js';
 import { ToolError } from './tools.js';
 
 /**
@@ -42,7 +43,14 @@ async function fixture(t, names, gateway) {
     workCalls++;
     return {};
   }, work);
-  mountItems(app, gateway, home, 'household');
+  // Exercise old grant subsets in isolation, without exposing an item listener.
+  app.post('/test', async (req, res) => {
+    const identity = await authenticate(home, key);
+    if (!identity) return res.sendStatus(401);
+    await serveMcp(req, res, (server) =>
+      registerItems(server, gateway, identity.actor, identity.tools)
+    );
+  });
   const server = createGatewayServer(app).listen(0, LOOPBACK);
   t.after(() => {
     server.close();
@@ -56,7 +64,7 @@ async function fixture(t, names, gateway) {
    * @param {object} [body]
    * @param {string} [token]
    */
-  const post = (path, body = {}, token = key) =>
+  const request = (path, body = {}, token = key) =>
     fetch('http://' + LOOPBACK + ':' + addr.port + path, {
       method: 'POST',
       headers: {
@@ -71,13 +79,38 @@ async function fixture(t, names, gateway) {
    * @param {object} [params]
    */
   const rpc = async (method, params = {}) =>
-    (
-      await post('/household/mcp', { jsonrpc: '2.0', id: 1, method, params })
-    ).json();
-  return { rpc, post, home, key, other, workCalls: () => workCalls, grant };
+    (await request('/test', { jsonrpc: '2.0', id: 1, method, params })).json();
+  /**
+   * @param {string} name
+   * @param {object} [body]
+   */
+  const callItem = async (name, body = {}) => {
+    const identity = await authenticate(home, key);
+    if (!identity) return new Response(null, { status: 401 });
+    const tool = itemTools.find((t) => t === name);
+    if (!tool) return new Response(null, { status: 403 });
+    try {
+      return Response.json(
+        await invokeItem(gateway, identity.actor, tool, body, identity.tools)
+      );
+    } catch (error) {
+      if (!(error instanceof ToolError)) throw error;
+      return new Response(null, { status: error.status });
+    }
+  };
+  return {
+    rpc,
+    callItem,
+    request,
+    home,
+    key,
+    other,
+    workCalls: () => workCalls,
+    grant
+  };
 }
 
-test('household HTTP and MCP share a revocable grant and cannot reach work', async (t) => {
+test('item permissions are revocable and old private URLs are absent', async (t) => {
   const names = itemTools;
   const meal = {
     id: 'home-abc',
@@ -88,10 +121,8 @@ test('household HTTP and MCP share a revocable grant and cannot reach work', asy
     dependencies: ['private']
   };
   let calls = 0;
-  const { rpc, post, home, key, other, workCalls, grant } = await fixture(
-    t,
-    names,
-    async (name, actor, req) => {
+  const { rpc, callItem, request, home, key, other, workCalls, grant } =
+    await fixture(t, names, async (name, actor, req) => {
       calls++;
       assert.equal(actor, 'kitchen');
       if (req.method === 'GET') {
@@ -118,36 +149,30 @@ test('household HTTP and MCP share a revocable grant and cannot reach work', asy
           { issue_id: write.create?.id ?? write.close.target.id, changed: true }
         ]
       };
-    }
-  );
-  assert.equal((await post('/tools/list')).status, 401);
-  assert.equal(
-    (await post('/household/tools/list_items', {}, other)).status,
-    401
-  );
-  assert.equal((await post('/household/mcp', {}, other)).status, 401);
+    });
+  assert.equal((await request('/tools/list')).status, 401);
+  for (const path of ['/household/mcp', '/household/tools/list_items']) {
+    assert.equal((await request(path, {}, other)).status, 404);
+    assert.equal((await request(path)).status, 404);
+  }
   for (const name of ['show', 'delete', 'sweep', 'claim', 'constructor'])
-    assert.equal((await post('/household/tools/' + name)).status, 403);
+    assert.equal((await callItem(name)).status, 403);
   assert.equal(
-    (await post('/household/tools/add_items', { title: 'x', actor: 'owner' }))
-      .status,
+    (await callItem('add_items', { title: 'x', actor: 'owner' })).status,
     400
   );
   assert.equal(
     (
-      await post('/household/tools/update_items', {
+      await callItem('update_items', {
         items: [{ id: 'hub-abc', reason: 'completed' }]
       })
     ).status,
     400
   );
-  assert.equal(
-    (await post('/household/tools/list_items', { board: 'work' })).status,
-    400
-  );
+  assert.equal((await callItem('list_items', { board: 'work' })).status, 400);
   assert.equal(
     (
-      await post('/household/tools/plan_meal', {
+      await callItem('plan_meal', {
         date: '2026-02-30',
         title: 'Soup'
       })
@@ -165,13 +190,10 @@ test('household HTTP and MCP share a revocable grant and cannot reach work', asy
       .result?.isError || false
   );
   assert.equal(calls, 0);
-  assert.equal(
-    (await post('/household/tools/add_items', { title: 'Soup' })).status,
-    200
-  );
+  assert.equal((await callItem('add_items', { title: 'Soup' })).status, 200);
   assert.equal(
     (
-      await post('/household/tools/plan_meal', {
+      await callItem('plan_meal', {
         date: '2026-12-15',
         title: 'Soup',
         ingredients: ['Carrots']
@@ -179,23 +201,20 @@ test('household HTTP and MCP share a revocable grant and cannot reach work', asy
     ).status,
     200
   );
-  assert.deepEqual(
-    await (await post('/household/tools/shopping_list')).json(),
-    {
-      items: [
-        { title: 'Carrots', meal_id: 'home-abc' },
-        { title: 'Milk', id: 'home-buy' }
-      ],
-      next_cursor: 'more'
-    }
-  );
+  assert.deepEqual(await (await callItem('shopping_list')).json(), {
+    items: [
+      { title: 'Carrots', meal_id: 'home-abc' },
+      { title: 'Milk', id: 'home-buy' }
+    ],
+    next_cursor: 'more'
+  });
   const list = await rpc('tools/call', { name: 'list_items', arguments: {} });
   assert.equal(list.result.structuredContent.items.length, 3);
   assert(!JSON.stringify(list).includes('private'));
   assert.equal(
     (
       await (
-        await post('/household/tools/update_items', {
+        await callItem('update_items', {
           items: [{ id: meal.id, reason: 'completed' }]
         })
       ).json()
@@ -203,14 +222,11 @@ test('household HTTP and MCP share a revocable grant and cannot reach work', asy
     'closed'
   );
   await writeFile(home, grant(key, ['list']));
-  assert.equal(
-    (await post('/household/tools/add_items', { title: 'Soup' })).status,
-    403
-  );
+  assert.equal((await callItem('add_items', { title: 'Soup' })).status, 403);
   assert.equal((await rpc('tools/list')).result.tools.length, 1);
   await writeFile(home, '{}');
-  assert.equal((await post('/household/mcp')).status, 401);
-  assert.equal((await post('/household/tools/list_items')).status, 401);
+  assert.equal((await request('/test')).status, 401);
+  assert.equal((await callItem('list_items')).status, 401);
   assert.equal(workCalls(), 0);
   assert.equal(calls, 6);
 });
@@ -343,10 +359,14 @@ test('one MCP call per shopping turn, merge, undo, rename and filter', async (t)
 
 test('legacy grants cannot combine permissions they lack', async (t) => {
   let calls = 0;
-  const { post, rpc } = await fixture(t, ['add', 'list', 'done'], async () => {
-    calls++;
-    return {};
-  });
+  const { callItem, rpc } = await fixture(
+    t,
+    ['add', 'list', 'done'],
+    async () => {
+      calls++;
+      return {};
+    }
+  );
   assert.deepEqual(
     (await rpc('tools/list')).result.tools.map(
       /** @param {{name:string}} tool */ (tool) => tool.name
@@ -358,10 +378,7 @@ test('legacy grants cannot combine permissions they lack', async (t) => {
       { title: 'milk', reason: 'completed' },
       { id: 'home-a', ...change }
     ];
-    assert.equal(
-      (await post('/household/tools/update_items', { items })).status,
-      403
-    );
+    assert.equal((await callItem('update_items', { items })).status, 403);
     assert(
       (await rpc('tools/call', { name: 'update_items', arguments: { items } }))
         .result.isError
@@ -371,7 +388,7 @@ test('legacy grants cannot combine permissions they lack', async (t) => {
 });
 
 test('title resolution checks every page and never guesses or leaks upstream failures', async (t) => {
-  const { post, rpc } = await fixture(t, itemTools, async (_, __, req) => {
+  const { callItem, rpc } = await fixture(t, itemTools, async (_, __, req) => {
     assert.equal(req.method, 'GET');
     if (req.path === '/issues/home-c')
       return { id: 'home-c', title: 'Tea', status: 'open', revision: 'v1' };
@@ -388,12 +405,12 @@ test('title resolution checks every page and never guesses or leaks upstream fai
       next_cursor: more ? undefined : 'more'
     };
   });
-  const path = '/household/tools/update_items';
+  const path = 'update_items';
   const close = { title: 'milk', reason: 'completed' };
   assert.equal(
     (
       await (
-        await post(path, {
+        await callItem(path, {
           items: [{ id: 'home-c', reason: 'removed' }, close]
         })
       ).json()
@@ -403,7 +420,7 @@ test('title resolution checks every page and never guesses or leaks upstream fai
   assert.equal(
     (
       await (
-        await post('/household/tools/add_items', {
+        await callItem('add_items', {
           items: ['Tea', 'Milk'],
           shopping: true
         })
@@ -412,7 +429,7 @@ test('title resolution checks every page and never guesses or leaks upstream fai
     2
   );
   assert.equal(
-    (await post(path, { items: [{ ...close, title: 'mil' }] })).status,
+    (await callItem(path, { items: [{ ...close, title: 'mil' }] })).status,
     404
   );
   for (const bad of [
@@ -422,7 +439,7 @@ test('title resolution checks every page and never guesses or leaks upstream fai
     { title: 'Milk' },
     { ...close, reason: 'delete' }
   ])
-    assert.equal((await post(path, { items: [bad] })).status, 400);
+    assert.equal((await callItem(path, { items: [bad] })).status, 400);
   assert(
     (await rpc('tools/call', { name: 'update_items', arguments: {} })).result
       .isError
@@ -441,7 +458,7 @@ test('title resolution checks every page and never guesses or leaks upstream fai
 
 test('an uncertain atomic batch or meal can be retried only with the same input', async (t) => {
   const stored = new Map();
-  const { post } = await fixture(
+  const { callItem } = await fixture(
     t,
     ['add_items', 'plan_meal'],
     async (_, actor, { path, body, method, params }) => {
@@ -464,14 +481,14 @@ test('an uncertain atomic batch or meal can be retried only with the same input'
     ['add_items', { items: ['Milk', 'Bread'], idempotency_key: 'one' }],
     ['plan_meal', { title: 'Soup', date: '2027-01-03', idempotency_key: 'two' }]
   ])) {
-    const path = '/household/tools/' + name;
-    assert.equal((await post(path, args)).status, 503);
-    const retry = await post(path, args);
+    const path = name;
+    assert.equal((await callItem(path, args)).status, 503);
+    const retry = await callItem(path, args);
     assert.equal(retry.status, 200);
     assert(!JSON.stringify(await retry.json()).includes('request_hash'));
     assert.equal(
       (
-        await post(path, {
+        await callItem(path, {
           ...args,
           ...(name === 'add_items' ? { items: ['Milk'] } : { title: 'Stew' })
         })
@@ -501,7 +518,7 @@ test('legacy full grants support compound changes, stale titles fail before writ
   };
   let changed = false,
     writes = 0;
-  const { post, rpc } = await fixture(
+  const { callItem, rpc } = await fixture(
     t,
     legacy,
     async (_, actor, { path, body, params }) => {
@@ -535,28 +552,27 @@ test('legacy full grants support compound changes, stale titles fail before writ
   const input = {
     items: [{ title: 'tea', reopen: true, new_title: 'Green tea' }]
   };
-  const path = '/household/tools/update_items';
-  assert.equal((await post(path, input)).status, 200);
+  const path = 'update_items';
+  assert.equal((await callItem(path, input)).status, 200);
   changed = true;
-  assert.equal((await post(path, input)).status, 409);
+  assert.equal((await callItem(path, input)).status, 409);
   assert.equal(writes, 1);
 });
 
 test('legacy add alone cannot inspect existing shopping items', async (t) => {
   let calls = 0;
-  const { post } = await fixture(t, ['add'], async () => {
+  const { callItem } = await fixture(t, ['add'], async () => {
     calls++;
     return {};
   });
   assert.equal(
-    (await post('/household/tools/add_items', { title: 'Tea', shopping: true }))
-      .status,
+    (await callItem('add_items', { title: 'Tea', shopping: true })).status,
     403
   );
   assert.equal(calls, 0);
 });
 
-test('independent household gateways serialize matching and creation on the same board', async (t) => {
+test('independent item gateways serialize matching and creation on the same board', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'groceries-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const rows = new Map();
@@ -586,7 +602,7 @@ test('independent household gateways serialize matching and creation on the same
   const results = await Promise.all(
     clients.map(async (client) =>
       (
-        await client.post('/household/tools/add_items', {
+        await client.callItem('add_items', {
           title: 'Milk',
           shopping: true
         })
@@ -610,7 +626,7 @@ test('deadlines round trip through native fields and require item write access',
     revision: 'v1',
     due_at
   };
-  const { post } = await fixture(
+  const { callItem } = await fixture(
     t,
     itemTools,
     async (_, actor, { path, body, params }) => {
@@ -636,10 +652,10 @@ test('deadlines round trip through native fields and require item write access',
       return { items: [{ issue_id: row.id, changed: true }] };
     }
   );
-  const base = '/household/tools/';
+
   assert.equal(
     (
-      await post(base + 'add_items', {
+      await callItem('add_items', {
         title: row.title,
         due_at,
         remind_at: due_at
@@ -650,20 +666,19 @@ test('deadlines round trip through native fields and require item write access',
   assert.equal(
     (
       await (
-        await post(base + 'list_items', { due_before: '2027-01-04T00:00:00Z' })
+        await callItem('list_items', { due_before: '2027-01-04T00:00:00Z' })
       ).json()
     ).items[0].due_at,
     due_at
   );
   const clear = { items: [{ id: row.id, due_at: null, remind_at: null }] };
-  const result = await post(base + 'update_items', clear);
+  const result = await callItem('update_items', clear);
   assert.equal(result.status, 200);
   assert(!('due_at' in (await result.json()).items[0]));
   const legacy = await fixture(t, ['edit', 'add'], async () => assert.fail());
-  assert.equal((await legacy.post(base + 'update_items', clear)).status, 403);
+  assert.equal((await legacy.callItem('update_items', clear)).status, 403);
   assert.equal(
-    (await legacy.post(base + 'add_items', { title: row.title, due_at }))
-      .status,
+    (await legacy.callItem('add_items', { title: row.title, due_at })).status,
     403
   );
 });

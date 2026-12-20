@@ -25,7 +25,7 @@ const options = { cwd, stdio: /** @type {const} */ ('inherit') };
 if (existsSync(join(state, 'dolt', database)))
   throw new Error('Database already exists');
 const directory = join(homedir(), '.config/beads-hub');
-const { ports } = await loadSpaces(state, directory, true, true);
+const { ports } = await loadSpaces(state, directory, true);
 if (ports.has(space.port)) throw new Error('Port already assigned');
 const probe = createServer().listen(space.port, '127.0.0.1');
 await once(probe, 'listening');

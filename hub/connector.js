@@ -1,4 +1,4 @@
-import { registerItems, usesItems } from './items.js';
+import { registerItems, usesItems } from './item-tools.js';
 import { registerTools } from './tools.js';
 
 /** @param {string} space
