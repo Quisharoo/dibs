@@ -13,6 +13,14 @@ what counts as the public interface.
 
 ### Added
 
+- The owner page offers **Connect a workspace** on OAuth-enabled hubs. Agents
+  can use the approved MCP connection without installing the CLI. Task spaces
+  with write access expose `start_session` and accept an optional `session_id`
+  on writes. The new `heartbeat` tool requires its own grant. Existing owners
+  can reconnect to grant it. Refresh cached tools and rerun `dibs setup` in
+  consumer projects to pick up silent startup when the CLI and cloud token are
+  absent. See [parallel agents](docs/chat.md#parallel-agents).
+
 - Agents can find a configured hub, a tagged Tailscale peer or an optional
   private GitHub directory and bring the owner an approval link. Use
   `dibs setup --github-discovery` to create the directory. Disposable agents can

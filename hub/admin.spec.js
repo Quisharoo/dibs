@@ -190,6 +190,18 @@ test('the owner page copies an agent invite that grants nothing by itself', asyn
   assert.ok(!invite.includes(owner) && !invite.includes(registered));
   assert.ok(!page.content.includes(registered));
 
+  assert.ok(!page.content.includes('id="connector"'));
+  app.admin.attach({ list: () => [], revoke: () => false });
+  const connected = await visit('/admin');
+  assert.ok(
+    connected.content.includes('id="connector">https://hub.owner.test/mcp</p>')
+  );
+  assert.ok(
+    connected.content.indexOf('Connect a workspace') <
+      connected.content.indexOf('Invite an agent')
+  );
+  assert.equal((await visit('/admin', '', 'stranger')).status, 403);
+
   // Following the invite from a clean machine: the link serves the guide for
   // this hub, the first install only queues a request, and the new key has
   // no access until the owner approves it on their own device.

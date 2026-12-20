@@ -99,6 +99,7 @@ export const spaceOperations = {
     'issues.release',
     'issues.claimNext'
   ],
+  heartbeat: ['issues.heartbeat'],
   close: ['issues.close', 'issues.batchClose', 'issues.reopen'],
   comment: ['issues.addComment'],
   dep_add: ['dependencies.add'],

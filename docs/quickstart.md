@@ -1,7 +1,12 @@
 # Quickstart
 
-**Already in a trusted project with Dibs hooks?** Tell your agent “Connect to
-Dibs and send me the approval link.” If
+**Using a cloud agent?** If the workspace already has Dibs tools, ask “Which
+Dibs spaces can I use?” No installer or invite is needed. To connect once for
+future sessions, see [Connect a workspace](chat.md#connect-a-workspace). If you
+are working on something unrelated, skip setup.
+
+**Pairing a machine instead?** In a trusted project with Dibs hooks, tell your
+agent “Connect to Dibs and send me the approval link.” If
 [discovery](client.md#let-your-agent-bring-you-the-approval-link) is set up,
 check the code, approve and let the agent finish. Skip the manual connection
 prompts below.

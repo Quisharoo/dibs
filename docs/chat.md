@@ -1,4 +1,47 @@
-# Connect a chat app
+# Connect a chat app or coding workspace
+
+## Connect a workspace
+
+If your assistant already offers Dibs, ask “Which Dibs spaces can I use?” A
+fresh session can use the existing connection whenever the platform makes those
+tools available. Each app controls who can use its connections. Keep write
+access out of untrusted projects and fork jobs.
+
+1. On the owner page, choose **Connect a workspace → Copy MCP address**. If the
+   card is missing, [enable OAuth on the hub](beads-hub.md#chatgpt-and-claude).
+2. In your app's connector or plugin settings, add **Dibs** as a remote MCP
+   server with that address and OAuth. Use automatic registration. The app must
+   be able to reach the server. No CLI, GitHub directory or machine token is
+   required.
+3. Match the code on the owner page. Choose the space and tools. Start with
+   **show** and **ready** for reading work. For a coding agent, add **claim**,
+   **heartbeat**, **comment** and **close** as needed. Return to the app and
+   choose **Allow**. Refresh the tools if the app caches them.
+4. Open a new session and ask for the ready list. If the connector isn't
+   available, check the app's workspace policy and which tools it enabled for
+   that session. An unrelated job can proceed without Dibs.
+
+### Parallel agents
+
+Before its first write, each agent calls `work__start_session` once and keeps
+the returned `session_id` for `work__claim`, `work__heartbeat`, comments and
+closing. In another task space use its prefix instead of `work__`. The hub
+checks the connection's permissions each time. The ID distinguishes runs sharing
+that connection. Anyone using the same grant who knows the ID can reuse it. It
+cannot authenticate a request on its own.
+
+A session lasts 24 hours. An issue claim has its own shorter lease. While
+working, renew about once a minute with the same ID. If renewal fails or the
+agent pauses, check ownership before continuing. Use the CLI for unattended work
+that needs automatic heartbeats. If the session expires mid-task, check the
+claim before starting another session. Owners can release a stranded claim on
+the owner page.
+
+Old clients that omit the ID still act as the connection. For separate trust
+boundaries, approve separate connections. Under **Saved access**, revoke the
+connection to cut off all its sessions. Disconnect it in the app too.
+
+## Chat app checklist
 
 **First, check your chat app.** In settings, look under **Apps** or
 **Connectors**. Can you add a custom connection by pasting a server address and

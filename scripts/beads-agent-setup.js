@@ -16,15 +16,15 @@ import { dirname, join } from 'node:path';
 const HUB_GUIDANCE = [
   '## Shared Dibs task list',
   '',
-  'Use `dibs` for shared task tracking. Never run plain `bd setup` in a hub-connected repository.',
-  'If the client is missing in a trusted checkout, run `python3 -I .claude/hooks/beads-cloud.py --pair` (use `--pair-session` in a disposable cloud home). Keep it running, show the owner the approval URL and match code immediately, and let the installer finish. Never open the link yourself. If discovery is unavailable, continue independent work without asking for an invite or claiming shared work.',
-  'Use `dibs ready`, `dibs show <id>`, `dibs update <id> --claim`, and `dibs close <id>` for hub work.',
-  'Before starting a fix or opening a PR, claim the bead with `dibs update <id> --claim` unless your supervisor already claimed it for you. Stop if the claim fails. Include `Bead: <id>` on its own line in the PR body.',
+  'For shared work, prefer an authorized Dibs MCP connector. Use list_spaces and the granted space tools. Before writing, call work__start_session once per agent run if available and reuse its session_id for every work write. Keep the same identity through claim and close. Renew long claims with work__heartbeat about once a minute while active if granted. Stop and recheck ownership after any lapse.',
+  'Without a connector, use an existing Dibs CLI. For unrelated work, never prompt for invites, run discovery or install software just because Dibs is missing. If shared work requires a connection, offer one-time workspace OAuth setup. Pair a machine only when explicitly requested.',
+  'CLI commands: `dibs ready`, `dibs show <id>`, `dibs update <id> --claim`, `dibs close <id>`. Never run plain `bd setup` in a hub-connected repository.',
+  'Before starting a shared fix or opening its PR, claim the bead via work__claim or the CLI unless your supervisor already claimed it for you. Stop if the claim fails. Include `Bead: <id>` on its own line in the PR body.',
   'Use `dibs prime` to refresh context manually. Run any Beads commands shown in that output with `dibs`.',
   'Separate projects live in hub spaces rather than the work queue: `dibs health` lists them and whether this machine may use each, and `dibs --space <name> <command>` runs a command in one.',
   '`dibs` writes straight to the hub, so task changes need no Git commit or push. If a command fails, run `dibs health`; if it reports a refused token, ask the owner instead of re-enrolling.',
   'Before designing, state the need and how you’ll know the change helped.',
-  'Put anything needing the owner in the inbox as a human gate (`dibs gate create --type=human --blocks <id> --reason "<decision or task JSON from dibs conventions>"`) instead of asking in chat, and label unattended work `dispatch` to run headlessly and exit when done instead of opening a Rex or terminal session.'
+  'Put anything needing the owner in the inbox as a human gate (work__gate or `dibs gate create --type=human --blocks <id> --reason "<decision or task JSON from dibs conventions>"`) instead of asking in chat, and label unattended work `dispatch` to run headlessly and exit when done instead of opening a Rex or terminal session.'
 ].join('\n');
 const BEGIN = '<!-- BEGIN BEADS HUB SETUP -->';
 const END = '<!-- END BEADS HUB SETUP -->';
@@ -241,8 +241,12 @@ const OLD_BOOTSTRAP =
 
 const TOKEN_BOOTSTRAP =
   'if [ ! -x "$HOME/.local/bin/bdh" ]; then\n  if [ -z "${BEADS_CLOUD_TOKEN:-}" ]; then\n    echo "Dibs skipped. Set BEADS_CLOUD_TOKEN if you use a hub."\n  elif ! { root=$(git rev-parse --show-toplevel) && python3 -I "$root/.claude/hooks/beads-cloud.py"; } 2>/dev/null; then\n    echo "Dibs setup failed. Check Python and rerun dibs setup on a connected machine."\n  fi\nfi\nexit 0';
-const BOOTSTRAP =
+const PAIR_BOOTSTRAP =
   'if [ ! -x "$HOME/.local/bin/bdh" ]; then\n  if [ -z "${BEADS_CLOUD_TOKEN:-}" ]; then\n    echo "Dibs skipped. Run python3 -I .claude/hooks/beads-cloud.py --pair in a trusted checkout. Use --pair-session for a disposable home."\n  elif ! { root=$(git rev-parse --show-toplevel) && python3 -I "$root/.claude/hooks/beads-cloud.py"; } 2>/dev/null; then\n    echo "Dibs setup failed. Check Python and rerun dibs setup on a connected machine."\n  fi\nfi\nexit 0';
+
+// A connector-only workspace needs no local bootstrap or prompt.
+const BOOTSTRAP =
+  'if [ ! -x "$HOME/.local/bin/bdh" ] && [ -n "${BEADS_CLOUD_TOKEN:-}" ]; then\n  if ! { root=$(git rev-parse --show-toplevel) && python3 -I "$root/.claude/hooks/beads-cloud.py"; } 2>/dev/null; then\n    echo "Dibs setup failed. Check Python and rerun dibs setup on a connected machine."\n  fi\nfi\nexit 0';
 
 /** @param {string} file */
 function readFile(file) {
@@ -316,16 +320,17 @@ function installHooks(content, agent, file) {
   for (const [event, matcher] of Object.entries(events)) {
     const guard = event === 'PreToolUse';
     const command = guard
-      ? `${HOOK_COMMAND} ${agent} ${event}`
+      ? `if [ -x "$HOME/.local/bin/bdh" ]; then ${HOOK_COMMAND} ${agent} ${event}; fi`
       : `if [ -x "$HOME/.local/bin/bdh" ]; then "$HOME/.local/bin/bdh" agent-hook ${agent} ${event} 2>/dev/null || :; fi`;
     const removed_commands =
       agent === 'codex' ? [`bd codex-hook ${event}`] : LEGACY_CLAUDE_HOOKS;
     const commands = guard
-      ? [command]
+      ? [command, `${HOOK_COMMAND} ${agent} ${event}`]
       : [
           command,
           OLD_BOOTSTRAP,
           TOKEN_BOOTSTRAP,
+          PAIR_BOOTSTRAP,
           BOOTSTRAP,
           `${HOOK_COMMAND} ${agent} ${event}`,
           ...removed_commands
