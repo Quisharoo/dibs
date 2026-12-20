@@ -70,7 +70,10 @@ test('the ops webhook receiver binds the port the list gives it', () => {
   );
 });
 
-test('the tunnel example and the docs route to registered ports', () => {
+// A deployed release carries only hub, ops, scripts and docs/client.md, and
+// deploy runs these specs inside it. scripts/docs-ports.spec.js holds the
+// other docs.
+test('the tunnel example and the client guide route to the reader port', () => {
   const reader = `127.0.0.1:${PORTS.cloud_read}`;
   assert.deepEqual(
     loopbackPorts(read('cloud-tunnel.yml.example')),
@@ -81,18 +84,4 @@ test('the tunnel example and the docs route to registered ports', () => {
     read('../docs/client.md').includes(reader),
     `docs/client.md must route the assigned task reader to ${reader}. ${FIX}`
   );
-  assert.ok(
-    read('../docs/beads-hub.md').includes(
-      `127.0.0.1:${PORTS.workflow_webhook}`
-    ),
-    `docs/beads-hub.md must route the webhook receiver to its port. ${FIX}`
-  );
-  /** @type {Set<number>} */
-  const known = new Set(Object.values(PORTS));
-  for (const doc of ['client.md', 'beads-hub.md', 'core-setup.md'])
-    for (const port of loopbackPorts(read('../docs/' + doc)))
-      assert.ok(
-        known.has(port),
-        `docs/${doc} names loopback port ${port}, which no listener owns. ${FIX}`
-      );
 });
