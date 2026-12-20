@@ -16,6 +16,9 @@ import time
 
 import sync
 
+# hub/ports.js owns this number; hub/ports.spec.js fails if they differ.
+PORT = 18139
+
 
 # Events that can change whether an open PR may land: a push to it, Codex's
 # review or receipt comment, a finished check suite, or main moving under it.
@@ -103,7 +106,7 @@ def main():
     secret = sync.CONFIG.with_name("workflow-webhook.secret").read_bytes().strip()
     if not secret:
         raise ValueError("Empty workflow webhook secret")
-    with HTTPServer(("127.0.0.1", 18139), Handler) as server:
+    with HTTPServer(("127.0.0.1", PORT), Handler) as server:
         server.secret = secret
         server.passes = {"ci": threading.Event(), "pr": threading.Event()}
         for mode, pending in server.passes.items():

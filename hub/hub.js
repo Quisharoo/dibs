@@ -18,6 +18,7 @@ import {
 } from './enroll.js';
 import { mountHousehold } from './household.js';
 import { LOOPBACK, createGatewayServer } from './http.js';
+import { PORTS } from './ports.js';
 import { inbox, startReminders } from './reminders.js';
 import { loadSpaces } from './spaces.js';
 
@@ -123,7 +124,7 @@ async function main() {
       }
       await once(
         createGatewayServer(listener, undefined, { fronted: true }).listen(
-          18135,
+          PORTS.enrollment,
           LOOPBACK
         ),
         'listening'
@@ -132,7 +133,10 @@ async function main() {
     const socket = await listenPrivate(app, directory);
     if (!socket.listening) await once(socket, 'listening');
     await once(
-      createGatewayServer(app, undefined, { fronted }).listen(18133, LOOPBACK),
+      createGatewayServer(app, undefined, { fronted }).listen(
+        PORTS.gateway,
+        LOOPBACK
+      ),
       'listening'
     );
     if (process.env.NOTIFY_SOCKET) execFileSync('systemd-notify', ['--ready']);
@@ -161,7 +165,7 @@ async function main() {
   });
   const server = createGatewayServer(app, undefined, {
     fronted: true
-  }).listen(18132, LOOPBACK);
+  }).listen(PORTS.public, LOOPBACK);
   server.once('close', close);
 }
 

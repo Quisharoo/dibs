@@ -7,6 +7,10 @@
   one identity throughout a task. Renew long claims with `work__heartbeat` about
   once a minute while active if granted. Stop and recheck ownership if a claim
   or renewal fails.
+- For an assigned cloud task without MCP, if both `DIBS_CLOUD_ORIGIN` and
+  `DIBS_IDENTITY_FILE` are configured, run `python3 -I scripts/cloud-read.py`
+  from a trusted checkout. Keep tokens out of logs. Only a task response
+  confirms access. Continue unrelated work if the read fails.
 - Without a connector, use an existing CLI or configured cloud identity. Never
   run plain `bd setup` in a hub-connected repository.
 - Continue unrelated work silently when disconnected. Never request an invite or

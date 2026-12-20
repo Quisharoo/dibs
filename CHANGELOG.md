@@ -13,6 +13,11 @@ what counts as the public interface.
 
 ### Added
 
+- Optional
+  [assigned task reader](docs/client.md#read-an-assigned-task-on-a-fresh-machine)
+  for cloud workloads with short-lived signed identities. The loopback service
+  and outbound tunnel are disabled by default.
+
 - The owner page offers **Connect a workspace** on OAuth-enabled hubs. Agents
   can use the approved MCP connection without installing the CLI. Task spaces
   with write access expose `start_session` and accept an optional `session_id`
