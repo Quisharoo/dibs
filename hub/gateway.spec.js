@@ -1118,10 +1118,39 @@ for (const mode of ['project', 'read', 'parallel', 'reconnect']) {
         return (await reply.json()).result;
       };
       if (mode === 'reconnect') {
-        const created = await call('work__create', {
-          title: 'Example',
-          session_id: 'new'
+        // Create without a preceding initialize exchange on this token.
+        const version = '2026-07-28';
+        const response = await fetch(public_base + path, {
+          method: 'POST',
+          headers: {
+            ...HEADERS,
+            Authorization: 'Bearer ' + access_token,
+            'MCP-Protocol-Version': version,
+            'Mcp-Method': 'tools/call',
+            'Mcp-Name': 'work__create'
+          },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 2,
+            method: 'tools/call',
+            params: {
+              name: 'work__create',
+              arguments: { title: 'Example', session_id: 'new' },
+              _meta: {
+                'io.modelcontextprotocol/protocolVersion': version,
+                'io.modelcontextprotocol/clientInfo': {
+                  name: 'test',
+                  version: '1'
+                },
+                'io.modelcontextprotocol/clientCapabilities': {}
+              }
+            }
+          })
         });
+        const envelope = await response.json();
+        assert.equal(response.status, 200, JSON.stringify(envelope));
+        assert.equal(envelope.error, undefined);
+        const created = envelope.result;
         const { session_id, actor, body } = JSON.parse(created.content[0].text);
         assert.match(session_id, /^[a-f0-9]{32}$/);
         assert.equal(actor, grant.actor);
@@ -1131,6 +1160,16 @@ for (const mode of ['project', 'read', 'parallel', 'reconnect']) {
         );
         assert.equal(body.owner, body.actor);
         assert(!('session_id' in body));
+        const legacy = await call('work__create', {
+          title: 'Another',
+          session_id: 'new'
+        });
+        const other = JSON.parse(legacy.content[0].text);
+        assert.notEqual(other.session_id, session_id);
+        assert.equal(
+          other.body.actor,
+          grant.actor + '/mcp/' + other.session_id.slice(0, 12)
+        );
         const claim = await call('work__claim', { id: 'hub-1', session_id });
         assert.equal(JSON.parse(claim.content[0].text).body.actor, body.actor);
         assert(
@@ -1186,15 +1225,22 @@ for (const mode of ['project', 'read', 'parallel', 'reconnect']) {
           ).isError,
           true
         );
-        assert.equal(
-          (
-            await call('work__create', {
-              title: 'No permission',
-              session_id: first
-            })
-          ).isError,
-          true
-        );
+        const denied = await (
+          await callMcp(
+            access_token,
+            {
+              method: 'tools/call',
+              params: {
+                name: 'work__create',
+                arguments: { title: 'No permission', session_id: first }
+              }
+            },
+            path
+          )
+        ).json();
+        assert.equal(denied.result, undefined);
+        assert.equal(denied.error.code, -32602);
+        assert.match(denied.error.message, /work__create not found/);
       }
       assert(oauth.grants.revoke(grant.actor));
       assert.equal((await callMcp(access_token, list, path)).status, 401);

@@ -269,35 +269,41 @@ test('a grant without gate or label gets neither, over HTTP or MCP', async (t) =
    * @param {object} [params]
    */
   const rpc = async (key, method, params) =>
-    (
-      await (
-        await post(key, '/garden/mcp', {
-          jsonrpc: '2.0',
-          id: 1,
-          method,
-          params
-        })
-      ).json()
-    ).result;
+    await (
+      await post(key, '/garden/mcp', {
+        jsonrpc: '2.0',
+        id: 1,
+        method,
+        params
+      })
+    ).json();
   /** @param {{tools: {name: string}[]}} result */
   const names = (result) => result.tools.map((tool) => tool.name).sort();
-  assert.deepEqual(names(await rpc(reader, 'tools/list')), ['list', 'show']);
+  assert.deepEqual(names((await rpc(reader, 'tools/list')).result), [
+    'list',
+    'show'
+  ]);
   const refused = await rpc(reader, 'tools/call', {
     name: 'gate',
     arguments: gate
   });
-  assert.equal(refused.isError, true);
+  assert.equal(refused.result, undefined);
+  assert.equal(refused.error.code, -32602);
+  assert.match(refused.error.message, /gate not found/);
   assert.deepEqual(calls, []);
-  assert.deepEqual(names(await rpc(writer, 'tools/list')), ['gate', 'label']);
+  assert.deepEqual(names((await rpc(writer, 'tools/list')).result), [
+    'gate',
+    'label'
+  ]);
   const invalid = await rpc(writer, 'tools/call', {
     name: 'gate',
     arguments: { blocks: 'hub-x', reason: { kind: 'decision' } }
   });
-  assert.equal(invalid.isError, true);
-  assert.match(invalid.content[0].text, /^Principle 5\. .*question/);
+  assert.equal(invalid.result.isError, true);
+  assert.match(invalid.result.content[0].text, /^Principle 5\. .*question/);
   assert.deepEqual(calls, []);
   assert.equal(
-    (await rpc(writer, 'tools/call', { name: 'gate', arguments: gate }))
+    (await rpc(writer, 'tools/call', { name: 'gate', arguments: gate })).result
       .isError,
     undefined
   );
