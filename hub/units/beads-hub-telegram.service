@@ -1,0 +1,15 @@
+[Unit]
+Description=Listen for Telegram gate answers
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=%h/services/beads-hub/current/node %h/services/beads-hub/current/hub/telegram-listener.js
+Restart=on-failure
+RestartSec=3s
+Slice=beads-hub.slice
+CPUQuota=15%
+MemoryMax=128M
+UMask=0077
+
+[Install]
+WantedBy=default.target

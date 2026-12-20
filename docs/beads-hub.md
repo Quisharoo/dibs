@@ -938,13 +938,16 @@ By hand:
    ```
 
 4. Put `telegram` first in `channels.json`, followed by `github` if GitHub still
-   has open asks.
+   has open asks. Run `systemctl --user restart beads-hub-telegram.service`
+   after changing Telegram configuration.
 
 Each decision arrives with one button per option, recommended first, and a "None
 of these" button that declines. A task arrives with Done and Not done. Reply to
 the message to answer in your own words. Presses and replies from anyone not in
-`TELEGRAM_APPROVERS` never answer. The hub polls `getUpdates` on the gate-alerts
-timer, so it needs no public address.
+`TELEGRAM_APPROVERS` never answer. Only `beads-hub-telegram.service` long-polls
+`getUpdates`. It acknowledges taps immediately and queues answers on disk for
+the next gate-alerts run. The toast confirms receipt of the tap. Gate-alerts
+checks the approver and applies the answer. No public address is needed.
 
 ### Matrix
 
