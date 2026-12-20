@@ -19,13 +19,8 @@ const headline = line.max(120).superRefine((s, ctx) => {
       message: `Use one plain sentence. Put links and bead IDs in details (found ${hit}).`
     });
 });
-// The owner reads gates on a phone, where only a full URL opens.
-const linked = line.refine(
-  (s) => !/(^|[\s(])#\d+\b/.test(s),
-  'Give the full pull request or issue URL, not a bare #number.'
-);
-const steps = z.array(linked).min(1);
-const details = z.array(linked).optional();
+const steps = z.array(line).min(1);
+const details = z.array(line).optional();
 const option = z.strictObject({
   label: line,
   outcome: line,
@@ -203,6 +198,23 @@ export function parseGate(description, format = PRINCIPLE_5) {
   if (index >= 0 && target)
     data.details = [...(data.details ?? []), `Waiting work: \`${target}\``];
   return { data };
+}
+
+/**
+ * A rule for new gates only: stored gates keep parsing as they were filed,
+ * so their buttons keep their meaning. The owner reads gates on a phone,
+ * where only a full URL opens.
+ *
+ * @param {{steps?: string[], details?: string[]}|undefined} data
+ * @returns {string|undefined}
+ */
+export function unlinkedReference(data) {
+  const hit = [...(data?.steps ?? []), ...(data?.details ?? [])].find((s) =>
+    /(^|[\s(])#\d+\b/.test(s)
+  );
+  return hit
+    ? `Give the full pull request or issue URL, not a bare #number (found "${hit}").`
+    : undefined;
 }
 
 /** @param {string[]} items */
