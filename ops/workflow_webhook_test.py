@@ -94,6 +94,27 @@ class Delivery(unittest.TestCase):
             merge.side_effect = RuntimeError("boom")
             self.assertEqual(sync.main(), True)
 
+    def test_timer_waits_behind_a_webhook_pass_but_not_forever(self):
+        # hub-j6gzc: back-to-back --pr-only passes starved the non-blocking timer run.
+        import fcntl
+        import threading
+        with tempfile.TemporaryDirectory() as root, open(root + "/lock", "a") as holder, \
+                open(root + "/lock", "a") as waiter:
+            fcntl.flock(holder, fcntl.LOCK_EX)
+            self.assertFalse(sync.take_lock(waiter, 1))
+            threading.Timer(0.5, fcntl.flock, (holder, fcntl.LOCK_UN)).start()
+            self.assertTrue(sync.take_lock(waiter, 5))
+
+    def test_timer_run_skips_with_a_reason_when_the_lock_stays_held(self):
+        import fcntl
+        with tempfile.TemporaryDirectory() as root, open(root + "/lock", "a") as holder, \
+                patch.object(sync, "CONFIG", Path(root)), patch.object(sync, "load_config", return_value=CONFIG), \
+                patch.dict(os.environ, OPS_SYNC_LOCK=root + "/lock"), patch.object(sync, "TIMER_LOCK_WAIT", 1), \
+                patch.object(sync, "command") as command, patch.object(sys, "argv", ["sync.py", "--apply"]):
+            fcntl.flock(holder, fcntl.LOCK_EX)
+            self.assertEqual(sync.main(), 1)
+            command.assert_not_called()
+
     def test_ci_only_reuses_one_source_and_closes_with_green_link(self):
         hub = Hub()
         hub.reply("bdh", "list", value=lambda: list(hub.beads.values()))

@@ -15,6 +15,7 @@ import fcntl
 from fnmatch import fnmatchcase
 import hashlib
 import os
+import signal
 import json
 from pathlib import Path
 import re
@@ -99,6 +100,9 @@ SOURCES = ("vps-health:", "sentry:", "betterstack:", "github:", "testflight:", "
 FAILURES = {"failure", "timed_out", "startup_failure", "action_required"}
 # A PR nobody has touched for this long is stuck, not still being worked on.
 PR_QUIET = timedelta(minutes=20)
+# Webhook passes hold the lock for seconds at a time, often back to back. The
+# timer run waits behind them, but never past half its ten-minute period (hub-j6gzc).
+TIMER_LOCK_WAIT = 300
 # States that mean the condition behind a bead has cleared.
 CLEARED = {"recovered", "unstuck", "merged", "closed"}
 PR_FAILED = {failure.upper() for failure in FAILURES} | {"ERROR", "CANCELLED"}
@@ -1444,6 +1448,30 @@ def collect_sources(sources, existing, conflicts, apply):
     return errors
 
 
+
+def take_lock(lock, timeout=None):
+    """Take the ops-sync lock, waiting up to timeout seconds (forever when None).
+
+    A blocking flock is woken as soon as the holder exits, so the waiter wins
+    before the next webhook pass can start; polling would keep missing that gap.
+    """
+    if timeout is None:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return True
+
+    def expired(*_):
+        raise TimeoutError
+    previous = signal.signal(signal.SIGALRM, expired)
+    signal.alarm(timeout)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return True
+    except TimeoutError:
+        return False
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply", action="store_true")
@@ -1462,7 +1490,9 @@ def main():
     with Path(os.environ.get("OPS_SYNC_LOCK") or Path(__file__).with_name("sync.lock")).open("a") as lock:
         # A webhook may overlap the timer. Read the source index only after the other writer finishes.
         wait = args.ci_only or args.pr_only or config.get("workflow_webhook") is True
-        fcntl.flock(lock, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if not take_lock(lock, None if wait else TIMER_LOCK_WAIT):
+            print(f"ops-sync: another pass held the lock for {TIMER_LOCK_WAIT}s; skipping this run", file=sys.stderr)
+            return 1
         if args.pr_only:
             # The landing path alone; the timer run still owns everything else
             # and the heartbeat, so a webhook pass never stands in for it.
