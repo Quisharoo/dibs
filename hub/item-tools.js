@@ -689,7 +689,7 @@ function failure(error) {
   );
 }
 /**
- * @param {import('@modelcontextprotocol/sdk/server/mcp.js').McpServer} server
+ * @param {import('@modelcontextprotocol/server').McpServer} server
  * @param {Gateway & {itemLock?:string,itemPrefix?:string}} gateway
  * @param {string} actor
  * @param {string[]} [allowed]
@@ -727,7 +727,7 @@ export function registerItems(
       },
       /**
        * @param {unknown} input
-       * @returns {Promise<import('@modelcontextprotocol/sdk/types.js').CallToolResult>}
+       * @returns {Promise<import('@modelcontextprotocol/server').CallToolResult>}
        */
       async (input) => {
         try {

@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { registerItems, usesItems } from './item-tools.js';
 import { registerTools } from './tools.js';
 
@@ -23,7 +24,7 @@ export function decodeGrant(space, tools) {
 }
 
 /**
- * @param {import('@modelcontextprotocol/sdk/server/mcp.js').McpServer} server
+ * @param {import('@modelcontextprotocol/server').McpServer} server
  * @param {import('./spaces.js').Space[]} spaces
  * @param {string} actor
  * @param {Record<string,string[]>} grants
@@ -53,7 +54,7 @@ export async function registerSpaces(server, spaces, actor, grants, sessions) {
     {
       description:
         'Show authorized Dibs spaces and current UTC time and deployed commit. Use the space prefix on tools. Ask which space if unclear.',
-      inputSchema: {},
+      inputSchema: z.object({}),
       annotations: { readOnlyHint: true }
     },
     async () => ({

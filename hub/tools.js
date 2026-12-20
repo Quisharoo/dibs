@@ -4,8 +4,8 @@ import { ClaimConflict, guardClaim } from './claim-guard.js';
 import { PRINCIPLE_5, gateFormat, parseGate } from './human-gate.js';
 import { createRules, loadPolicy, refusal } from './policy.js';
 
-/** @import { CallToolResult } from '@modelcontextprotocol/sdk/types.js' */
-/** @import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js' */
+/** @import { CallToolResult } from '@modelcontextprotocol/server' */
+/** @import { McpServer } from '@modelcontextprotocol/server' */
 
 export const ACTOR = /^[a-z\d][a-z\d_.-]{0,79}$/i;
 const SESSION_ID = z.string().regex(/^[a-f0-9]{32}$/);
@@ -579,7 +579,7 @@ export async function registerTools(
           (allowed.includes('create')
             ? ' Skip this call when starting with create and session_id "new".'
             : ''),
-        inputSchema: {}
+        inputSchema: z.object({})
       },
       async () => {
         try {

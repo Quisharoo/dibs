@@ -185,10 +185,13 @@ test('item permissions are revocable and old private URLs are absent', async (t)
     ),
     names
   );
-  assert(
-    (await rpc('tools/call', { name: 'show', arguments: { id: 'hub-abc' } }))
-      .result?.isError || false
-  );
+  const denied = await rpc('tools/call', {
+    name: 'show',
+    arguments: { id: 'hub-abc' }
+  });
+  assert.equal(denied.result, undefined);
+  assert.equal(denied.error.code, -32602);
+  assert.match(denied.error.message, /show not found/);
   assert.equal(calls, 0);
   assert.equal((await callItem('add_items', { title: 'Soup' })).status, 200);
   assert.equal(
