@@ -1,7 +1,5 @@
 [Unit]
 Description=Send dispatch PR progress to the owner's Telegram inbox
-ConditionPathExists=%h/.config/beads-hub/ops.json
-ConditionPathExists=%h/.config/beads-hub/telegram.env
 StartLimitIntervalSec=2h
 StartLimitBurst=3
 
