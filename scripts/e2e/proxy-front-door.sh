@@ -57,6 +57,7 @@ run() { bash -e "$work/$1"; }
 fill() {
   local text
   text=$(< "$work/$1")
+  [[ $text == *"$2"* ]] || fail "$1 no longer contains '$2': update the fill in this script to match the doc"
   printf '%s\n' "${text//"$2"/$3}" > "$work/$1"
 }
 
@@ -134,7 +135,7 @@ pass 'enroll.json uses owner-key approval'
 
 step 'Step 5: deploy'
 block deploy docs/core-setup.md '## Steps' sh deploy.sh
-fill deploy '<your checkout>' "$checkout"
+fill deploy '~/code/beads-hub' "$checkout"
 run deploy
 for unit in beads-hub-dolt beads-hub-core beads-hub-automation; do
   systemctl --user is-active --quiet "$unit.service" || fail "$unit is not active"
