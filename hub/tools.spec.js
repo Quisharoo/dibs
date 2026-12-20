@@ -51,6 +51,18 @@ async function core(t, policyJson) {
   const server = createServer(async (request, response) => {
     let text = '';
     for await (const chunk of request) text += chunk;
+    if (request.method === 'GET') {
+      response.end(
+        JSON.stringify({
+          id: request.url?.split('/').pop(),
+          ...(request.url?.endsWith('/hub-held')
+            ? { status: 'in_progress', assignee: 'current' }
+            : { status: 'open' }),
+          revision: '7'
+        })
+      );
+      return;
+    }
     requests.push({
       method: request.method,
       url: request.url,
@@ -151,6 +163,8 @@ test('label adds and removes labels, and keeps dispatch labels to dispatch machi
     url: '/v0/beads/issues/hub-x',
     body: {
       actor: 'claude-app',
+      expected_assignee: '',
+      expected_version: '7',
       patch: {
         add_labels: ['handoff-codex'],
         remove_labels: ['handoff-claude']
@@ -527,4 +541,28 @@ test('a write returns the revision the next update needs (hub-i781l)', async (t)
     id: 'hub-g1',
     title: 't'
   });
+});
+
+test('agent edits and closes stop at a transferred claim even with the latest revision', async (t) => {
+  const { gateway, requests } = await core(t);
+  for (const name of /** @type {const} */ (['update', 'close', 'label'])) {
+    const args =
+      name === 'update'
+        ? { title: 'replace', expected_version: '7' }
+        : name === 'label'
+          ? { add: ['ops'] }
+          : {};
+    await assert.rejects(
+      invokeTool(gateway, name, 'old', { id: 'hub-held', ...args }),
+      (error) => error instanceof ToolError && error.status === 409
+    );
+  }
+  assert.equal(requests.length, 0);
+  await invokeTool(gateway, 'update', 'current', {
+    id: 'hub-held',
+    title: 'edit',
+    expected_version: '6'
+  });
+  assert.equal(requests[0].body.expected_version, '6');
+  assert.equal(requests[0].body.expected_assignee, 'current');
 });

@@ -70,6 +70,8 @@ test('native CLI gateway enforces registry, route, actor, project and lease boun
           'issues.arrivalSeq'
         ]
       });
+    if (init?.method === 'GET' && String(url).endsWith('/issues/job-1'))
+      return Response.json({ id: 'job-1', status: 'open', revision: '7' });
     if (init?.method === 'PATCH' && !String(init.body).includes('"claim"'))
       return Response.json({ code: 'stale' }, { status: 409 });
     return Response.json({ url, body: JSON.parse(String(init?.body ?? '{}')) });
@@ -192,8 +194,16 @@ test('native CLI gateway enforces registry, route, actor, project and lease boun
       {
         items: [
           { create: { owner: 'other' } },
-          { close: { session: 'other' } },
-          { update: { patch: { owner: 'other' } } }
+          {
+            close: { target: 'job-1', expected_version: '7', session: 'other' }
+          },
+          {
+            update: {
+              target: 'job-1',
+              expected_version: '7',
+              patch: { owner: 'other' }
+            }
+          }
         ]
       }
     ]
@@ -206,7 +216,11 @@ test('native CLI gateway enforces registry, route, actor, project and lease boun
       JSON.stringify(body)
     );
     assert.deepEqual((await response.json()).body, {
-      ...JSON.parse(JSON.stringify(body).replaceAll('other', 'desk')),
+      ...JSON.parse(
+        JSON.stringify(body, (k, v) =>
+          k === 'update' ? { ...v, expected_assignee: '' } : v
+        ).replaceAll('other', 'desk')
+      ),
       actor: 'desk'
     });
   }
@@ -363,6 +377,7 @@ test('native CLI gateway enforces registry, route, actor, project and lease boun
     );
   assert.deepEqual((await (await guarded()).json()).body, {
     ...park,
+    expected_version: '7',
     actor: holder
   });
   assert.equal((await guarded(park, other)).status, 400);

@@ -30,6 +30,18 @@ await assert.rejects(invokeTool(gateway, 'claim', second, { id }), {
 await assert.rejects(invokeTool(gateway, 'heartbeat', second, { id }), {
   status: 409
 });
+const snapshot = await invokeTool(gateway, 'show', second, { id });
+await assert.rejects(
+  invokeTool(gateway, 'update', second, {
+    id,
+    expected_version: snapshot.revision,
+    title: 'stale'
+  }),
+  { status: 409 }
+);
+await assert.rejects(invokeTool(gateway, 'close', second, { id }), {
+  status: 409
+});
 const renewed = await invokeTool(gateway, 'heartbeat', first, { id });
 assert.equal(renewed.holder, first);
 await invokeTool(gateway, 'close', first, { id });

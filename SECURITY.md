@@ -84,12 +84,16 @@ link your report here.
 
 ## known behaviours, not vulnerabilities
 
-- **Force-close.** A machine that the owner has granted the `close` tool can
-  force-close another session's or another machine's claimed bead (as
-  `bd close --force` does). The action is reversible with reopen and is
-  attributed to the actor who forced it, so grant the `close` tool narrowly to
-  cloud and bot credentials. Forcing a _release_ of another session's claim is
-  refused.
+- **Claim ownership.** CLI and MCP issue edits check the in-progress holder and
+  pass revision guards to core. Use a fresh session per run and keep the
+  revision you read. A new request with the same credential and no prior
+  revision is indistinguishable from the current holder. Comments and dependency
+  links remain collaborative. Metadata CAS checks ownership before forwarding,
+  but core compares only the metadata value in that transaction.
+- **Force-close.** A machine with close access can explicitly close another
+  session's claim with `bd close --force --if-revision <revision> <id>`. Merge
+  reconciliation uses this after verifying the PR. Unconditional bulk
+  force-close is refused. Releasing another holder requires a coordinator grant.
 - **Rate-limit keys trust the proxy.** The public listener keys its rate limits
   on the `X-Forwarded-For` header from the loopback proxy in front of it. Run it
   only behind a proxy that sets or overwrites that header (Tailscale Serve or
