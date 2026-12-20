@@ -39,9 +39,9 @@ one=$(BEADS_CALLER_SESSION=a dibs create 'Task one' -d demo --acceptance closed 
 BEADS_CALLER_SESSION=a dibs update "$one" --claim
 status=0
 refusal=$(BEADS_CALLER_SESSION=b dibs update "$one" --claim 2>&1) || status=$?
-if ((status == 0)) || ! grep -q already_claimed <<< "$refusal"; then
+if ((status == 0)) || [[ $refusal != "$one is held by "*"run dibs ready"* ]] || (($(wc -l <<< "$refusal") != 1)); then
   printf '%s\n' "$refusal" >&2
-  echo "A second session was not refused with already_claimed (exit $status)" >&2
+  echo "A second session was not refused with one line naming the holder (exit $status)" >&2
   exit 1
 fi
 BEADS_CALLER_SESSION=a dibs close "$one" --reason 'Local trial works'

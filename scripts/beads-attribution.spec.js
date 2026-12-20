@@ -926,37 +926,63 @@ with patch("subprocess.check_output", return_value=json.dumps([{"status": "open"
 `);
 });
 
-test('a refused claim records competing work before a PR and stays refused', () => {
+test('a refused claim prints one line naming the holder and leaves them a comment', () => {
   python(`
-import os
+import io, os
+from contextlib import redirect_stderr
+from subprocess import CompletedProcess, TimeoutExpired
+from unittest.mock import patch
+row = dict(id="hub-x", status="in_progress", assignee="first", revision=8)
+comments = []
+refused = CompletedProcess([], 3, b"[]", b'Error: 409 already_claimed: held\\nError: 409 conflict: Claim changed.\\n')
+def run(args, **kwargs):
+    if args[:2] == ["bd", "comment"]:
+        comments.append(dict(text=args[3]))
+        return CompletedProcess(args, 0)
+    return refused
+def check_output(args, **kwargs):
+    if args[:2] == ["bd", "comments"]:
+        return json.dumps(comments)
+    return json.dumps([row])
+with patch.dict(os.environ, BEADS_ACTOR="second"), \\
+     patch("subprocess.run", side_effect=run), \\
+     patch("subprocess.check_output", side_effect=check_output):
+    def attempt():
+        with redirect_stderr(io.StringIO()) as errors:
+            assert m["claim"]("bd", ["update", "hub-x", "--claim"], {}, None) == 3
+        return errors.getvalue()
+    said = attempt()
+    assert said.strip().splitlines() == [
+        "hub-x is held by first. Leave it with them; run dibs ready to find another task."], said
+    assert comments == [dict(text="Competing claim by second while held by first.")]
+    attempt()
+    assert len(comments) == 1, "a repeat attempt does not repeat the comment"
+    row.update(assignee="second")
+    assert "already_claimed" in attempt(), "no holder to name: the native error stays"
+    row.update(assignee="first")
+    comments.clear()
+    def broken(args, **kwargs):
+        raise TimeoutExpired("comment", 5)
+    with patch("subprocess.run", side_effect=lambda a, **k: refused if a[1] == "update" else broken(a)):
+        said = attempt()
+    assert said.strip().splitlines() == [
+        "hub-x is held by first. Leave it with them; run dibs ready to find another task."], said
+`);
+});
+
+test('a claim that fails for another reason keeps the native error', () => {
+  python(`
+import io, os
+from contextlib import redirect_stderr
 from subprocess import CompletedProcess
 from unittest.mock import patch
 row = dict(id="hub-x", status="in_progress", assignee="first", revision=8)
 with patch.dict(os.environ, BEADS_ACTOR="second"), \\
-     patch("subprocess.run", return_value=CompletedProcess([], 3, b"[]")), \\
-     patch("subprocess.check_output", side_effect=lambda *a, **k: json.dumps([row])) as bd:
-    def attempt():
-        assert m["claim"]("bd", ["update", "hub-x", "--claim"], {}, None) == 3
-    attempt()
-    args = bd.call_args.args[0]
-    assert args[:6] == ["bd", "update", "hub-x", "--if-revision", "8", "--append-notes"], args
-    assert "second" in args[6] and "first" in args[6]
-    row["notes"] = args[6]
-    attempt()
-    row.update(notes="", assignee="second")
-    attempt()
-    assert bd.call_count == 4
-    import io
-    from contextlib import redirect_stderr
-    from subprocess import TimeoutExpired
-    row.update(assignee="first")
-    bd.side_effect = [json.dumps([row]), TimeoutExpired("update", 5)]
+     patch("subprocess.run", return_value=CompletedProcess([], 1, b"", b"Error: 503 hub unavailable\\n")), \\
+     patch("subprocess.check_output", side_effect=lambda *a, **k: json.dumps([row] if a[0][1] == "show" else [])):
     with redirect_stderr(io.StringIO()) as errors:
-        attempt()
-    assert "held by first" in errors.getvalue()
-    assert "dibs ready" in errors.getvalue()
-    assert "could not confirm the competing claim note" in errors.getvalue()
-    assert "Could not verify" not in errors.getvalue()
+        assert m["claim"]("bd", ["update", "hub-x", "--claim"], {}, None) == 1
+    assert "503 hub unavailable" in errors.getvalue()
 `);
 });
 
