@@ -670,6 +670,30 @@ class AutoMerge(unittest.TestCase):
             queue.pop()  # GitHub merges the green head, leaving the rest behind.
 
     @patch.object(sync, "HUB_REPOSITORY", "o/r")
+    def test_an_urgent_bead_takes_the_next_turn(self):
+        # hub-39zd9.2: a P1 fix (#315) waited behind older P2 work.
+        behind = dict(baseRefName="main", mergeStateStatus="BEHIND", autoMergeRequest={"mergeMethod": "SQUASH"})
+        prs = [pr(number=3, headRefOid="old-p2", body="Bead: hub-a", **behind),
+               pr(number=9, headRefOid="new-p1", body="Bead: hub-b", **behind),
+               pr(number=5, headRefOid="unlinked", body="", **behind)]
+        with patch.object(sync, "turn_priorities", return_value={3: 2, 9: 1}):
+            _, writes, armed, arm = self.gh(prs, strict=True)
+            with arm:
+                sync.auto_merge("o/r", True)
+        self.assertEqual(writes, [{"expected_head_sha": "new-p1"}])
+
+    def test_turn_priorities_reads_beads_once_and_falls_back(self):
+        prs = [{"number": 1, "body": "Bead: hub-a"}, {"number": 2, "body": "Bead: hub-b\nBead: hub-c"},
+               {"number": 3, "body": "none"}]
+        rows = [{"id": "hub-a", "priority": 2}, {"id": "hub-b", "priority": 3}, {"id": "hub-c", "priority": 1}]
+        with patch.object(sync, "command", return_value=rows) as command:
+            self.assertEqual(sync.turn_priorities(prs), {1: 2, 2: 1, 3: 9})
+        self.assertEqual(command.call_count, 1)
+        self.assertEqual(command.call_args.args[:2], ("bdh", "show"))
+        with patch.object(sync, "command", side_effect=RuntimeError("hub down")):
+            self.assertEqual(sync.turn_priorities(prs), {})
+
+    @patch.object(sync, "HUB_REPOSITORY", "o/r")
     def test_hub_turn_skips_prs_needing_intervention(self):
         stale = pr(baseRefName="main", mergeStateStatus="BEHIND", headRefOid="next",
                    autoMergeRequest={"mergeMethod": "SQUASH"})

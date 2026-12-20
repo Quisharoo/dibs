@@ -893,13 +893,15 @@ def auto_merge(repo, apply):
     required, hub = landing_checks(repo, REVIEWED_REPOS, HUB_REPOSITORY)
     fields = "number,isDraft,autoMergeRequest,baseRefName,headRefOid,mergeStateStatus"
     if hub:
-        fields += ",reviewDecision,statusCheckRollup"
+        fields += ",reviewDecision,statusCheckRollup,body"
     prs = command("gh", "pr", "list", "-R", repo, "--state", "open", "--author", AUTO_MERGE_AUTHOR,
                   "-L", "200", "--json", fields)
     if hub:
         # Keep the same turn across syncs, including while the updated head runs CI.
         # Sorting only BEHIND heads would start another rerun on every tick.
-        prs.sort(key=lambda pr: pr["number"])
+        # A more urgent bead goes first: a P1 fix must not queue behind P3 polish.
+        urgency = turn_priorities(prs)
+        prs.sort(key=lambda pr: (urgency.get(pr["number"], 9), pr["number"]))
     enabled = []
     for pr in prs:
         if pr["isDraft"] or (hub and pr["baseRefName"] != "main"):
@@ -934,6 +936,22 @@ def auto_merge(repo, apply):
         if hub:
             break
     return enabled
+
+
+def turn_priorities(prs):
+    """PR number -> the most urgent priority among the beads its body names.
+    Beads are read in one call; if that fails the queue stays oldest first."""
+    named = {pr["number"]: bead_lines(pr) for pr in prs}
+    ids = sorted(set().union(*named.values())) if named else []
+    if not ids:
+        return {}
+    try:
+        rows = command("bdh", "show", *ids, "--json")
+    except (RuntimeError, subprocess.TimeoutExpired, ValueError) as error:
+        print(f"Landing order falls back to oldest first: {error}", file=sys.stderr)
+        return {}
+    level = {row["id"]: int(row.get("priority", 9)) for row in rows if isinstance(row, dict) and "id" in row}
+    return {number: min((level[i] for i in beads if i in level), default=9) for number, beads in named.items()}
 
 
 def arm(repo, number, clean_head=None, gh="gh"):
