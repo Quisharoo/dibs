@@ -22,6 +22,11 @@ what counts as the public interface.
 
 ### Changed
 
+- A holder’s `comment` or `update` on its own claimed task now renews the
+  claim’s lease, so an MCP session that keeps working no longer shows an expired
+  lease without calling `heartbeat` (hub-yse68). Core still refuses a renewal
+  from anyone but the holder.
+
 - Auto-deploy records a merge that changes no runtime file (prose, CI) as
   deployed without restarting the hub, and a stopping gateway finishes the
   requests in flight before it exits.

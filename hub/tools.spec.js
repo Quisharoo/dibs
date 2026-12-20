@@ -591,3 +591,53 @@ test('agent edits and closes stop at a transferred claim even with the latest re
   assert.equal(requests[0].body.expected_version, '6');
   assert.equal(requests[0].body.expected_assignee, 'current');
 });
+
+test('a holder\u2019s comment or update renews its lease; a refused renewal does not fail the write (hub-yse68)', async (t) => {
+  const { gateway, requests } = await core(t);
+  await invokeTool(gateway, 'comment', 'pro', { id: 'hub-held', text: 'x' });
+  assert.deepEqual(
+    requests.map((r) => `${r.method} ${r.url}`),
+    [
+      'POST /v0/beads/issues/hub-held/comments',
+      'POST /v0/beads/issues/hub-held:heartbeat'
+    ]
+  );
+  assert.equal(requests[1].body.actor, 'pro');
+  // A claim, a heartbeat or a read never renews by itself.
+  requests.length = 0;
+  await invokeTool(gateway, 'claim', 'pro', { id: 'hub-held' });
+  assert.deepEqual(
+    requests.map((r) => r.url),
+    ['/v0/beads/issues/hub-held:claim']
+  );
+});
+
+test('a failed lease renewal leaves the comment result intact (hub-yse68)', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'renew-'));
+  const server = createServer(async (request, response) => {
+    request.resume();
+    await once(request, 'end');
+    response.setHeader('content-type', 'application/json');
+    if (request.url?.endsWith(':heartbeat')) {
+      response.statusCode = 409;
+      response.end('{}');
+    } else response.end('{"id":"hub-x"}');
+  }).listen(0, '127.0.0.1');
+  t.after(async () => {
+    server.close();
+    await rm(directory, { force: true, recursive: true });
+  });
+  await once(server, 'listening');
+  const address = server.address();
+  assert(address && typeof address === 'object');
+  await writeFile(join(directory, 'token'), 'internal');
+  const gateway = createGateway(
+    join(directory, 'token'),
+    'workspace',
+    address.port
+  );
+  assert.deepEqual(
+    await invokeTool(gateway, 'comment', 'pro', { id: 'hub-x', text: 'x' }),
+    { id: 'hub-x' }
+  );
+});

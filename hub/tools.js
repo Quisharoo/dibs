@@ -207,16 +207,48 @@ function tool(description, shape, buildRequest) {
      * @param {string} [holder] - Session attribution in core. Policy checks the approved connection.
      */
     async execute(gateway, name, actor, input, holder = actor) {
+      const parsed = schema.parse(input);
       const result = await gateway(
         name,
         actor,
-        await buildRequest(schema.parse(input), holder, gateway)
+        await buildRequest(parsed, holder, gateway)
       );
+      if (RENEWS_LEASE.has(name) && 'id' in parsed)
+        await renewLease(gateway, holder, String(parsed.id));
       return WITH_REVISION.has(name)
         ? withRevision(gateway, actor, result)
         : result;
     }
   };
+}
+
+/**
+ * Writes that show the holder is still working its claim. An MCP session has no
+ * heartbeat worker, so without this a claim whose holder keeps commenting reads
+ * EXPIRED and can be reclaimed mid-flight (hub-yse68). Core refuses a renewal
+ * from anyone but the holder, so a comment on someone else's task changes
+ * nothing.
+ */
+const RENEWS_LEASE = new Set(['update', 'comment']);
+
+/**
+ * Renew the holder's lease after one of its writes. Best effort: the write has
+ * already succeeded, and a refusal just means this holder has no claim here.
+ *
+ * @param {Gateway} gateway
+ * @param {string} holder
+ * @param {string} id
+ */
+async function renewLease(gateway, holder, id) {
+  try {
+    await gateway('heartbeat', holder, {
+      method: 'POST',
+      path: `/issues/${id}:heartbeat`,
+      body: { actor: holder }
+    });
+  } catch {
+    // Not the holder, or no lease: leave the write's reply alone.
+  }
 }
 
 /** Writes whose reply carries the revision the next update needs (hub-i781l). */
