@@ -1042,3 +1042,70 @@ class WorkerCommand(unittest.TestCase):
                                      'printf \'```json\\n{"action":"gate"}\\n```\\n\''])
         self.assertEqual(report, {"action": "gate"})
         self.assertIn("repo", log)
+
+
+USER = dict(name="_dibsworker", home="/Users/_dibsworker", work_root="/Users/Shared/dibs-dispatch")
+
+
+class WorkerUser(unittest.TestCase):
+    """hub-vhugs: the worker runs as an OS user that holds no operator credentials."""
+
+    def test_unset_keeps_the_operator_path(self):
+        self.assertIsNone(d.worker_user(None))
+        self.assertEqual(d.as_worker_user(["codex"], {"HOME": "/h"}), ["codex"])
+        self.assertEqual(d.work_root(), d.HOME / "code" / ".dispatch")
+        self.assertNotIn("--skip-git-repo-check", d.worker_args(Path("/r"), "/o"))
+
+    def test_rejects_malformed_config(self):
+        for bad in ("_dibsworker", dict(USER, name="root; rm"), dict(USER, home="relative"),
+                    dict(USER, work_root="/Users/Shared/../colm"), dict(USER, extra="x"), {}):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "Invalid worker_user"):
+                d.worker_user(bad)
+        self.assertEqual(d.worker_user(dict(USER)), USER)
+
+    def test_worker_runs_as_that_user_with_only_its_own_home(self):
+        with patch.object(d, "WORKER_USER", USER):
+            args = d.as_worker_user(["codex", "exec"], {"HOME": "/Users/operator", "PATH": "/usr/bin", "GH_TOKEN": "x"})
+            self.assertEqual(args[:6], ["sudo", "-n", "-u", "_dibsworker", "/usr/bin/env", "-i"])
+            self.assertIn("HOME=/Users/_dibsworker", args)
+            self.assertIn("USER=_dibsworker", args)
+            self.assertNotIn("HOME=/Users/operator", args)
+            self.assertIn("PATH=" + d.WORKER_PATH, args)
+            self.assertFalse(any(a.startswith("GH_TOKEN") for a in args))
+            self.assertEqual(args[-2:], ["codex", "exec"])
+            self.assertEqual(d.work_root(), Path("/Users/Shared/dibs-dispatch"))
+            self.assertIn("--skip-git-repo-check", d.worker_args(Path("/r"), "/o"))
+
+    def test_report_is_written_inside_the_checkout(self):
+        seen = {}
+
+        def fake_run(args, env, stdout, log, root, text):
+            seen["args"] = args
+            report = Path(args[args.index("-o") + 1])
+            seen["report"] = report
+            report.write_text('{"action":"blocked"}')
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(d, "LOG", Path(tmp)),
+            patch.object(d, "WORKER_USER", USER),
+            patch.object(d, "run_worker", side_effect=fake_run),
+        ):
+            root = Path(tmp) / "repo"
+            root.mkdir()
+            (root / d.SCRATCH).mkdir()
+            (root / d.SCRATCH / "report").write_text("stale")
+            self.assertEqual(d.work(task(), "org/app", root, "abc"), {"action": "blocked"})
+            self.assertEqual(seen["report"], root / d.SCRATCH / "report")
+            self.assertEqual(seen["args"][:4], ["sudo", "-n", "-u", "_dibsworker"])
+
+    def test_timeout_kills_the_group_as_the_worker_user(self):
+        with (
+            patch.object(d, "WORKER_USER", USER),
+            patch.object(d.subprocess, "run") as run,
+            patch.object(d.os, "killpg", side_effect=PermissionError) as killpg,
+        ):
+            d.kill_worker(4321)
+        self.assertEqual(run.call_args.args[0], ["sudo", "-n", "-u", "_dibsworker", "/usr/bin/env",
+                                                 "/bin/kill", "-s", "KILL", "--", "-4321"])
+        killpg.assert_called_once()

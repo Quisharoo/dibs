@@ -255,6 +255,9 @@ def worker_args(root, result):
         "--ephemeral",
         "--ignore-user-config",
         "--ignore-rules",
+        # The worktree's git directory stays in the operator's home, which
+        # a separate worker user cannot read.
+        *(["--skip-git-repo-check"] if WORKER_USER else []),
         *dispatch_profile(),
         "-c",
         'default_permissions="dispatch"',
@@ -268,6 +271,55 @@ def worker_args(root, result):
         str(result),
         "-",
     ]
+
+
+# Optional {"name", "home", "work_root"} from dispatch.json "worker_user"
+# (hub-vhugs). The worker then runs as that OS user, which holds none of the
+# operator's GitHub, Render, App Store Connect or hub credentials, so a
+# sandbox escape finds nothing to use. ops/install-dispatch-user.sh creates
+# the user, its sudo rule and work_root, where both users share each checkout.
+WORKER_USER = None
+
+
+def worker_user(value):
+    if value is None:
+        return None
+    if not (isinstance(value, dict) and set(value) == {"name", "home", "work_root"}
+            and re.fullmatch("_?[a-z][a-z0-9_-]*", str(value["name"]))
+            and all(re.fullmatch("/[A-Za-z0-9._/-]+", str(value[k])) and ".." not in str(value[k])
+                    for k in ("home", "work_root"))):
+        raise ValueError("Invalid worker_user")
+    return value
+
+
+def work_root():
+    return Path(WORKER_USER["work_root"]) if WORKER_USER else HOME / "code" / ".dispatch"
+
+
+# The worker user is denied the operator's home, so it cannot use a Node
+# installed there; install-dispatch-user.sh copies one to WORKER_NODE.
+WORKER_NODE = "/usr/local/lib/dibs-node/bin"
+WORKER_PATH = os.pathsep.join([WORKER_NODE, "/opt/homebrew/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"])
+
+
+def as_worker_user(args, env):
+    """sudo drops the operator's environment; pass only what the worker needs."""
+    if not WORKER_USER:
+        return args
+    keep = {k: env[k] for k in ("LANG", "TMPDIR") if k in env}
+    keep.update(HOME=WORKER_USER["home"], USER=WORKER_USER["name"], PATH=WORKER_PATH)
+    return ["sudo", "-n", "-u", WORKER_USER["name"], "/usr/bin/env", "-i",
+            *(f"{k}={v}" for k, v in sorted(keep.items())), *args]
+
+
+def kill_worker(pgid):
+    # The operator cannot signal another user's processes, so ask as that user.
+    if WORKER_USER:
+        with contextlib.suppress(subprocess.SubprocessError, OSError):
+            subprocess.run(["sudo", "-n", "-u", WORKER_USER["name"], "/usr/bin/env", "/bin/kill",
+                            "-s", "KILL", "--", f"-{pgid}"], timeout=30, capture_output=True)
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(pgid, signal.SIGKILL)
 
 
 # Optional argv from dispatch.json "worker"; None runs Codex (worker_args).
@@ -319,6 +371,9 @@ def work(row, repo, root, sha):
     with tempfile.TemporaryDirectory() as temp, (LOG / (row["id"] + ".log")).open("a") as log:
         output = Path(temp) / "report"
         env = {k: os.environ[k] for k in ("HOME", "PATH", "USER", "LANG") if k in os.environ}
+        if WORKER_USER:
+            # The worker user can write only the checkout, so its report goes there.
+            output = root / SCRATCH / "report"
         # The sandbox cannot write the host's TMPDIR; keep temp files in the scratch folder.
         # A PR checkout can supply symlinks. Never follow one to write task text.
         if (root / SCRATCH).is_symlink():
@@ -329,7 +384,12 @@ def work(row, repo, root, sha):
         env["TMPDIR"] = str(root / SCRATCH / "tmp")
         if node := shutil.which("node"):
             env["PATH"] = str(Path(node).resolve().parent) + os.pathsep + env["PATH"]
+        if WORKER_USER:
+            (root / SCRATCH).mkdir(exist_ok=True)
+            if output.is_symlink() or output.exists():
+                output.unlink()
         args, writes_report = worker_command(root, output)
+        args = as_worker_user(args, env)
         with contextlib.ExitStack() as stack:
             stdout = log if writes_report else stack.enter_context(output.open("x"))
             run_worker(args, env, stdout, log, root, brief(row, repo, sha))
@@ -354,8 +414,7 @@ def run_worker(args, env, stdout, log, root, text):
             worker.communicate(text, timeout=WORKER_TIMEOUT)
         except subprocess.TimeoutExpired:
             # Kill the whole group before Popen waits for the leader.
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(worker.pid, signal.SIGKILL)
+            kill_worker(worker.pid)
             raise
         if worker.returncode:
             raise subprocess.CalledProcessError(worker.returncode, worker.args)
@@ -460,7 +519,7 @@ def checkout(repo, ident, target=None):
     remote = call("git", "remote", "get-url", "--push", "origin", cwd=source).removesuffix(".git")
     if remote not in ("https://github.com/" + repo, "git@github.com:" + repo):
         raise ValueError("Unexpected repository")
-    root = HOME / "code" / ".dispatch" / repo.split("/")[1] / ident
+    root = work_root() / repo.split("/")[1] / ident
     root.parent.mkdir(parents=True, exist_ok=True)
     ref = "refs/pull/" + target[0] + "/head" if target else "HEAD"
     # Do not race another fetch in the operator's checkout.
@@ -1150,6 +1209,8 @@ def main(argv=None):
                                        and "{" not in worker[0]):
             raise ValueError("Invalid worker")
         WORKER = worker
+        global WORKER_USER
+        WORKER_USER = worker_user(operator.get("worker_user"))
         if bead is not None:
             return dry_run(bead, operator["workflow_repo"], operator.get("hub_slug", "beads-hub"))
         labels = json.loads(call(*operator["read_labels"]))
