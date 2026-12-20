@@ -30,7 +30,7 @@ import {
   createGatewayServer
 } from './http.js';
 import { installerProof } from './installer-proof.js';
-import { itemReadTools } from './items.js';
+import { itemReadTools } from './item-tools.js';
 import { html, layout, styleHash } from './page.js';
 import { passkeyScript, passkeyScriptHash, passkeys } from './passkey.js';
 import { people, signIns } from './people.js';

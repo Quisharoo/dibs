@@ -124,7 +124,6 @@ if (
   const { spaces } = await loadSpaces(
     join(homedir(), '.local/state/beads-hub'),
     dir,
-    false,
     false
   );
   const app = cloudReader(spaces[0].gateway, () =>

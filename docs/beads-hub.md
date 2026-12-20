@@ -761,12 +761,15 @@ keeps its existing single-board routes.
 
 ### Compatibility with older installs
 
-Hubs with an existing `household.json` registry still load that space from its
-original database. The old `/household/mcp` audience, private tool routes, token
-and `home-` IDs stay with that space. The standalone listener still requires
-`BEADS_PUBLIC_HOUSEHOLD=1` for that route. Use the shared connector for new
-connections. The old name remains reserved to avoid reusing grants. Removing the
-registry can strand existing clients and data.
+An existing `household.json` still marks a space backed by its original database
+and `home-` IDs. Keep the file in place. The name stays reserved so a new space
+cannot inherit access.
+
+The dedicated `/household/mcp` and `/household/tools/*` URLs are retired.
+[Connect through the shared endpoint](#chatgpt-and-claude) and approve the space
+and tools the client needs. Existing grants for the retired audience do not
+authorize the shared endpoint. Existing shared connections and named project
+URLs are unchanged.
 
 ### Project spaces on the command line
 

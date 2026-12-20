@@ -11,7 +11,7 @@ import { createAutomationApp } from './automation.js';
 import { assertInlineAllowed } from './csp-fixture.js';
 import { conventionsRoute, enrollment, listenPrivate } from './enroll.js';
 import { LOOPBACK, createGatewayApp, createGatewayServer } from './http.js';
-import { itemTools } from './items.js';
+import { itemTools } from './item-tools.js';
 import { styleHash } from './page.js';
 import { createPublicApp } from './public.js';
 
@@ -430,16 +430,6 @@ const githubFetch = async () =>
 
 before(async () => {
   public_listener = await createPublicApp(gateway, {
-    custom: [
-      {
-        name: 'household',
-        tools: itemTools,
-        legacyRegistry: 'household.json',
-        gateway: async () => ({
-          items: [{ id: 'home-1', title: 'Milk', status: 'open' }]
-        })
-      }
-    ],
     origin: ORIGIN,
     secret: randomBytes(32).toString('hex'),
     github_client_id: 'fixture-client',
@@ -652,8 +642,8 @@ async function authorize(
   const consentPage = await page.text();
   assert.match(
     consentPage,
-    resource === HOME
-      ? /household space/
+    resource.endsWith('/garden/mcp')
+      ? /garden space/
       : approve
         ? /Dibs spaces and tools/
         : /work space/
@@ -745,65 +735,19 @@ function callMcp(token, message, path = '/mcp') {
   });
 }
 
-test('binds owner consent and tokens to one space', async (t) => {
+test('retired item URLs have no discovery or bearer endpoint', async (t) => {
   mockGithubExchange(t);
-  const path = '/household/mcp';
-  const list = { method: 'tools/list' };
-  const discovery = '/.well-known/oauth-protected-resource' + path;
-  const challenge = await callMcp('invalid', list, path);
-  assert.equal(challenge.status, 401);
-  assert.equal(
-    challenge.headers.get('www-authenticate'),
-    `Bearer resource_metadata="${ORIGIN}${discovery}"`
-  );
-  assert.equal(
-    (await (await fetch(public_base + discovery)).json()).resource,
-    HOME
-  );
   const work = await (await exchange(await authorize())).json();
-  assert.equal((await callMcp(work.access_token, list, path)).status, 401);
-  const wrong = await exchange(await authorize(true, HOME));
-  assert.equal(wrong.status, 400);
-  const flow = await authorize(true, HOME);
-  const token = await exchange(flow, { resource: HOME });
-  assert.equal(token.status, 200, await token.clone().text());
-  const { access_token, refresh_token } = await token.json();
-  assert.equal((await callMcp(access_token, list)).status, 401);
-  const result = await (await callMcp(access_token, list, path)).json();
-  assert.deepEqual(
-    result.result.tools.map(
-      /** @param {{name:string}} tool */ (tool) => tool.name
-    ),
-    ['add_items', 'list_items', 'update_items', 'plan_meal', 'shopping_list']
+  const path = '/household/mcp';
+  assert.equal(
+    (await callMcp(work.access_token, { method: 'tools/list' }, path)).status,
+    404
   );
-  for (const name of ['list_items', 'show', 'update_items', 'done']) {
-    const reply = await (
-      await callMcp(
-        access_token,
-        {
-          method: 'tools/call',
-          params: {
-            name,
-            arguments: name === 'list_items' ? {} : { id: 'hub-1' }
-          }
-        },
-        path
-      )
-    ).json();
-    if (name === 'list_items')
-      assert.equal(reply.result.structuredContent.items[0].id, 'home-1');
-    else assert(reply.error || reply.result.isError);
-  }
-  const refresh = await fetch(public_base + '/auth/oauth2/token', {
-    method: 'POST',
-    body: new URLSearchParams({
-      grant_type: 'refresh_token',
-      client_id: flow.client_id,
-      refresh_token,
-      resource: RESOURCE
-    })
-  });
-  assert.equal(refresh.status, 400);
+  assert.equal(
+    (await fetch(public_base + '/.well-known/oauth-protected-resource' + path))
+      .status,
+    404
+  );
   const mixed = await fetch(
     public_base +
       '/auth/oauth2/authorize?resource=' +
@@ -934,8 +878,8 @@ function mockGithubExchange(t) {
   });
 }
 
-for (const mode of ['household', 'read', 'parallel', 'reconnect']) {
-  const unified = mode !== 'household';
+for (const mode of ['project', 'read', 'parallel', 'reconnect']) {
+  const unified = mode !== 'project';
   const parallel = mode === 'parallel';
   test(
     mode === 'reconnect'
@@ -944,9 +888,9 @@ for (const mode of ['household', 'read', 'parallel', 'reconnect']) {
         ? 'twenty agents share an approved connector with distinct work holders until revocation'
         : unified
           ? 'one Dibs approval scopes and revokes tools across spaces'
-          : 'private approval binds a single-use browser proof to the selected household tools',
+          : 'private approval binds a single-use browser proof to the selected project tools',
     async (t) => {
-      const resource = unified ? RESOURCE : HOME;
+      const resource = unified ? RESOURCE : ORIGIN + '/garden/mcp';
       const path = new URL(resource).pathname;
       const directory = await mkdtemp(join(tmpdir(), 'join-'));
       const admin = createGatewayApp();
@@ -959,6 +903,7 @@ for (const mode of ['household', 'read', 'parallel', 'reconnect']) {
         Date.now,
         {
           work: ['show', 'claim', 'heartbeat', 'comment', 'create'],
+          garden: ['show'],
           household: ['list_items', 'add_items']
         }
       );
@@ -969,9 +914,9 @@ for (const mode of ['household', 'read', 'parallel', 'reconnect']) {
           {
             name: 'household',
             tools: itemTools,
-            legacyRegistry: 'household.json',
             gateway
-          }
+          },
+          { name: 'garden', tools: ['show'], gateway }
         ],
         origin: ORIGIN,
         secret: randomBytes(32).toString('hex'),
@@ -1018,7 +963,9 @@ for (const mode of ['household', 'read', 'parallel', 'reconnect']) {
               .on('error', reject)
               .end(
                 method === 'POST'
-                  ? 'household=list_items&work=show' +
+                  ? (unified
+                      ? 'household=list_items&work=show'
+                      : 'garden=show') +
                       (parallel
                         ? '&work=claim&work=heartbeat&work=comment'
                         : '')
@@ -1081,10 +1028,37 @@ for (const mode of ['household', 'read', 'parallel', 'reconnect']) {
       }
       const token = await exchange(flow, { resource });
       assert.equal(token.status, 200, await token.clone().text());
-      const { access_token } = await token.json();
+      const { access_token, refresh_token } = await token.json();
       const list = { method: 'tools/list' };
       assert.equal(
-        (await callMcp(access_token, list, unified ? '/household/mcp' : '/mcp'))
+        (await callMcp(access_token, list, '/household/mcp')).status,
+        404
+      );
+      if (!unified) {
+        const discovery = '/.well-known/oauth-protected-resource' + path;
+        const challenge = await callMcp('invalid', list, path);
+        assert.equal(challenge.status, 401);
+        assert.equal(
+          challenge.headers.get('www-authenticate'),
+          `Bearer resource_metadata="${ORIGIN}${discovery}"`
+        );
+        assert.equal(
+          (await (await fetch(public_base + discovery)).json()).resource,
+          resource
+        );
+        const refresh = await fetch(public_base + '/auth/oauth2/token', {
+          method: 'POST',
+          body: new URLSearchParams({
+            grant_type: 'refresh_token',
+            client_id: flow.client_id,
+            refresh_token,
+            resource: RESOURCE
+          })
+        });
+        assert.equal(refresh.status, 400);
+      }
+      assert.equal(
+        (await callMcp(access_token, list, unified ? '/garden/mcp' : '/mcp'))
           .status,
         401
       );
@@ -1103,7 +1077,7 @@ for (const mode of ['household', 'read', 'parallel', 'reconnect']) {
               'household__list_items',
               'list_spaces'
             ]
-          : ['list_items']
+          : ['show']
       );
       const [grant] = oauth.grants.list();
       assert.deepEqual(grant.grants, {
@@ -1114,7 +1088,7 @@ for (const mode of ['household', 'read', 'parallel', 'reconnect']) {
                 : ['show']
             }
           : {}),
-        household: ['list_items']
+        ...(unified ? { household: ['list_items'] } : { garden: ['show'] })
       });
       const call = async (/** @type {string} */ name, args = {}) => {
         const reply = await callMcp(

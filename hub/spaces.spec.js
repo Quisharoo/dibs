@@ -38,7 +38,7 @@ test('space configuration rejects aliasing, invalid tools and reserved routes', 
     JSON.stringify({ port: 18201, tools: ['list'] })
   );
   await writeFile(join(dir, 'port.env'), 'PORT=18201');
-  const load = () => loadSpaces(root, root, true, true);
+  const load = () => loadSpaces(root, root, true);
   await assert.rejects(load, /Duplicate/);
   await metadata(dir, 'beads_hub', randomUUID());
   await assert.rejects(load);
@@ -58,16 +58,12 @@ test('space configuration rejects aliasing, invalid tools and reserved routes', 
   );
   const combined = (await load()).spaces;
   assert.deepEqual(
-    combined.map((s) => [s.name, !!s.legacyRegistry]),
-    [
-      ['work', false],
-      ['household', true],
-      ['garden', false]
-    ]
+    combined.map((s) => s.name),
+    ['work', 'household', 'garden']
   );
   assert.deepEqual(
-    (await loadSpaces(root, root, false, true)).spaces.map((s) => s.name),
-    ['work', 'garden']
+    (await loadSpaces(root, root, false)).spaces.map((s) => s.name),
+    ['work']
   );
   await writeFile(join(dir, 'port.env'), 'PORT=18131');
   await assert.rejects(load, /port mismatch/);

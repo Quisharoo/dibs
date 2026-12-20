@@ -17,7 +17,7 @@ import {
   ownerPage
 } from './enroll.js';
 import { LOOPBACK, createGatewayServer } from './http.js';
-import { mountItems, usesItems } from './items.js';
+import { usesItems } from './item-tools.js';
 import { PORTS } from './ports.js';
 import { inbox, startReminders } from './reminders.js';
 import { loadSpaces } from './spaces.js';
@@ -35,7 +35,6 @@ async function main() {
   const { spaces, project_id } = await loadSpaces(
     state,
     directory,
-    mode === 'automation' || process.env.BEADS_PUBLIC_HOUSEHOLD === '1',
     mode === 'automation'
   );
   const gateway = spaces[0].gateway;
@@ -50,9 +49,6 @@ async function main() {
       undefined,
       spaces
     );
-    for (const space of itemSpaces)
-      if (space.legacyRegistry)
-        mountItems(app, space.gateway, space.legacyRegistry, space.name);
     const taskSpaces = custom.filter((s) => !usesItems(s.tools));
     for (const space of taskSpaces)
       mountTasks(app, join(directory, 'automation.json'), space);

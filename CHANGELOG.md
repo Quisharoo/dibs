@@ -113,6 +113,11 @@ what counts as the public interface.
 
 ### Removed
 
+- The legacy `/household/mcp` and `/household/tools/*` endpoints. Reconnect
+  through [Dibs spaces](docs/chat.md#connect-a-workspace) and approve the
+  existing space. Old credentials cannot be reused on the shared endpoint. Named
+  project URLs and existing shared connections stay the same.
+
 - `ops/coach_otlp_archive.py` and its launchd template. It archived one app's
   trace store and now lives with that owner's machine config. Installs that ran
   it should point their launchd job at the new copy.
