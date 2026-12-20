@@ -327,11 +327,6 @@ human gates and close. A core change the gateway does not handle fails there,
 not on the hub. Run it locally on Linux with `scripts/contract/fetch.sh <dir>`
 and `scripts/contract/run.sh <dir>/core/bd <dir>/bd <dir>/dolt`.
 
-Before switching releases, disable any retired browser unit with
-`systemctl --user disable --now beads-hub-board.service`, remove its unit file
-from `~/.config/systemd/user`, run `systemctl --user daemon-reload` and remove
-its Serve route after verifying the destination. Retire its token.
-
 Stage a fresh 32-byte hex bearer on each client in
 `~/.config/beads-hub/<name>.gateway.token` (0600). In the hub's 0600 `cli.json`,
 use one entry per machine keyed by name, with `sha256` (digest of the bearer
@@ -342,12 +337,8 @@ the old credential during a live rotation. Optionally pin running legacy
 heartbeat workers with a `holders` map from issue ID to the existing full
 machine-qualified holder. Remove pins when leases end.
 
-Test the new credentials through 10443 before redirecting 10000 to the service
-socket. Reconnect and check every client, including active claims. Only then
-remove old client entries from `core-tokens`, drop previous digests and retire
-old client files. Never restore direct Serve access to core during rollback. Use
-a gateway-capable release. CLI writes get their actor or comment author from the
-machine token. When the credential names a session, every write acts as
+CLI writes get their actor or comment author from the machine token. When the
+credential names a session, every write acts as
 `<machine>/<agent>/<session hash>`, so concurrent sessions on one machine hold,
 renew, close and comment as themselves. An assignee may be the machine or the
 session. Metadata is descriptive, not proof of identity. Issue delete and sweep
@@ -489,17 +480,6 @@ history and issue counts. For production restore, pause as above, move the old
 database aside, put the verified `beads_hub` directory in its place and retain
 workspace metadata. Start services and check the project ID and queue before
 reopening ingress. Keep the displaced directory until verified.
-
-## Cutover
-
-Pick a quiet window and inventory open work. Stop legacy writers before
-archiving the old database and JSONL exports together. Verify the archive
-independently. Recreate agreed active issues in the fresh hub with their
-historical IDs in the notes, link in-flight PRs, then restore dependencies
-between the new IDs. Switch the claim workflow after the CLI and connectors pass
-smoke checks. Preserve installed Git hooks and local paths. Configure the hub in
-agent shells independently of legacy Beads maintenance and verify a normal
-commit and checkout in a disposable worktree before retiring it.
 
 ## Optional public CLI installation
 
@@ -1265,38 +1245,3 @@ command through the backup relay. Its first output field must be an ISO 8601
 timestamp with timezone. A marker older than 26 hours or an unreadable probe
 (including the 20-second timeout) keeps the same task active. Only a fresh
 successful sample, healthy disk and current marker together close it.
-
-## Repository switch
-
-1. Obtain owner approval. Land the compatible client first. Record the current
-   origin, release pin, deployed SHA and watch, policy and dispatch
-   configuration. Check for pending cloud-hook PRs and confirm the required
-   checks and GitHub App access.
-2. Pause dispatch and ops sync. Stop `beads-hub-autodeploy.timer` with
-   `systemctl --user stop` and wait for the service to finish. Rename the
-   existing GitHub repository to `Quisharoo/dibs`. Leave the old name free for
-   redirects.
-3. Keep the checkout at `~/code/beads-hub`. Set its origin to the new URL and
-   set `BEADS_RELEASE_ORIGIN` in `~/.config/beads-hub/deploy.env` to that exact
-   URL. Check `git remote get-url origin` and `git fetch origin main`. Add a
-   `~/code/dibs` symlink to that checkout only if the destination is free.
-4. Set `hub_repository` to `Quisharoo/dibs` in watch.json (or ops.json) and
-   update PR, review and workflow repository lists. Set `hub_slug` to `dibs` in
-   dispatch.json. Keep the old project label in policy.json and allow
-   `repo:dibs` as well. Existing tasks retain their labels. Leave deploy
-   references and generated cloud-hook branch and title conventions intact.
-5. In the first PR after the rename, change the README heading to `# Dibs` and
-   set both the GitHub description and the README summary to “One shared task
-   list for all your AI agents.” Remove the temporary Dibs subheading. The
-   shared standard checks both lines against live GitHub metadata.
-6. Confirm the old link redirects, required checks still run and both labels
-   route to the checkout. Resume the timers and workers. Verify the next
-   reviewed merge deploys unattended, the deployed marker equals origin/main and
-   ops reports no lag. Update links in dotfiles, onemore, ops-watch and
-   colmquish after verification.
-
-If verification fails, pause the same workers again. Keep the last working
-release serving. Rename the repository back if necessary, restore the saved
-origin, release pin and configuration together, and remove only the symlink
-created above. Fetch main, verify the release checks and restart the workers.
-Never bypass origin or signature verification to complete a rollback.

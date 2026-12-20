@@ -5,10 +5,11 @@ Status: Accepted 2026-12-14 (owner, beads-hub#69, onemore#3215)
 ## Decision
 
 - Anything only the owner can decide or do is a human gate on its bead.
-  `hub/inbox.js` sends each open gate through a decision channel. The first
-  channel, GitHub (`hub/inbox-github.js`), uses the Quisharoo Agents app to open
-  one issue per gate in the private `Quisharoo/inbox` repo. GitHub notifies the
-  named approvers assigned to the issue.
+  `hub/inbox.js` sends each open gate through a decision channel. Operators pick
+  channels in `channels.json`: GitHub, Telegram or Matrix (`hub/channels.js`).
+  The GitHub channel (`hub/inbox-github.js`) uses the Quisharoo Agents app to
+  open one issue per gate in the private `Quisharoo/inbox` repo. GitHub notifies
+  the named approvers assigned to the issue.
 - Each channel has one operator-configured list of individual accounts. Roles
   and issue assignment confer no authority. The core checks who closed the gate
   and whose replies count. It logs unauthorized closures and reopens the gate on
@@ -72,3 +73,5 @@ Status: Accepted 2026-12-14 (owner, beads-hub#69, onemore#3215)
 - 2026-12-18 (hub-8of83, inbox hub-ba8la) The owner accepted named approvers for
   teams. The original single recipient kept one person's queue simple. Teams
   keep one inbox and can share responsibility. Area routing is deferred.
+- 2026-12-20 (hub-4nchz) Recorded that Telegram and Matrix channels shipped
+  alongside GitHub, chosen in `channels.json`.
