@@ -1454,15 +1454,20 @@ def resume_wait(row, repos, apply):
 
 
 def report_items(failures, existing, conflicts, apply, complete):
+    """Record item failures in their own bead. Returns 1 when failures went
+    unrecorded, so the run counts as incomplete and the heartbeat stays off:
+    with neither alert path working, the owner must still hear of it."""
     if ITEM_ERRORS in conflicts:
-        return
+        if failures:
+            print(f"Multiple active records for {ITEM_ERRORS}; item failures unrecorded", file=sys.stderr)
+        return int(bool(failures))
     if failures:
         state = "failed"
         details = quoted("ops-sync", limit=1500, failures=" | ".join(sorted(failures)))
     elif complete and ITEM_ERRORS in existing:
         state, details = "recovered", "All items processed successfully."
     else:
-        return
+        return 0
     item = observation(ITEM_ERRORS, "Investigate ops-sync item failures", state,
                        "Check the ops-sync logs for the affected items.", details,
                        "A complete ops-sync pass processes every item successfully.")
@@ -1470,6 +1475,8 @@ def report_items(failures, existing, conflicts, apply, complete):
         reconcile(item, existing, apply)
     except Exception as error:
         print(f"Reporting ops-sync item failures: {error}", file=sys.stderr)
+        return 1
+    return 0
 
 
 def collect_sources(sources, existing, conflicts, apply, failures):
@@ -1595,7 +1602,7 @@ def main():
             errors += collect_sources([(f"{repo} late pushes", lambda: late_pushes(repo, existing, prs))],
                                       existing, conflicts, args.apply, failures)
         errors += landing_pass(args.apply)
-        report_items(failures, existing, conflicts, args.apply, complete=not errors)
+        errors += report_items(failures, existing, conflicts, args.apply, complete=not errors)
         return finish(errors, args.apply)
 
 

@@ -1388,6 +1388,31 @@ class Heartbeat(unittest.TestCase):
             self.assertFalse(sync.main())
             self.assertEqual(len(hub.matching("bdh", "close", "hub-error")), 1)
 
+    def test_unrecorded_item_failures_suppress_the_heartbeat(self):
+        """With hub writes refused, neither the item bead nor the incident is
+        recorded, so the heartbeat must stay off for the owner to hear of it."""
+        hub = Hub()
+        hub.reply("bdh", "list", value=lambda: list(hub.beads.values()))
+        hub.reply("bdh", "create", value=RuntimeError("write permission denied"))
+        bad = sync.observation("github:o/r:bad", "Bad", "failed", "", "", "")
+        with tempfile.TemporaryDirectory() as root, patch.dict(sync.os.environ, OPS_SYNC_LOCK=root + "/lock"), \
+                patch("sys.argv", ["sync", "--apply"]), patch("urllib.request.urlopen") as ping, \
+                patch.multiple(sync, CONFIG=Path(root), load_config=lambda: {}, configure=lambda config: None,
+                               HEARTBEAT_URL=self.URL, command=hub, PR_REPOS=[], REVIEWED_REPOS=[], WORKFLOWS=[],
+                               host_health=lambda *_: [], hub_deploy_lag=lambda *_: [], betterstack=lambda _: [],
+                               testflight=lambda _: [], xcode_cloud=lambda _: [], sentry=lambda _: [bad]):
+            self.assertTrue(sync.main())
+            ping.assert_not_called()
+            self.assertTrue(any(call[2:3] == ("Investigate ops-sync item failures",)
+                                for call in hub.matching("bdh", "create")))
+            # Two active item-failure beads: there is no one record to write to.
+            hub.reply("bdh", "create", value=[{"id": "hub-new"}])
+            hub.beads.update({name: dict(id=name, external_ref=sync.ITEM_ERRORS, status="open",
+                                         created_at="2026-01-01T00:00:00Z", revision=1)
+                              for name in ("hub-one", "hub-two")})
+            self.assertTrue(sync.main())
+            ping.assert_not_called()
+
     URL = "https://heartbeat.example/ops-sync"
 
     def finish(self, errors, apply, url=URL, ping=None):
