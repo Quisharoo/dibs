@@ -360,6 +360,53 @@ test('a registered passkey signs the owner in', async (t) => {
   );
 });
 
+test('sign out all devices invalidates both kinds of owner session', async (t) => {
+  const { port, base, post, keySession, register, loginChallenge } =
+    await hub(t);
+  const passkey = authenticator();
+  assert.equal((await register(passkey)).status, 200);
+  /** @param {number} counter */
+  async function login(counter) {
+    const reply = await post(
+      '/admin/login/passkey',
+      assertWith(passkey, await loginChallenge(), { counter })
+    );
+    assert.equal(reply.status, 200);
+    return { Cookie: (reply.headers['set-cookie'] ?? [''])[0].split(';')[0] };
+  }
+  const session = await login(1);
+  /** @param {Record<string,string>} headers */
+  const admin = (headers) =>
+    call({ port }, '/admin', { headers: { ...base, ...headers } });
+  /** @param {Record<string,string>} headers */
+  const logout = (headers) =>
+    call({ port }, '/admin', {
+      method: 'POST',
+      headers: {
+        ...base,
+        'Content-Type': 'application/x-www-form-urlencoded',
+        ...headers
+      },
+      body: 'action=sign-out-all'
+    });
+  assert.equal((await logout({})).status, 403);
+  assert.equal(
+    (await logout({ ...session, Origin: 'https://other.invalid' })).status,
+    403
+  );
+  assert.match((await admin(session)).body, /Sign out all devices/);
+  assert.equal((await admin(keySession)).status, 200);
+  const reply = await logout(session);
+  assert.equal(reply.status, 303);
+  assert.equal(reply.headers.location, '/admin/login');
+  assert.match((reply.headers['set-cookie'] ?? [''])[0], /Max-Age=0/);
+  for (const old of [keySession, session]) {
+    assert.equal((await admin(old)).status, 303);
+    assert.equal((await logout(old)).status, 403);
+  }
+  assert.equal((await admin(await login(2))).status, 200);
+});
+
 test('passkey sign-in refuses bad assertions', async (t) => {
   const { clock, post, register, loginChallenge, refused } = await hub(t);
   const passkey = authenticator();

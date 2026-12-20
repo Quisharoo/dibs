@@ -43,6 +43,15 @@ test('resolveWithCore resolves gates directly against local core without spawnin
     );
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     calls.push({ method, path, body });
+    // The core's fence: replacing notes someone left is refused.
+    const target = /** @type {{notes?: string}|undefined} */ (
+      issues[path.slice('/issues/'.length)]
+    );
+    if (method === 'PATCH' && body?.patch?.notes && target?.notes)
+      return Response.json(
+        { code: 'notes_overwrite_refused' },
+        { status: 409 }
+      );
     if (method === 'GET') {
       const id = path.slice('/issues/'.length).split('?')[0];
       const row = issues[id];
@@ -68,7 +77,7 @@ test('resolveWithCore resolves gates directly against local core without spawnin
         actor: 'inbox',
         patch: {
           add_labels: ['dispatch'],
-          notes: 'prior note\nInbox hub-g1: Owner chose: Proceed'
+          append_notes: 'Inbox hub-g1: Owner chose: Proceed'
         }
       }
     },
@@ -78,7 +87,7 @@ test('resolveWithCore resolves gates directly against local core without spawnin
       body: {
         actor: 'inbox',
         patch: {
-          notes:
+          append_notes:
             'Inbox hub-g1: Closed 2026-12-19T11:00:00Z. Check https://example.test/1'
         }
       }
