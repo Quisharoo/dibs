@@ -5,6 +5,7 @@ import {
   randomBytes,
   timingSafeEqual
 } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { lstat, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -29,6 +30,7 @@ import {
   createGatewayApp,
   createGatewayServer
 } from './http.js';
+import { installerProof } from './installer-proof.js';
 import { html, layout, styleHash } from './page.js';
 import { passkeyScript, passkeyScriptHash, passkeys } from './passkey.js';
 import { people, signIns } from './people.js';
@@ -654,7 +656,21 @@ export function enrollment(
       .type('text/markdown')
       .send(await renderJoin(host, parsed.private_ca === true));
   });
+  const proofFile = new URL('../installer-proof.json', import.meta.url);
+  const proof = existsSync(proofFile) ? installerProof(proofFile) : null;
   app.get(['/install', '/install/v2'], async (req, res) => {
+    const nonce = req.query.nonce;
+    if (req.path === '/install/v2' && nonce !== undefined) {
+      if (!proof) return res.sendStatus(503);
+      if (typeof nonce !== 'string' || !/^[a-f0-9]{64}$/.test(nonce))
+        return res.sendStatus(400);
+      const installer = await renderInstaller(undefined, mode);
+      if (createHash('sha256').update(installer).digest('hex') !== proof.digest)
+        return res.sendStatus(503);
+      return res
+        .set('Cache-Control', 'no-store')
+        .json({ installer, ...proof.answer(nonce) });
+    }
     res
       .type('text')
       .send(
