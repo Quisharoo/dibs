@@ -4,6 +4,8 @@ A shared to-do list for you and your AI agents.
 
 An agent calls dibs on a task before it starts, so no two agents do the same work.
 
+**Is everything you use on one machine?** Use [Beads](https://github.com/gastownhall/beads) on its own. Dibs is for when something outside that machine needs the list: a chat app, your phone, a second computer or a cloud agent.
+
 **There's no task board to open.** You and your agents read and change the list from chat apps and the `dibs` command. The hub's one web page is the owner page, where you approve agents, answer decisions, check reminders and see who holds which task. Teams and households can [give each approver a separate sign-in](docs/beads-hub.md#named-approvers) and require two people to agree on connections and inbox decisions.
 
 **Already have a Dibs hub?** [Connect this workspace once](docs/chat.md#connect-a-workspace), then ask your agent which Dibs spaces it can use. Pairing a shell instead? [Find or join your hub](docs/quickstart.md).
