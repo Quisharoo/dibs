@@ -343,12 +343,21 @@ export function askOf(description) {
   return (reason ? reason[1] : text).trim() || 'A decision is waiting.';
 }
 
+const noticeAfter = 3;
+const entry = z.object({
+  channel: z.string(),
+  ref: z.string().nullable(), // null while posting is failing
+  failures: z.number().int().positive().optional()
+});
 const state = z.record(
   z.string(),
-  z.union([
-    z.number().transform((n) => ({ channel: 'github', ref: String(n) })),
-    z.object({ channel: z.string(), ref: z.string() })
-  ])
+  z.preprocess(
+    (value) =>
+      typeof value === 'number'
+        ? { channel: 'github', ref: String(value) }
+        : value,
+    entry
+  )
 );
 
 /**
@@ -441,31 +450,61 @@ export async function syncInbox({
   let answered = 0;
   const [route] = channels;
   if (!route) throw new Error('No decision channel is configured');
-  for (const gate of open.filter((g) => !(g.id in posted))) {
-    const ask = asks.get(gate.id);
-    // Keep pre-upgrade gates readable until their owners answer them.
-    const ref = await route.open(
-      gate.id,
-      ask,
-      ask ? '' : askOf(gate.description)
-    );
-    posted[gate.id] = { channel: route.name, ref };
+  /** @type {unknown[]} */
+  const errors = [];
+  /**
+   * @param {string} id
+   * @param {unknown} error
+   */
+  const failed = async (id, error) => {
+    errors.push(error);
+    const line = (error instanceof Error ? error.message : String(error)).split(
+      /[\r\n]/
+    )[0];
+    const message = `inbox ${id}: ${line}`;
+    console.error(message);
+    const item = posted[id];
+    item.failures = (item.failures ?? 0) + 1;
+    if (item.failures === noticeAfter) {
+      const channel = byName.get(item.channel);
+      const target = channel?.notify ? channel : channels.find((c) => c.notify);
+      try {
+        await target?.notify?.(message);
+      } catch (cause) {
+        console.error('inbox %s: notice failed', id, cause);
+        item.failures--; // retry the notice on the next failure
+      }
+    }
+    await save();
+  };
+  for (const gate of open) {
+    const { id } = gate;
+    if (posted[id]?.ref != null) continue;
+    const ask = asks.get(id);
+    const item = (posted[id] ??= { channel: route.name, ref: null });
+    item.channel = route.name;
+    try {
+      item.ref = await route.open(id, ask, ask ? '' : askOf(gate.description));
+    } catch (error) {
+      await failed(id, error);
+      continue;
+    }
     opened++;
     await save();
   }
   const openIds = new Set(open.map((gate) => gate.id));
-  for (const [id, { channel: name, ref }] of Object.entries(posted)) {
-    const channel = byName.get(name);
-    if (!channel) {
-      console.error('inbox %s: channel %s is not configured', id, name);
-      continue;
-    }
+  /**
+   * @param {string} id
+   * @param {DecisionChannel} channel
+   * @param {string} ref
+   */
+  const settled = async (id, channel, ref) => {
     if (!openIds.has(id)) {
       // Answered elsewhere: retire it so the channel only holds real asks.
       await channel.retire(ref);
     } else {
       const reading = await channel.read(ref);
-      if (!reading.closed) continue;
+      if (!reading.closed) return false;
       if (!channel.approvers.allows(reading.by)) {
         console.error(
           'inbox %s closed by %s, not an approver: reopened',
@@ -473,7 +512,7 @@ export async function syncInbox({
           reading.by ?? 'unknown'
         );
         await channel.reopen(ref);
-        continue;
+        return false;
       }
       const { answer, outcome } = answerOf(
         asks.get(id),
@@ -489,8 +528,28 @@ export async function syncInbox({
       );
       answered++;
     }
-    delete posted[id];
+    return true;
+  };
+  for (const [id, item] of Object.entries(posted)) {
+    if (item.ref === null && openIds.has(id)) continue;
+    let done = true;
+    try {
+      if (item.ref !== null) {
+        const channel = byName.get(item.channel);
+        if (!channel)
+          throw new Error(`channel ${item.channel} is not configured`);
+        done = await settled(id, channel, item.ref);
+      }
+    } catch (error) {
+      await failed(id, error);
+      continue;
+    }
+    if (done) delete posted[id];
+    else if (item.failures) delete item.failures;
+    else continue;
     await save();
   }
+  if (errors.length)
+    throw new AggregateError(errors, `${errors.length} inbox gate(s) failed`);
   return [opened, answered];
 }
