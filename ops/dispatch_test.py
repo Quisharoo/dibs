@@ -328,6 +328,16 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
             self.assertEqual(args[:3], ("bdh", "update", "hub-43"))
             self.assertEqual(json.loads(args[args.index("--metadata") + 1])["dispatch_run"], "456")
 
+    def test_an_agent_behaviour_check_goes_to_an_agent_not_the_owner(self):
+        # hub-wzwvn: a worker asked the owner to test how a fresh agent reads a bare task id.
+        self.assertIn('"needs":"agent"', d.brief(task(), "org/app", "abc"))
+        hub = Hub()
+        with hub.dispatch(d):
+            d.finish(task(), "org/app", Path("."), "abc",
+                     dict(action="blocked", needs="agent", summary="needs a fresh agent's first tool call"))
+        self.assertEqual(hub.matching("bdh", "gate"), [])
+        self.assertIn("needs:agent", hub.calls[-1])
+
     def test_scope_violation_creates_one_linked_recovery(self):
         hub = Hub()
         with hub.dispatch(d):

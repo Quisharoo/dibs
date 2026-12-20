@@ -197,7 +197,10 @@ not_reproduced (valid negative bug check), blocked (including host work), or gat
 For gate include "gate" with kind task, what, when_where, steps (list), done_when, or kind decision
 with authority (money, permission, voice, taste, irreversible_risk), question, why, you_do (steps
 or "nothing, just decide"), options (list of label and outcome with exactly one recommended:true).
-For missing technical access use blocked with "needs":"host", "metrics" or "media".
+For missing technical access use blocked with "needs":"host", "metrics" or "media". For a check
+of how agents behave (a fresh agent, another model or a connector) use blocked with
+"needs":"agent": another agent runs it. A gate is only for what the owner alone can do or decide:
+money, permission, voice, taste or irreversible risk.
 Only escalate owner actions. Keep technical evidence in details (list).
 For publish set "merge_only":true ONLY if merge itself completes all acceptance criteria;
 otherwise the supervisor resumes verification after merge. For verified follow-up use
@@ -780,7 +783,7 @@ def finish(row, repo, root, sha, report, workflow=None):
         abort_merge(root)
     if action != "publish" and action != "blocked" and changes(root):
         return recover(row, "Unpublished changes: " + note)
-    if action == "blocked" and report.get("needs") in ("host", "metrics", "media"):
+    if action == "blocked" and report.get("needs") in ("host", "metrics", "media", "agent"):
         # Route the original task once. The publisher preserves any dirty tree.
         return call("bdh", "update", ident, "--add-label", "ops", "--add-label",
                     "needs:" + report["needs"], "--append-notes", note)
