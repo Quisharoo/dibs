@@ -3,5 +3,6 @@ build (22.x)
 build (24.x)
 compose (amd64)
 compose (arm64)
+proxy
 any source: codex-review
 require: up to date
