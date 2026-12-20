@@ -58,7 +58,12 @@ start_local`,
       f.state,
       f.bin
     ],
-    { encoding: 'utf8', env: { ...process.env, ...env } }
+    {
+      encoding: 'utf8',
+      // The fixtures live in the system temp directory, which the launcher
+      // refuses for real use.
+      env: { ...process.env, DIBS_LOCAL_TMP_OK: '1', ...env }
+    }
   );
   return { ...result, seconds: (Date.now() - began) / 1000 };
 }
@@ -224,4 +229,32 @@ test('the launcher refuses root before starting anything, saying why', (t) => {
   assert.equal(run.status, 1);
   assert.match(run.stderr, /regular user, not root/);
   assert.doesNotMatch(run.stdout, /Local hub:/);
+});
+
+test('the launcher refuses a state directory under /tmp before starting anything, saying what to use', (t) => {
+  const f = fixture(t, 'exit 1');
+  const state = mkdtempSync('/tmp/local-state-');
+  t.after(() => rmSync(state, { recursive: true, force: true }));
+  const run = start({ ...f, state }, { DIBS_LOCAL_TMP_OK: '' });
+  assert.equal(run.status, 1);
+  assert.match(run.stderr, /under a temporary directory, and Beads refuses/);
+  assert.match(run.stderr, /\$HOME\/dibs-state/);
+  assert.doesNotMatch(run.stdout, /Local hub:/);
+});
+
+test("a failed step leads with the log's Error lines, not the usage text after them", (t) => {
+  const usage = Array.from({ length: 30 }, (_, i) => `  usage line ${i}`).join(
+    '\\n'
+  );
+  const f = fixture(
+    t,
+    `echo "Error: BEADS_DIR points to unsafe location: x" >&2; printf '${usage}\\n' >&2; exit 3`
+  );
+  const run = start(f, { DIBS_START_TIMEOUT: '60' });
+  assert.notEqual(run.status, 0);
+  assert.match(
+    run.stderr,
+    /Errors in .*dolt\.log:\n {2}Error: BEADS_DIR points to unsafe location/
+  );
+  assert.doesNotMatch(run.stderr, /usage line 29/);
 });

@@ -124,9 +124,14 @@ run tokens
 
 step 'Step 4: owner-key enrollment'
 block owner-key docs/core-setup.md '## Steps' sh owner_key_sha256
-# The block prints the key for the owner's password manager; keep it off the log.
-key=$(cd "$config" && run owner-key)
-[[ $key =~ ^[0-9a-f]{64}$ ]] || fail 'the owner-key block did not print a key'
+# The block writes the key to a private file and must print nothing, so an
+# agent running setup never sees it; keep the key off the log too.
+printed=$(cd "$config" && run owner-key)
+[[ -z $printed ]] || fail 'the owner-key block printed output; it must only write the owner-key file'
+key=$(cat "$config/owner-key")
+[[ $key =~ ^[0-9a-f]{64}$ ]] || fail 'the owner-key block did not write a key to owner-key'
+[[ $(stat -c %a "$config/owner-key" 2>/dev/null || stat -f %Lp "$config/owner-key") == 600 ]] ||
+  fail 'owner-key is not private (0600)'
 [[ -z ${GITHUB_ACTIONS:-} ]] || echo "::add-mask::$key"
 block enroll-files docs/core-setup.md '## Steps' sh cloud-hook-repos
 (cd "$config" && run enroll-files)
