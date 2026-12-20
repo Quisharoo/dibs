@@ -103,26 +103,29 @@ changing your checkout. Skip setup if you only use the CLI or your project
 already tracks the agent hooks.
 
 To add hooks to a project, run `dibs setup` once. It adds hub guidance to
-`AGENTS.md` and installs Claude Code and Codex session-start and compaction
-hooks, once each. Review the files before committing, then restart the agent (in
-Codex, trust the hooks with `/hooks`). Never run plain `bd setup` there:
-upstream hooks route agents to the checkout's local `.beads` database. Put
-Node.js, Python 3 and `$HOME/.local/bin` on the agent's PATH.
+`AGENTS.md` and `CLAUDE.md`, and installs Claude Code hooks (`.claude/`) and
+Codex hooks (`.codex/hooks.json`) once each: session start, compaction and a
+guard against `git stash` in shared checkouts. Review the files before
+committing, then restart the agent (in Codex, trust the hooks with `/hooks`).
+Never run plain `bd setup` there: upstream hooks route agents to the checkout's
+local `.beads` database. Put Node.js, Python 3 and `$HOME/.local/bin` on the
+agent's PATH.
 
 Before filing work, run `dibs conventions` for the labels and priorities this
 hub's owner expects. Use `dibs create --silent` to print only the new ID.
 
 `dibs health` reads one ready item and reports access, versions and metrics. It
 prints how long each step took, and `wrapper=stale` with the update command when
-this `dibs` is older than the hub. Use `dibs self-check --verbose` for all
-scopes.
+this `dibs` doesn't match the hub's version. Use `dibs self-check --verbose` for
+all scopes.
 
 Separate projects live in hub spaces, not in the work queue. `dibs health` lists
 them as `spaces=garden:yes,shop:no`. Run any native command in a space with
 `dibs --space garden <command>`, for example `dibs --space garden ready` or
 `dibs --space garden create "Prune roses"`. For a space marked `no`, ask the
 owner to run `hub/grant-space.sh <machine> <space>` on the hub. `health`,
-`conventions`, `setup` and updates are for the work queue only.
+`doctor`, `self-check`, `conventions`, `setup`, `unclaim`, agent hooks and
+updates are for the work queue only.
 
 ### Import open GitHub issues
 
@@ -191,8 +194,18 @@ dependency can still have open status. Use
 PR, a run, a source observation or recovery. Use `--json` for scripts. Filters,
 claims and JSON output use the native CLI.
 
-Your hub may refuse a new issue without a done-when. Pass
-`--acceptance "<done when>"` on every `dibs create`; the refusal names the fix.
+The hub checks every write against its owner's rules, and each refusal names the
+rule and the fix. Run `dibs conventions` first. Common rules:
+
+- **Acceptance:** pass `--acceptance "<done when>"` on every `dibs create`.
+- **Project label:** when the owner lists projects, every new issue needs
+  exactly one `repo:<name>` or `personal` label, for example
+  `dibs create "Fix login" -l app,repo:myapp --acceptance "..."`.
+- **Human gates:** a gate for the owner needs a complete question. Build it with
+  flags, for example
+  `dibs gate create --blocks <id> --authority taste --question "Ship it?" --why "..." --option "Ship=..." --option "Wait=..."`.
+  `dibs gate create --help` lists the decision and task forms. `dibs wait <id>`
+  blocks until a gate or bead closes.
 
 ## Groom a shared backlog
 
@@ -230,9 +243,9 @@ unreadable plan.
 
 ## Private network install
 
-Set `BEADS_HUB_SSH_TARGET` and `BEADS_HUB_HOST`, then run
-`scripts/connect-machine.sh <name>` and `dibs ready`. The wrapper pins the
-project and uses the machine's gateway token. Claim a specific issue with
+With ssh and openssl installed, set `BEADS_HUB_SSH_TARGET` and `BEADS_HUB_HOST`,
+then run `scripts/connect-machine.sh <name>` and `dibs ready`. The wrapper pins
+the project and uses the machine's gateway token. Claim a specific issue with
 `dibs update <id> --claim`, record decisions and PR links with
 `dibs comments add <id> "<note>"`, and close with
 `dibs close <id> --reason "<outcome>"`. Use `npm run hub:status` for the queue
@@ -267,7 +280,7 @@ registry key supplies the actor and owner.
 
 ## Helpers
 
-`connect-machine.sh` also installs two helpers:
+Every install adds `beads-task-hook`, and `dibs` handles merge-only acceptance:
 
 - `beads-task-hook start` claims the task in `BEADS_TASK` when a session starts,
   for example `BEADS_TASK=hub-abc codex "<prompt>"`. Register it as a
