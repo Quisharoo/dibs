@@ -302,7 +302,6 @@ test('a tampered macOS core is never run or installed', (t) => {
   );
   const result = f.run();
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /Checksum mismatch/);
   assert.ok(!existsSync(join(f.dir, 'ran')));
   assert.ok(!existsSync(join(f.out, 'core/bd')));
 });
@@ -354,9 +353,11 @@ test('without sha256sum, shasum verifies the same pins', (t) => {
     'cp',
     'cut',
     'dirname',
+    'env',
     'grep',
     'gzip',
     'head',
+    'install',
     'mkdir',
     'mktemp',
     'mv',
@@ -385,7 +386,11 @@ test('without sha256sum, shasum verifies the same pins', (t) => {
   writeFileSync(join(f.assets, 'bd-darwin-arm64'), '#!/bin/sh\necho evil\n');
   const tampered = spawnSync('/bin/bash', args, { encoding: 'utf8', env });
   assert.notEqual(tampered.status, 0);
-  assert.match(tampered.stderr, /Checksum mismatch/);
+  assert.equal(
+    readFileSync(join(f.out, 'core/bd'), 'utf8'),
+    '#!/bin/sh\necho tampered\n',
+    'the refused download replaced nothing'
+  );
 });
 
 test('an unsupported system stops before npm or downloads and points to Docker', (t) => {

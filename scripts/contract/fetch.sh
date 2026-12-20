@@ -42,7 +42,7 @@ trap 'rm -rf -- "$stage"' EXIT
 # and print the same lines, so hub/prepare-core.sh runs unchanged on the shim.
 if ! command -v sha256sum >/dev/null && command -v shasum >/dev/null; then
   mkdir "$stage/shim"
-  printf '#!/bin/sh\nexec shasum -a 256 "$@"\n' > "$stage/shim/sha256sum"
+  printf '#!/bin/sh\nexec %q -a 256 "$@"\n' "$(command -v shasum)" > "$stage/shim/sha256sum"
   chmod 755 "$stage/shim/sha256sum"
   PATH=$stage/shim:$PATH
 fi
@@ -59,43 +59,11 @@ pin_problem() {
     echo "invalid or stale for this checkout's hub/prepare-core.sh"
 }
 
-# hub/prepare-core.sh installs pinned cores for Linux hubs only, and its own
-# text is part of every pin's release tag. The macOS trial therefore applies
-# the same rules here: an https GitHub release asset for this checkout's
-# inputs, verified before it runs, and the hub build's version.
-# Usage: pinned_darwin_core <release dir>  -> <release dir>/core/bd
-pinned_darwin_core() {
-  local sha url inputs candidate=$stage/bd-core.pinned
-  read -r sha url < "$pin" || true
-  inputs=$(bash "$repo/hub/prepare-core.sh" --inputs)
-  [[ $sha =~ ^[0-9a-f]{64}$ && $url =~ ^https://github[.]com/[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+/releases/download/core-$inputs/bd-darwin-$arch$ ]] || {
-    echo 'Invalid or stale core pin. Rebuild the release or set DIBS_CORE_MODE=source.' >&2
-    exit 1
-  }
-  curl -qfsSL --proto '=https' --retry 3 --max-time 180 "$url" -o "$candidate"
-  check "$sha" "$candidate" || {
-    echo "Checksum mismatch for $url. Retry; never replace the pinned digest." >&2
-    exit 1
-  }
-  chmod 755 "$candidate"
-  [[ $("$candidate" --version) == 'bd version 1.4.0 (hub)' ]] || {
-    echo 'Unexpected hub core version' >&2
-    exit 1
-  }
-  mkdir "$1/core"
-  mv -f -- "$candidate" "$1/core/bd"
-}
-
 # Builds or downloads the core in the stage, then renames it into place.
-# Usage: prepare_core <DIBS_CORE_MODE for this run>
 prepare_core() {
   echo "Preparing core ($os $arch)" >&2
   mkdir "$stage/release"
-  if [[ $os == darwin && $1 == auto && -f $pin ]]; then
-    pinned_darwin_core "$stage/release"
-  else
-    DIBS_CORE_MODE=$1 bash "$repo/hub/prepare-core.sh" "$stage/release" "$stage"
-  fi
+  "$@" bash "$repo/hub/prepare-core.sh" "$stage/release" "$stage"
   mv -f -- "$stage/release/core/bd" "$out/core/bd"
 }
 
@@ -120,24 +88,19 @@ EOF
   if [[ -n $problem || ($mode == --auto && ${DIBS_CORE_MODE:-auto} == source) ]] ||
     ! pinned_core_present; then
     # --prebuilt ignores DIBS_CORE_MODE so it never falls back to a source build.
-    if [[ $mode == --prebuilt ]]; then prepare_core auto; else prepare_core "${DIBS_CORE_MODE:-auto}"; fi
+    if [[ $mode == --prebuilt ]]; then prepare_core env DIBS_CORE_MODE=auto; else prepare_core env; fi
   fi
 else
-  [[ -x $out/core/bd ]] || prepare_core source
+  [[ -x $out/core/bd ]] || prepare_core env DIBS_CORE_MODE=source
 
   # Exercise the shipped asset on every contract run, even on a source cache hit.
   if [[ -f $pin && ${DIBS_CORE_MODE:-auto} != source ]]; then
     # Only the install prerequisites are visible, even on a runner with Go.
-    mkdir "$stage/installed"
-    if [[ $os == darwin ]]; then
-      pinned_darwin_core "$stage/installed"
-    else
-      mkdir "$stage/tools"
-      for tool in bash dirname uname sha256sum curl chmod mkdir install; do
-        ln -s "$(command -v "$tool")" "$stage/tools/$tool"
-      done
-      PATH="$stage/tools" bash "$repo/hub/prepare-core.sh" "$stage/installed" "$stage"
-    fi
+    mkdir "$stage/installed" "$stage/tools"
+    for tool in bash dirname uname sha256sum curl chmod mkdir install; do
+      ln -s "$(command -v "$tool")" "$stage/tools/$tool"
+    done
+    PATH="$stage/tools" bash "$repo/hub/prepare-core.sh" "$stage/installed" "$stage"
     cmp "$out/core/bd" "$stage/installed/core/bd"
   fi
 fi
