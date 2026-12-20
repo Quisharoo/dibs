@@ -622,3 +622,58 @@ test('a failed lease renewal leaves the comment result intact (hub-yse68)', asyn
     { id: 'hub-x' }
   );
 });
+
+test('a refused close names its cause, and an over-long reason is caught first (hub-tac11)', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'refused-'));
+  let posts = 0;
+  const server = createServer(async (request, response) => {
+    request.resume();
+    await once(request, 'end');
+    response.setHeader('content-type', 'application/json');
+    if (request.method === 'GET') {
+      response.end('{"id":"hub-c1","status":"open","revision":"7"}');
+      return;
+    }
+    posts++;
+    response.statusCode = posts === 1 ? 400 : 500;
+    response.end(
+      JSON.stringify({
+        code: posts === 1 ? 'invalid_argument' : 'internal',
+        detail:
+          posts === 1 ? 'the issue\n is a template' : 'dolt: secret dsn here'
+      })
+    );
+  }).listen(0, '127.0.0.1');
+  t.after(async () => {
+    server.close();
+    await rm(directory, { force: true, recursive: true });
+  });
+  await once(server, 'listening');
+  const address = server.address();
+  assert(address && typeof address === 'object');
+  await writeFile(join(directory, 'token'), 'internal');
+  const gateway = createGateway(
+    join(directory, 'token'),
+    'workspace',
+    address.port
+  );
+  await assert.rejects(
+    invokeTool(gateway, 'close', 'pro', {
+      id: 'hub-c1',
+      reason: 'x'.repeat(256)
+    }),
+    /at most 255 characters/
+  );
+  assert.equal(posts, 0, 'nothing was sent for an over-long reason');
+  await assert.rejects(
+    invokeTool(gateway, 'close', 'pro', { id: 'hub-c1', reason: 'done' }),
+    (error) =>
+      error instanceof ToolError &&
+      error.message === 'Beads returned HTTP 400: the issue is a template'
+  );
+  await assert.rejects(
+    invokeTool(gateway, 'close', 'pro', { id: 'hub-c1', reason: 'done' }),
+    (error) =>
+      error instanceof ToolError && error.message === 'Beads returned HTTP 500'
+  );
+});

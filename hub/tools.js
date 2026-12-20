@@ -29,6 +29,13 @@ export const TASK_INSTRUCTIONS = 'Dibs is a shared task list. ' + BARE_ID;
 const LIMIT = z.number().int().min(1).max(100).default(25);
 const TITLE = z.string().min(1).max(255);
 const DESCRIPTION = z.string().max(16000);
+// Core stores a close reason in at most 255 characters.
+const REASON = z
+  .string()
+  .max(
+    255,
+    'A close reason holds at most 255 characters. Put detail in a comment.'
+  );
 const PRIORITY = z.number().int().min(0).max(4);
 // Labels are free-form here. policy.json may require one project label on
 // every create, so every create interface must carry labels.
@@ -154,8 +161,20 @@ export function createGateway(tokenFile, project_id, port, policyFile) {
       result.status
     );
     if (!result.ok) {
+      // A refused write names its cause, so the agent can fix the call
+      // instead of retrying it blind (hub-tac11). Core's detail for a 4xx
+      // describes the request; a 5xx stays opaque.
+      let detail = '';
+      if (result.status >= 400 && result.status < 500)
+        try {
+          const body = await result.json();
+          if (body && typeof body.detail === 'string')
+            detail = ': ' + body.detail.replace(/\s+/g, ' ').slice(0, 300);
+        } catch {
+          // No JSON body: keep the status alone.
+        }
       throw new ToolError(
-        `Beads returned HTTP ${result.status}`,
+        `Beads returned HTTP ${result.status}${detail}`,
         result.status
       );
     }
@@ -400,7 +419,7 @@ const TOOLS = Object.freeze({
   ),
   close: tool(
     'Close an issue with an optional reason.',
-    { id: ID, reason: DESCRIPTION.default('') },
+    { id: ID, reason: REASON.default('') },
     ({ id, reason }, actor) => ({
       method: 'POST',
       path: `/issues/${id}:close`,
@@ -673,7 +692,12 @@ export async function registerTools(
         const text =
           error instanceof ToolError
             ? error.message
-            : 'Invalid tool arguments or Beads response.';
+            : error instanceof z.ZodError
+              ? 'Invalid tool arguments: ' +
+                error.issues
+                  .map((i) => `${i.path.join('.') || 'input'}: ${i.message}`)
+                  .join('; ')
+              : 'Invalid tool arguments or Beads response.';
         return { isError: true, content: [{ type: 'text', text }] };
       }
     }

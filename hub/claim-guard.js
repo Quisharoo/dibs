@@ -49,6 +49,21 @@ export async function guardClaim(path, body, read) {
       row.assignee !== body.actor
     )
       throw new ClaimConflict();
+    // Reopening one's own claim gives it up. Without the holder cleared in
+    // the same write, the task is open with no lease yet still assigned, so
+    // no other session can claim or close it (hub-dk0c3).
+    const patch = /** @type {Record<string, unknown> | undefined} */ (
+      edit.patch && typeof edit.patch === 'object' ? edit.patch : undefined
+    );
+    if (
+      !close &&
+      patch?.status === 'open' &&
+      !('assignee' in patch) &&
+      row.status === 'in_progress' &&
+      row.assignee &&
+      row.assignee === body.actor
+    )
+      patch.assignee = '';
     if (!close) edit.expected_assignee ??= row.assignee ?? '';
     edit.expected_version ??= row.revision;
   }
