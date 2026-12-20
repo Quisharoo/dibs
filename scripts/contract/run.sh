@@ -132,6 +132,26 @@ check 'released bead is open without owner or lease' jq -e \
   '.[0] | .status == "open" and (.assignee // "") == "" and .lease_expires_at == null and .heartbeat_at == null' \
   <<< "$(bd show "$id" --json)"
 
+# Exercise the real session wrapper. Core may reuse started_at on reacquisition.
+(
+  git init -q "$work/contract"
+  cd "$work/contract"
+  git -c user.name=test -c user.email=test@example.com commit -qm base --allow-empty
+  git remote add origin "$PWD"
+  bdh_session holder update "$id" --claim
+  first=$(bdh_session holder worktree "$id")
+  echo pending > "$first/draft"
+  test "$(bdh_session holder worktree "$id")" = "$first"
+  bdh_session holder unclaim "$id"
+  bdh_session holder update "$id" --claim
+  second=$(bdh_session holder worktree "$id")
+  test "$first" != "$second" && test -f "$first/draft" && test ! -f "$second/draft" || {
+    echo 'Fresh claims must isolate edits. Check the heartbeat generation.' >&2
+    exit 1
+  }
+  bdh_session holder unclaim "$id"
+)
+
 # Keep the caller and claim fixed across the grant. Use a native claim so
 # there is no detached heartbeat worker left behind after the forced release.
 check 'seed an abandoned claim' bd update "$groom_id" --claim

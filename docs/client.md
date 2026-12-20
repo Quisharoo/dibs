@@ -77,6 +77,20 @@ Then check access with `dibs health`. Pick work with `dibs ready`, claim it with
 `dibs update <id> --claim` and finish with
 `dibs close <id> --reason "<outcome>"`.
 
+### Isolate interactive repository edits
+
+For a CLI claim with one `repo:<name>` label, run
+`tree=$(dibs worktree <id>) && cd "$tree"` in the matching trusted checkout
+before editing. This fetches the default branch from origin and prints the path
+of a separate branch and worktree under `~/.local/share/dibs/worktrees`. Run it
+again from the same CLI session to resume with your edits intact. A new claim
+gets a separate checkout. Closing the task leaves your files in place. Remove a
+finished clean checkout with `git worktree remove "$tree"`.
+
+This command checks the CLI holder and lease. It cannot adopt an MCP claim or
+move an already running editor. Normal claims and non-repository tasks need no
+Git installation.
+
 ### Optional PATH setup
 
 By default the installer leaves shell files alone. For new interactive,

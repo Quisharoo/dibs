@@ -1,5 +1,6 @@
 """Supply the hub actor and keep leased claims alive while the claimant works."""
 from dataclasses import dataclass
+from datetime import datetime
 import fcntl
 import hashlib
 import json
@@ -386,6 +387,9 @@ def start_heartbeat(binary, process, row):
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return
+        # started_at can survive release. Give each new local lease worker
+        # its own checkout identity, stable across heartbeat and re-exec.
+        os.write(fd, os.urandom(16))
         subprocess.Popen(
             [sys.executable, __file__, "--heartbeat-worker", binary, str(fd),
              str(process.pid), process.started, row["id"]],
@@ -493,6 +497,8 @@ def claim(binary, args, identity, process, timeout=None):
         for row in rows or []:
             if row.get("lease_expires_at") or row.get("ephemeral"):
                 print(f"✓ Claimed issue: {row['id']} — {row['title']}")
+                if row.get("lease_expires_at") and any(s.startswith("repo:") for s in (row.get("labels") or [])):
+                    print(f"For isolated edits, run in the repository: dibs worktree {row['id']}", file=sys.stderr)
         if not rows:
             print("○ No ready work to claim")
     return result.returncode or int(lease_failed)
@@ -829,6 +835,55 @@ def groom(binary, args):
         return 2
 
 
+def task_worktree(binary, bead):
+    """Only explicit repository work needs Git. Never change the caller's checkout."""
+    if not BEAD_ID.fullmatch(bead):
+        raise ValueError("Use the full task id.")
+
+    def binding():
+        row, = json.loads(subprocess.check_output([binary, "show", bead, "--json"], timeout=15))
+        if (row["id"] != bead or row["status"] != "in_progress" or
+                row.get("assignee") != os.environ["BEADS_ACTOR"] or not row.get("started_at") or
+                not row.get("lease_expires_at") or
+                datetime.fromisoformat(row["lease_expires_at"].replace("Z", "+00:00")).timestamp() <= time.time()):
+            raise ValueError("An active claim by this CLI session is required.")
+        repos = [label[5:] for label in row.get("labels", []) if label.startswith("repo:")]
+        if len(repos) != 1 or not re.fullmatch(r"(?!\.{1,2}$)[\w.][\w.-]*", repos[0], re.ASCII):
+            raise ValueError("Expected one repo:<name> label.")
+        lock = heartbeat_lock(bead)
+        generation = lock.read_bytes().hex() if lock.exists() else ""
+        return repos[0], (row["started_at"], generation)
+
+    def git(*args, cwd=None):
+        return subprocess.check_output(["git", *args], cwd=cwd, text=True).rstrip("\n")
+
+    repo, started = binding()
+    for flag in ([], ["--push"]):
+        remote = git("remote", "get-url", *flag, "origin").rstrip("/")
+        name = remote.rsplit("/", 1)[-1].removesuffix(".git")
+        if name != repo and (repo, name) != ("beads-hub", "dibs"):
+            raise ValueError("The task repository does not match origin.")
+    common = Path(git("rev-parse", "--git-common-dir")).resolve()
+    key = digest(json.dumps([str(common), bead, started, os.environ["BEADS_ACTOR"]]))
+    branch = f"dibs/{bead}-{key}"
+    git("check-ref-format", "--branch", branch)
+    root = Path.home() / ".local/share/dibs/worktrees" / f"{bead}-{key}"
+    if not root.exists():
+        root.parent.mkdir(parents=True, exist_ok=True)
+        ref = f"refs/dibs/{key}"
+        git("fetch", "--no-write-fetch-head", "origin", f"+HEAD:{ref}")
+        base = git("rev-parse", "--verify", ref)
+        git("update-ref", "-d", ref, base)
+        git("worktree", "add", "-b", branch, str(root), base)
+    if (root.is_symlink() or Path(git("rev-parse", "--show-toplevel", cwd=root)) != root.resolve() or
+            Path(git("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=root)).resolve() != common or
+            git("symbolic-ref", "HEAD", cwd=root) != "refs/heads/" + branch):
+        raise ValueError(f"Unexpected checkout at {root}. Left untouched.")
+    if binding() != (repo, started):
+        raise ValueError("Claim changed. Recheck ownership before editing.")
+    print(root)
+
+
 def main(machine, binary, args):
     try:
         process, ancestor_tool = owner(os.getppid(), processes("-ax"))
@@ -849,6 +904,15 @@ def main(machine, binary, args):
     if args[:1] == ["groom"]:
         return groom(binary, args[1:])
     touch_named_claims(args[1:])
+    if args[:1] == ["worktree"]:
+        if len(args) != 2 or args[1] in ("--help", "-h"):
+            print("Usage: dibs worktree <id> (after claiming a repo task with this CLI)", file=sys.stderr)
+            return 0 if args[1:] in (["--help"], ["-h"]) else 2
+        try:
+            return task_worktree(binary, args[1])
+        except (ValueError, KeyError, OSError, subprocess.SubprocessError) as error:
+            print(f"Cannot bind worktree: {error}", file=sys.stderr)
+            return 1
     if args and args[0] == "unclaim" and os.environ.get("BEADS_HUB_SESSION_TOKEN"):
         parsed = unclaim_arguments(args[1:])
         if parsed:
