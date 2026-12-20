@@ -1,6 +1,6 @@
 # 0005 One repo owns the loop
 
-Status: Accepted direction 2026-12-14 (hub-segw.21, not yet done)
+Status: Accepted 2026-12-14; done 2026-12-16 (hub-segw.21)
 
 ## Decision
 
