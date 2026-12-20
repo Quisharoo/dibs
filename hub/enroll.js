@@ -208,6 +208,26 @@ export function installerPin(config) {
 }
 
 /**
+ * Where the owner approves, on Tailscale and behind a proxy alike. The one
+ * place that knows the address: approval links, the owner sign-in and
+ * `dibs open` (through {@link identityRoute}) all take it from here.
+ *
+ * @param {string} host
+ */
+function ownerOrigin(host) {
+  return 'https://' + host + ':10000';
+}
+
+/**
+ * The owner page an enroll.json serves, for {@link identityRoute}.
+ *
+ * @param {unknown} config
+ */
+export function ownerPage(config) {
+  return ownerOrigin(settings.parse(config).host) + '/admin';
+}
+
+/**
  * @param {Express} app
  * @param {string} directory
  * @param {string} project
@@ -215,13 +235,16 @@ export function installerPin(config) {
  * version 3 clients list in bdh health with whether this machine may use them.
  * @param {() => Promise<string>} [installer] - The /install digest, for
  * version 4 clients. A hub without enrollment serves no installer to pin.
+ * @param {string} [owner] - The owner page address, for clients that ask
+ * with owner=1. A hub without enrollment has no owner page.
  */
 export function identityRoute(
   app,
   directory,
   project,
   spaces = [],
-  installer = undefined
+  installer = undefined,
+  owner = undefined
 ) {
   app.get('/identity', async (req, res) => {
     res.set('Cache-Control', 'no-store');
@@ -256,6 +279,9 @@ export function identityRoute(
                   : 'no')
             )
           : []),
+        // Only for clients that ask: older ones read every field before
+        // core= as a scope.
+        ...(req.query.owner === '1' && owner ? ['owner=' + owner] : []),
         // Version 1 clients parse everything after core= as the version.
         ...(['1', '2', '3', '4'].includes(String(req.query.versions))
           ? ['core=' + app.locals.coreVersion]
@@ -391,7 +417,7 @@ export function ownerKey(
   identities = signIns(undefined, config)
 ) {
   const owner = identities.get(config.owner_key_sha256);
-  const origin = 'https://' + config.host + ':10000';
+  const origin = ownerOrigin(config.host);
   let secret = randomBytes(32);
   const keys = passkeys(directory, config.host, origin, now);
   /** @type {Map<string,number[]>} */
@@ -629,7 +655,7 @@ export function enrollment(
   const { host } = parsed;
   const mode = parsed.approval ?? 'tailscale';
   const perNetwork = parsed.pending_per_network ?? 3;
-  const origin = 'https://' + host + ':10000';
+  const origin = ownerOrigin(host);
   // A Tailscale hub's /join reaches agents off the tailnet only through the
   // public CLI install; a proxy hub always serves it on 443.
   const invite = {
@@ -648,7 +674,14 @@ export function enrollment(
       : undefined;
   const app = createGatewayApp();
   app.locals.coreVersion = privateApp.locals.coreVersion;
-  identityRoute(app, directory, project, custom, installerPin(config));
+  identityRoute(
+    app,
+    directory,
+    project,
+    custom,
+    installerPin(config),
+    ownerPage(config)
+  );
   conventionsRoute(app, directory);
   mountCli(app, directory, project);
   for (const space of custom) mountSpaceCli(app, directory, space);

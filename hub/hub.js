@@ -14,7 +14,8 @@ import {
   enrollment,
   identityRoute,
   installerPin,
-  listenPrivate
+  listenPrivate,
+  ownerPage
 } from './enroll.js';
 import { mountHousehold } from './household.js';
 import { LOOPBACK, createGatewayServer } from './http.js';
@@ -84,7 +85,8 @@ async function main() {
       directory,
       project_id,
       cliSpaces,
-      config === undefined ? undefined : installerPin(JSON.parse(config))
+      config === undefined ? undefined : installerPin(JSON.parse(config)),
+      config === undefined ? undefined : ownerPage(JSON.parse(config))
     );
     conventionsRoute(app, directory, join(directory, 'automation.json'));
     // Funnel (or the proxy profile) fronts 18135 and 18132. Only the proxy

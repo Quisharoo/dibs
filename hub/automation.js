@@ -7,6 +7,7 @@ import { bearerToken, createGatewayApp } from './http.js';
 import { serveMcp } from './mcp.js';
 import {
   ACTOR,
+  TASK_INSTRUCTIONS,
   ToolError,
   invokeTool,
   isTool,
@@ -127,8 +128,12 @@ export function createAutomationApp(gateway, file, limits, spaces) {
       );
       if (!identity?.grants || identity.tools.length) return next();
       const { actor, grants } = identity;
-      return serveMcp(req, res, (server) =>
-        registerSpaces(server, spaces, actor, grants)
+      return serveMcp(
+        req,
+        res,
+        (server) => registerSpaces(server, spaces, actor, grants),
+        undefined,
+        TASK_INSTRUCTIONS
       );
     });
   mountTasks(app, file, { name: 'work', gateway, tools: workTools });
@@ -171,7 +176,8 @@ export function mountTasks(app, file, { name: space, gateway, tools }) {
             // Idle servers keep the descriptions they registered with, so a
             // policy change must not be served one from before it.
             key: `${identity.actor}:${allowed.join(',')}:${JSON.stringify(guidance)}`
-          }
+          },
+          TASK_INSTRUCTIONS
         );
       if (request.method !== 'POST') return response.sendStatus(405);
       const name = request.params.tool;

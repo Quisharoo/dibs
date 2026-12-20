@@ -125,6 +125,13 @@ prints how long each step took, and `wrapper=stale` with the update command when
 this `dibs` doesn't match the hub's version. Use `dibs self-check --verbose` for
 all scopes.
 
+`dibs open` prints the owner page address and opens it in your browser. The
+owner page is where the owner approves connections and answers decisions. The
+address comes from the hub, and `dibs health` prints it too, as
+`owner_page=https://<host>:10000/admin`. Over SSH, or on Linux without a
+desktop, `dibs open` only prints it. A hub without enrollment has no owner page,
+so `dibs open` says so and `dibs health` leaves the line out.
+
 ### Spaces
 
 Separate projects live in hub spaces, not in the work queue. `dibs health` lists
@@ -139,7 +146,7 @@ a space marked `no`, ask the owner to
 
 These commands are for the work queue only, and `dibs --space` refuses them:
 `setup`, `agent-hook`, `self-update`, `self-check`, `health`, `doctor`,
-`conventions`, `unclaim`.
+`conventions`, `unclaim`, `open`.
 
 <!-- /generated:space-refused -->
 

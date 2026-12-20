@@ -9,6 +9,22 @@ import { createRules, loadPolicy, refusal } from './policy.js';
 export const ACTOR = /^[a-z\d][a-z\d_.-]{0,79}$/i;
 const SESSION_ID = z.string().regex(/^[a-f0-9]{32}$/);
 const ID = z.string().regex(/^[a-z\d][a-z\d_.-]{0,254}$/i);
+/**
+ * What a task id looks like to a reader, in words. ID above is what the tools
+ * accept; this is the one description of the shape. The prefix is set per
+ * space when its database is created and no gateway is told it, so the example
+ * names none of them. The generated agent guidance (HUB_GUIDANCE in
+ * scripts/beads-agent-setup.js) repeats it; its spec keeps the two in step.
+ */
+export const TASK_ID_SHAPE =
+  'a short prefix, a hyphen and a short code of letters and digits, such as abc-x1y2z, or abc-x1y2z.3 for a child task';
+/** What a message holding only a task id asks for, for agents with show. */
+const BARE_ID = `A task id is ${TASK_ID_SHAPE}. A message that is only a task id means: read that task with the show tool before searching anywhere else.`;
+/**
+ * MCP server instructions for a connection that can carry task tools, so an
+ * agent handed only an id knows it is a Dibs task (hub-39zd9.9).
+ */
+export const TASK_INSTRUCTIONS = 'Dibs is a shared task list. ' + BARE_ID;
 const LIMIT = z.number().int().min(1).max(100).default(25);
 const TITLE = z.string().min(1).max(255);
 const DESCRIPTION = z.string().max(16000);
@@ -180,7 +196,7 @@ const TOOLS = Object.freeze({
     })
   ),
   show: tool(
-    'Read an issue, its revision, and its comments.',
+    'Read an issue, its revision, and its comments. ' + BARE_ID,
     { id: ID },
     ({ id }) => ({
       method: 'GET',

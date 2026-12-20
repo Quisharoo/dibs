@@ -18,6 +18,14 @@ what counts as the public interface.
   Linux download a pinned macOS core, the Beads client and Dolt, and verify each
   checksum.
 
+- `dibs open` prints the owner page address and opens it in the default browser,
+  and `dibs health` prints it as `owner_page=`. The hub supplies the address in
+  its identity response when a client asks with `owner=1`. The MCP server now
+  sends instructions that say what a task id looks like and that a message
+  holding only an id means "show that task"; the `show` tool and the generated
+  agent guidance say the same. Rerun `dibs setup` in consumer projects to pick
+  up the guidance. See [the client guide](docs/client.md#optional-agent-hooks).
+
 - Optional
   [assigned task reader](docs/client.md#read-an-assigned-task-on-a-fresh-machine)
   for cloud workloads with short-lived signed identities. The loopback service
