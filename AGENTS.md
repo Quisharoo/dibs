@@ -45,10 +45,29 @@
   `--help`, served conventions, the error message), not in a docs page; docs
   keep bootstrap and generated reference only
   ([decision 0009](docs/decisions/0009-docs-bootstrap-only.md)).
+- The README only routes an agent to the right page. Change it only when a route
+  is added or removed; put feature facts on the page they affect.
 - Run `npm run setup` and `npm run all` before handoff. The aggregate check
   includes the secret scan and hub tests.
 
 <!-- prettier-ignore-start -->
+## Develop
+
+Node.js 22.16 or newer: `npm run setup && npm run all`.
+
+## Dev hub for contributors
+
+For changing Dibs itself. To try Dibs instead, use the [local trial](docs/core-setup.md#try-it-on-one-machine), which runs pinned release binaries. `npm run dev` starts Dolt, the core and the gateway on loopback, with no systemd or Tailscale. It needs Dolt and the Beads 1.4.0 client (`bd-hub`, from the installer) on `PATH`, or `BEADS_DEV_DOLT`, `BEADS_DEV_CLIENT` and `BEADS_DEV_CORE` pointing at them. Data lives in `.dev/` (git-ignored, separate from the contract tests), so a restart keeps your tasks. Ctrl-C stops every server and frees ports 28140-28142 (`BEADS_DEV_PORT` moves them).
+
+In a second shell, `.dev/bdh` is the hub client wired to it. `--acceptance` says what done looks like and `-l repo:demo` labels the task with its repository; the dev hub's policy asks for both:
+
+```sh
+.dev/bdh create 'Try the dev hub' -d demo --acceptance 'closed below' -l repo:demo --silent
+.dev/bdh ready
+.dev/bdh update <id> --claim
+.dev/bdh close <id> --reason 'Dev hub works'
+```
+
 Delegation principles: [the delegation manifesto](https://github.com/Quisharoo/delegation-manifesto).
 Enforce them with the strongest mechanism that fits (types, generated copies, behaviour tests), never a regex over source.
 When a breach slips through, the fix adds the check that would have caught it, and that check's failure names the principle and the fix.

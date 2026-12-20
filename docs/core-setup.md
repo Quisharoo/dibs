@@ -103,7 +103,7 @@ For a trial on one machine, use the foreground launcher from the checkout. It
 binds Dolt, core and the CLI gateway to loopback ports 28130–28132 and keeps its
 state wherever you point it. No front door or systemd setup is needed. Changing
 Dibs itself? Use the
-[contributor dev hub](../README.md#dev-hub-for-contributors) instead: it runs
+[contributor dev hub](../AGENTS.md#dev-hub-for-contributors) instead: it runs
 your checkout's gateway with the client already on `PATH`. Use Bash, Node.js
 22.16+, npm, Git, Python 3, jq, OpenSSL and the pinned binaries below. On macOS
 15 or newer, Node.js and the Xcode Command Line Tools (`xcode-select --install`,
@@ -233,6 +233,10 @@ the tasks to a file; recreate the ones you still need on the shared hub. Trial
 credentials never move: each machine enrolls with the shared hub afresh.
 
 ## What you need
+
+> **Status:** personal project. Built for one person's agents and shared as is.
+> It's for developers: running a hub takes a terminal and a few hours. Expect
+> rough edges.
 
 | Need                    | Detail                                                                                                                      | Status                                                                                                        |
 | ----------------------- | --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
