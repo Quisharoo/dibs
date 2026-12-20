@@ -32,8 +32,15 @@ fail_step() {
   local log=$1
   printf 'Local hub: failed while %s.%s\n' "$stage" "${2:+ $2}" >&2
   if [[ -s $log ]]; then
-    printf 'Last lines of %s:\n' "$log" >&2
-    tail -n 20 "$log" | sed 's/^/  /' >&2
+    # A tool that fails often prints its usage after the reason, so lead with
+    # the reason when the log has one.
+    if grep -q '^Error' "$log"; then
+      printf 'Errors in %s:\n' "$log" >&2
+      grep '^Error' "$log" | head -n 10 | sed 's/^/  /' >&2
+    else
+      printf 'Last lines of %s:\n' "$log" >&2
+      tail -n 20 "$log" | sed 's/^/  /' >&2
+    fi
   fi
   printf 'Logs: %s (services: %s/*.log)\n' "$log" "$work" >&2
   set_status "failed while $stage; see $log"
@@ -212,6 +219,18 @@ prepare_local() {
   fi
   mkdir -p "$1"
   work=$(cd "$1" && pwd -P)
+  # Beads also refuses a workspace under a temporary directory, but only once
+  # Dolt and the workspace are up, so check before starting anything.
+  # DIBS_LOCAL_TMP_OK=1 is for the launcher's own tests, which use fake tools.
+  case $work/ in
+    /tmp/* | /var/tmp/* | /private/tmp/* | /private/var/tmp/*)
+      if [[ ${DIBS_LOCAL_TMP_OK:-} != 1 ]]; then
+        echo "State directory $work is under a temporary directory, and Beads refuses a workspace there." >&2
+        echo 'Use one under your home directory instead, for example: bash hub/local.sh "$HOME/dibs-state" ...' >&2
+        exit 1
+      fi
+      ;;
+  esac
   [[ -O $work && $(stat -c %a "$work" 2>/dev/null || stat -f %Lp "$work") == 700 ]] ||
     { echo 'Use a dedicated private (0700) state directory' >&2; exit 1; }
   core_bin=$(realpath "$2")

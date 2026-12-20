@@ -454,14 +454,19 @@ later; a missing one fails the deploy then.
    printf '{ "host": "hub.example.test", "owner": "you@example.test" }\n' > enroll.json
    ```
 
-   **Proxy:** make an owner key, save it in your password manager, and keep only
-   its digest on the host.
+   **Proxy:** make an owner key and keep only its digest on the host. The key
+   goes to a private file, not the screen, so an agent running this step never
+   sees it.
 
    ```sh
-   key=$(openssl rand -hex 32); echo "$key"
+   key=$(openssl rand -hex 32); printf '%s\n' "$key" > owner-key
    digest=$(printf %s "$key" | sha256sum | cut -d' ' -f1); unset key
    printf '{ "host": "hub.example.test", "approval": "owner-key", "owner_key_sha256": "%s" }\n' "$digest" > enroll.json
    ```
+
+   The owner then opens `~/.config/beads-hub/owner-key` in their own terminal,
+   saves the key in a password manager and deletes the file. An agent doing the
+   setup must not read it.
 
    With a private CA (Caddy's `local_certs`, step-ca), add `"private_ca": true`
    to either form so `/join` shows the pinned-CA install block. Give clients the
