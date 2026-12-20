@@ -11,6 +11,7 @@ Find your situation and follow that page exactly.
 | You are                                                               | Follow                                                                                |
 | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
 | A chat agent (ChatGPT, Claude, Grok…) asked to join a hub             | [docs/chat.md](docs/chat.md#connect-a-workspace)                                      |
+| An agent on Windows without WSL asked to join a hub                   | [docs/chat.md](docs/chat.md#connect-a-workspace): there is no native Windows CLI yet  |
 | An agent with a terminal asked to join a hub                          | [docs/quickstart.md](docs/quickstart.md)                                              |
 | Asked to try Dibs on one machine                                      | [Local trial](docs/core-setup.md#try-it-on-one-machine)                               |
 | Asked to set up a new hub                                             | [Core setup](docs/core-setup.md#what-you-need)                                        |
