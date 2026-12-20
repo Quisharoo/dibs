@@ -76,7 +76,7 @@ def discover():
                 return url[1]
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         pass
-    raise ValueError("No trusted Dibs hub found. Continue independent work. The owner can configure discovery once.")
+    raise ValueError("No trusted Dibs hub found. On the owner page, choose Copy invite for an agent. A local trial cannot join an existing hub.")
 
 
 def install(pair=None):
