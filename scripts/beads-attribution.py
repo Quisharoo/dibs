@@ -318,7 +318,9 @@ def unclaim_arguments(args):
 def current_holder(binary, bead):
     rows = json.loads(subprocess.check_output([binary, "show", bead, "--json"], timeout=20))
     row = rows[0]
-    if row.get("status") != "in_progress" or not row.get("assignee"):
+    # An open task can still carry the assignee of a worker that stopped
+    # without releasing it; that stale holder is releasable too.
+    if row.get("status") not in ("in_progress", "open") or not row.get("assignee"):
         raise ValueError(f"{bead} is {row.get('status')} with no claim to release")
     return row["assignee"]
 
