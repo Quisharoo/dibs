@@ -665,7 +665,15 @@ Set `"human_gate": false` to accept any reason, or replace the format:
 
 `schema` is a JSON Schema; every example must pass it, or the policy is invalid.
 The inbox renders only Principle 5 gates as cards; others show their raw text.
-Custom spaces check gates against Principle 5.
+
+Work uses `~/.config/beads-hub/policy.json`. To set a separate policy for a task
+space such as garden, put `{"human_gate": false}` or the custom policy above in
+`~/.config/beads-hub/space-garden-policy.json`. The hub reads each file
+independently. Refresh the connector's tools after changes. With no space file,
+the gate tool keeps Principle 5 and the space CLI keeps its previous
+unrestricted gate format. A file containing `{}` enables the built-in gate check
+for both. The generated work conventions follow the work policy unless the owner
+supplies `conventions.md` of their own.
 
 ## Item tools in a space
 

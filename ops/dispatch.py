@@ -173,6 +173,34 @@ def task_data(row):
     }
 
 
+ACCESS_INSTRUCTIONS = """For missing technical access use blocked with "needs":"host", "metrics" or "media". For a check
+of how agents behave (a fresh agent, another model or a connector) use blocked with
+"needs":"agent": another agent runs it."""
+DEFAULT_GATE = f"""For gate include "gate" with kind task, what, when_where, steps (list), done_when, or kind decision
+with authority (money, permission, voice, taste, irreversible_risk), question, why, you_do (steps
+or "nothing, just decide"), options (list of label and outcome with exactly one recommended:true).
+{ACCESS_INSTRUCTIONS} A gate is only for what the owner alone can do or decide:
+money, permission, voice, taste or irreversible risk.
+Only escalate owner actions. Keep technical evidence in details (list)."""
+GATE_INSTRUCTIONS = DEFAULT_GATE
+
+
+def gate_instructions(operator):
+    # The dispatcher may be on a different host. Read only operator-owned
+    # configuration, never the task or a file in the worker checkout.
+    if "read_gate" not in operator:
+        return DEFAULT_GATE
+    setting = json.loads(call(*operator["read_gate"]))
+    if setting is None:
+        return DEFAULT_GATE
+    if setting is False:
+        return ACCESS_INSTRUCTIONS + '\nFor gate include "gate" with a plain question as a JSON object.'
+    if not isinstance(setting, dict) or not setting.get("rule") or not setting.get("examples"):
+        raise Refusal("Invalid human_gate policy")
+    return (ACCESS_INSTRUCTIONS + '\nFor gate include "gate" as a JSON object. ' + setting["rule"]
+            + " Examples: " + json.dumps(setting["examples"]))
+
+
 def brief(row, repo, sha):
     bug = (
         "Before editing reproduce on this freshly fetched default branch. Record the SHA, "
@@ -194,14 +222,7 @@ Report exactly one JSON object. Include evidence in "summary" and "action" from:
 publish (include "files" array of exact changed relative paths; supervisor opens a PR),
 ci (start the configured main CI check once), run (existing Actions "number" to wait for), verify (existing PR "number" to revisit after merge),
 not_reproduced (valid negative bug check), blocked (including host work), or gate for an owner decision.
-For gate include "gate" with kind task, what, when_where, steps (list), done_when, or kind decision
-with authority (money, permission, voice, taste, irreversible_risk), question, why, you_do (steps
-or "nothing, just decide"), options (list of label and outcome with exactly one recommended:true).
-For missing technical access use blocked with "needs":"host", "metrics" or "media". For a check
-of how agents behave (a fresh agent, another model or a connector) use blocked with
-"needs":"agent": another agent runs it. A gate is only for what the owner alone can do or decide:
-money, permission, voice, taste or irreversible risk.
-Only escalate owner actions. Keep technical evidence in details (list).
+{GATE_INSTRUCTIONS}
 For publish set "merge_only":true ONLY if merge itself completes all acceptance criteria;
 otherwise the supervisor resumes verification after merge. For verified follow-up use
 "action":"verified" with actual evidence. Never claim completion based on a pending check.
@@ -1208,6 +1229,8 @@ def main(argv=None):
             return 1  # Only the lock holder can report a healthy run.
         config = HOME / ".config/beads-hub"
         operator = json.loads((config / "dispatch.json").read_text())
+        global GATE_INSTRUCTIONS
+        GATE_INSTRUCTIONS = gate_instructions(operator)
         global ARCHIVE
         archive = operator.get("log_archive")
         if archive is not None and not (isinstance(archive, dict) and re.fullmatch("[A-Za-z0-9][A-Za-z0-9._@-]*", str(archive.get("host")))

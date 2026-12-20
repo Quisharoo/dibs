@@ -13,6 +13,13 @@ safe to run on main without inputs. For example:
 }
 ```
 
+For a custom work gate policy, add
+`"read_gate": ["jq", "-c", ".human_gate", "/path/to/policy.json"]` to
+`dispatch.json` using an operator-controlled command, like `read_labels`. It
+supplies the worker prompt with the rule and examples. Omitting it or returning
+`null` keeps the standard prompt. This only changes worker instructions.
+Automatic recovery and draft review gates still send the built-in format.
+
 Install `ops/run-latest.sh` as `~/.local/bin/beads-run-latest` and run
 `ops/install-dispatch.sh` in the permanent checkout. Switch launchd only when
 the previous job is idle. The launcher fetches the dispatcher from hub main. The

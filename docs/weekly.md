@@ -26,7 +26,22 @@ workspace. Only aggregates go into the private file.
   caller. Agents share user accounts and scripts can run in shells. Neither
   proves human involvement. Bare legacy or service actors are unclassified.
 
-## Flow, for agents
+## Flow
+
+From the hub workspace, run
+`python3 ~/services/beads-hub/current/ops/weekly.py --flow` for a read-only JSON
+report. No GitHub query or dispatch runs. Under `labels`, each available window
+(`week` or `before`) has a completion count (`done`) and median hours for
+waiting, work and total time. Records missing a start time contribute only to
+the count and total. Even one completion appears.
+
+For scheduled measurement without Flow tasks, set `"flow_mode": "measure"` in
+`ops.json`. Each run replaces `~/.local/state/beads-hub/flow.json` with the
+latest snapshot. Existing tasks and the weekly GitHub evidence job are
+unaffected. Omitting the setting or choosing `"dispatch"` retains the existing
+behaviour below.
+
+### Automatic investigations
 
 The same run measures how long work takes for any process kept as beads. For
 each label (repo labels excluded; gates as one group) it takes the median hours

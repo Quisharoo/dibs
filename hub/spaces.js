@@ -3,6 +3,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { itemTools, usesItems } from './item-tools.js';
+import { policyPath } from './policy.js';
 import { PORTS } from './ports.js';
 import { createGateway, workTools } from './tools.js';
 
@@ -96,12 +97,7 @@ export async function loadSpaces(state, directory, custom) {
       port,
       token,
       gateway: Object.assign(
-        createGateway(
-          token,
-          project_id,
-          port,
-          name === 'work' ? join(directory, 'policy.json') : undefined
-        ),
+        createGateway(token, project_id, port, policyPath(directory, name)),
         usesItems(tools)
           ? {
               itemPrefix,

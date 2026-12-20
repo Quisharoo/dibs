@@ -266,6 +266,18 @@ class Lifecycle(unittest.TestCase):
             with d.lock(d.LOG) as acquired:
                 self.assertTrue(acquired)
 
+    def test_operator_gate_instructions(self):
+        self.assertIn("irreversible_risk", d.gate_instructions({}))
+        own = dict(rule="Ask plainly.", examples=[dict(ask="Ship?")])
+        with patch.object(d, "call", return_value=json.dumps(own)) as read:
+            guidance = d.gate_instructions(dict(read_gate=["gate-policy"]))
+            read.assert_called_once_with("gate-policy")
+        with patch.object(d, "GATE_INSTRUCTIONS", guidance):
+            prompt = d.brief(task(), "org/app", "123")
+            self.assertIn("Ask plainly.", prompt)
+            self.assertIn("Ship?", prompt)
+            self.assertNotIn("irreversible_risk", prompt)
+
     def test_scope_and_bug(self):
         args = d.worker_args(Path("/tmp/app"), "/tmp/result")
         self.assertIn('default_permissions="dispatch"', args)

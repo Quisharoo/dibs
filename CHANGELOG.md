@@ -13,6 +13,13 @@ what counts as the public interface.
 
 ### Added
 
+- Configure task spaces independently with `space-<name>-policy.json`. Gate
+  instructions follow the active policy. Dispatch workers can opt into
+  `read_gate` in `dispatch.json`.
+- Use `weekly.py --flow` for a read-only report or set `"flow_mode": "measure"`
+  in `ops.json` for scheduled snapshots without Flow tasks. Existing
+  installations keep automatic dispatch. Owner attention checks are independent.
+
 - The MCP and HTTP `create` tool schema marks what the space's `policy.json`
   requires (acceptance criteria, a project label with its valid values), and a
   refused create names every missing field at once.
