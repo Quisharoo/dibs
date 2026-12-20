@@ -155,9 +155,14 @@ const tools = /** @type {const} */ ({
 
 /** @typedef {keyof typeof tools} Name */
 /** @typedef {(request:CoreRequest)=>Promise<unknown>} Call */
-export const householdTools = /** @type {Name[]} */ (Object.keys(tools));
-/** Household tools that change nothing. */
-export const householdReadTools = ['list_items', 'shopping_list'];
+export const itemTools = /** @type {Name[]} */ (Object.keys(tools));
+/** @param {string[]} tools */
+export function usesItems(tools) {
+  return itemTools.some((tool) => tools.includes(tool));
+}
+
+/** Item tools that change nothing. */
+export const itemReadTools = ['list_items', 'shopping_list'];
 
 /** @param {unknown} value */
 function digest(value) {
@@ -167,7 +172,7 @@ function digest(value) {
 /** @typedef {z.output<typeof item>} Item */
 /** @param {string[]} grants */
 function permitted(grants) {
-  return householdTools.filter(
+  return itemTools.filter(
     (name) =>
       grants.includes(name) ||
       (name === 'add_items' && grants.includes('add')) ||
@@ -577,7 +582,7 @@ async function create(call, actor, args, prefix = 'home') {
 }
 
 /**
- * @param {Gateway & {householdLock?:string,itemPrefix?:string}} gateway
+ * @param {Gateway & {itemLock?:string,itemPrefix?:string}} gateway
  * @param {string} actor
  * @param {Name} name
  * @param {unknown} input
@@ -604,7 +609,7 @@ async function invoke(gateway, actor, name, input, grants) {
         (args.shopping && !permitted(grants).includes('list_items')))
     )
       throw new ToolError('Permission required', 403);
-    const receipt = await serialized(gateway.householdLock, () =>
+    const receipt = await serialized(gateway.itemLock, () =>
       create(call, actor, args, gateway.itemPrefix)
     );
     return 'date' in args ? item.parse(receipt.items[0]) : receipt;
@@ -684,12 +689,14 @@ function failure(error) {
 }
 /**
  * @param {import('express').Express} app
- * @param {Gateway & {householdLock?:string,itemPrefix?:string}} gateway
+ * @param {Gateway & {itemLock?:string,itemPrefix?:string}} gateway
  * @param {string} file
+ * @param {string} space
  */
-export function mountHousehold(app, gateway, file) {
-  app.all(['/household/tools/:tool', '/household/mcp'], async (req, res) => {
-    const identity = await spaceIdentity(file, bearerToken(req), 'household');
+export function mountItems(app, gateway, file, space) {
+  const base = '/' + space;
+  app.all([base + '/tools/:tool', base + '/mcp'], async (req, res) => {
+    const identity = await spaceIdentity(file, bearerToken(req), space, true);
     if (!identity) return res.set('WWW-Authenticate', 'Bearer').sendStatus(401);
     const { actor } = identity;
     const allowed = permitted(identity.tools);
@@ -714,23 +721,23 @@ export function mountHousehold(app, gateway, file) {
       return;
     }
     await serveMcp(req, res, (server) =>
-      registerHousehold(server, gateway, actor, identity.tools)
+      registerItems(server, gateway, actor, identity.tools)
     );
   });
 }
 
 /**
  * @param {import('@modelcontextprotocol/sdk/server/mcp.js').McpServer} server
- * @param {Gateway & {householdLock?:string,itemPrefix?:string}} gateway
+ * @param {Gateway & {itemLock?:string,itemPrefix?:string}} gateway
  * @param {string} actor
  * @param {string[]} [allowed]
  * @param {string} [prefix]
  */
-export function registerHousehold(
+export function registerItems(
   server,
   gateway,
   actor,
-  allowed = householdTools,
+  allowed = itemTools,
   prefix = ''
 ) {
   for (const name of permitted(allowed)) {
@@ -751,7 +758,7 @@ export function registerHousehold(
         inputSchema,
         outputSchema,
         annotations: {
-          readOnlyHint: householdReadTools.includes(name),
+          readOnlyHint: itemReadTools.includes(name),
           destructiveHint: false,
           openWorldHint: false
         }

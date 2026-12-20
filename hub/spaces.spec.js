@@ -49,6 +49,26 @@ test('space configuration rejects aliasing, invalid tools and reserved routes', 
     ['work', 'garden']
   );
   assert.deepEqual(spaces[1].tools, ['list']);
+  // A pre-spaces registry must not give an ordinary space its private routes.
+  await metadata(join(root, 'household'), 'beads_household', randomUUID());
+  await writeFile(join(root, 'household.json'), '{}');
+  await writeFile(
+    join(dir, 'space.json'),
+    JSON.stringify({ port: 18201, tools: ['list_items'] })
+  );
+  const combined = (await load()).spaces;
+  assert.deepEqual(
+    combined.map((s) => [s.name, !!s.legacyRegistry]),
+    [
+      ['work', false],
+      ['household', true],
+      ['garden', false]
+    ]
+  );
+  assert.deepEqual(
+    (await loadSpaces(root, root, false, true)).spaces.map((s) => s.name),
+    ['work', 'garden']
+  );
   await writeFile(join(dir, 'port.env'), 'PORT=18131');
   await assert.rejects(load, /port mismatch/);
   for (const name of [

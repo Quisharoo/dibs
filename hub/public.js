@@ -11,9 +11,9 @@ import { getMigrations } from 'better-auth/db/migration';
 import { createHash, randomBytes } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
-import { decodeGrant, personal, registerSpaces } from './connector.js';
-import { householdTools, registerHousehold } from './household.js';
+import { decodeGrant, registerSpaces } from './connector.js';
 import { bearerToken, clientAddress, createGatewayApp } from './http.js';
+import { registerItems, usesItems } from './items.js';
 import { serveMcp } from './mcp.js';
 import { html, layout, matchCode, styleHash } from './page.js';
 import { ACTOR, TASK_INSTRUCTIONS, registerTools, workTools } from './tools.js';
@@ -81,7 +81,7 @@ const GITHUB_ACCOUNT = z.looseObject({ id: z.number().int().positive() });
  *  origin: string, secret: string, github_client_id?: string, github_client_secret?: string,
  *  approval?:Approval,app?:import("express").Express,
  *  owner_id?: number, redirect_uris: string[], labels: Record<string, string>, database_path: string,
- *  custom?:import("./spaces.js").Space[],household?: Gateway, github_fetch?: typeof fetch
+ *  custom?:import("./spaces.js").Space[], github_fetch?: typeof fetch
  * }} PublicConfig
  */
 
@@ -235,15 +235,14 @@ export async function createPublicApp(gateway, config) {
   }
 
   const resource = origin + '/mcp';
-  const home = origin + '/household/mcp';
-  const resources = config.household ? [resource, home] : [resource];
-  const names = new Map([
-    [resource, 'work'],
-    [home, 'household']
-  ]);
+  const resources = [resource];
+  const names = new Map([[resource, 'work']]);
+  const direct = [];
   for (const space of config.custom ?? []) {
-    if (!approval) throw new Error('Custom spaces require approval');
-    if (personal(space.tools)) continue;
+    if (!approval && !space.legacyRegistry)
+      throw new Error('Custom spaces require approval');
+    if (usesItems(space.tools) && !space.legacyRegistry) continue;
+    direct.push(space);
     const url = origin + '/' + space.name + '/mcp';
     resources.push(url);
     names.set(url, space.name);
@@ -430,7 +429,7 @@ export async function createPublicApp(gateway, config) {
       action === CONSENT && callback && allowed.has(callback)
         ? unified
           ? `<p>Use only the Dibs spaces and tools selected by the owner. Return to ${html(callback)}.</p>`
-          : `<dl class="kv"><dt>Board</dt><dd>${html(board ?? '')}</dd><dt>Returns to</dt><dd>${html(callback)}</dd></dl><p>It can read and update the ${html(board ?? '')} board.</p>`
+          : `<dl class="kv"><dt>Space</dt><dd>${html(board ?? '')}</dd><dt>Returns to</dt><dd>${html(callback)}</dd></dl><p>It can read and update the ${html(board ?? '')} space.</p>`
         : '';
     const allowedOrigins = [...allowed]
       .map((uri) => new URL(uri).origin)
@@ -441,7 +440,7 @@ export async function createPublicApp(gateway, config) {
         : '<button class="go block" name="accept" value="true">Allow</button><button class="textbtn" name="accept" value="false">Deny</button>';
     const heading =
       action === LOGIN
-        ? '<h1>Connect an app to Dibs</h1><p class="lede">The hub owner decides which app may use which board.</p>'
+        ? '<h1>Connect an app to Dibs</h1><p class="lede">The hub owner decides which spaces each app can use.</p>'
         : '<h1>Allow this app to use Dibs?</h1>';
     response
       .set({
@@ -631,7 +630,7 @@ export async function createPublicApp(gateway, config) {
   /**
    * @param {string} path
    * @param {Gateway} board
-   * @param {typeof registerHousehold | typeof registerTools} register
+   * @param {typeof registerItems | typeof registerTools} register
    * @param {string[]} [ceiling]
    */
   function mount(path, board, register, ceiling) {
@@ -733,12 +732,6 @@ export async function createPublicApp(gateway, config) {
           { name: 'work', gateway, tools: workTools },
           ...(config.custom ?? [])
         ];
-        if (config.household)
-          spaces.push({
-            name: 'household',
-            gateway: config.household,
-            tools: householdTools
-          });
         return serveMcp(
           request,
           response,
@@ -767,16 +760,16 @@ export async function createPublicApp(gateway, config) {
             ceiling ? ceiling.filter((t) => tools?.includes(t)) : tools
           ),
         undefined,
-        // A household board has items, not task ids.
+        // Only task spaces use task IDs.
         register === registerTools ? TASK_INSTRUCTIONS : undefined
       );
     });
   }
   mount('/mcp', gateway, registerTools);
-  if (config.household)
-    mount('/household/mcp', config.household, registerHousehold);
-  for (const space of config.custom ?? [])
-    if (!personal(space.tools))
+  for (const space of direct)
+    if (usesItems(space.tools))
+      mount('/' + space.name + '/mcp', space.gateway, registerItems);
+    else
       mount(
         '/' + space.name + '/mcp',
         space.gateway,

@@ -8,7 +8,6 @@ import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { createAutomationApp, mountTasks } from './automation.js';
 import { mountCli, mountSpaceCli } from './cli.js';
-import { personal } from './connector.js';
 import {
   conventionsRoute,
   enrollment,
@@ -17,8 +16,8 @@ import {
   listenPrivate,
   ownerPage
 } from './enroll.js';
-import { mountHousehold } from './household.js';
 import { LOOPBACK, createGatewayServer } from './http.js';
+import { mountItems, usesItems } from './items.js';
 import { PORTS } from './ports.js';
 import { inbox, startReminders } from './reminders.js';
 import { loadSpaces } from './spaces.js';
@@ -40,21 +39,21 @@ async function main() {
     mode === 'automation'
   );
   const gateway = spaces[0].gateway;
-  const household = spaces.find((s) => s.name === 'household')?.gateway;
-  const custom = spaces.filter((s) => !['work', 'household'].includes(s.name));
+  const custom = spaces.filter((s) => s.name !== 'work');
   if (mode === 'automation') {
-    const boards = spaces.filter((s) => personal(s.tools));
+    const itemSpaces = spaces.filter((s) => usesItems(s.tools));
     const push = { directory, stateDir: join(state, 'channels') };
-    for (const board of boards) void startReminders(board, push);
+    for (const board of itemSpaces) void startReminders(board, push);
     const app = createAutomationApp(
       gateway,
       join(directory, 'automation.json'),
       undefined,
       spaces
     );
-    if (household)
-      mountHousehold(app, household, join(directory, 'household.json'));
-    const taskSpaces = custom.filter((s) => !personal(s.tools));
+    for (const space of itemSpaces)
+      if (space.legacyRegistry)
+        mountItems(app, space.gateway, space.legacyRegistry, space.name);
+    const taskSpaces = custom.filter((s) => !usesItems(s.tools));
     for (const space of taskSpaces)
       mountTasks(app, join(directory, 'automation.json'), space);
     mountCli(app, directory, project_id);
@@ -105,7 +104,7 @@ async function main() {
         Date.now,
         Object.fromEntries(spaces.map((s) => [s.name, s.tools])),
         cliSpaces,
-        () => inbox(boards)
+        () => inbox(itemSpaces)
       );
       if (settings.redirect_uris) {
         const { createPublicApp } = await import('./public.js');
@@ -113,7 +112,6 @@ async function main() {
           app: listener,
           custom,
           approval: listener.approval,
-          household,
           origin: 'https://' + settings.host,
           secret: (
             await readFile(join(directory, 'oauth-signing-key'), 'utf8')
@@ -147,7 +145,7 @@ async function main() {
 
   const { createPublicApp } = await import('./public.js');
   const { app, close } = await createPublicApp(gateway, {
-    household,
+    custom,
     origin: process.env.BEADS_PUBLIC_URL ?? '',
     secret: (
       await readFile(join(directory, 'oauth-signing-key'), 'utf8')

@@ -2,10 +2,11 @@ import { existsSync } from 'node:fs';
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { householdTools } from './household.js';
+import { itemTools, usesItems } from './items.js';
+import { PORTS } from './ports.js';
 import { createGateway, workTools } from './tools.js';
 
-/** @typedef {{name:string, gateway:import('./tools.js').Gateway, tools:string[]}} Space */
+/** @typedef {{name:string, gateway:import('./tools.js').Gateway, tools:string[], legacyRegistry?:string}} Space */
 /** @typedef {Space & {project_id:string, port:number, token:string}} LoadedSpace */
 export const spaceName = z
   .string()
@@ -33,12 +34,12 @@ export const spaceName = z
 export const definition = z.strictObject({
   port: z.number().int().min(18200).max(18299),
   tools: z
-    .array(z.enum([...workTools, ...householdTools]))
+    .array(z.enum([...workTools, ...itemTools]))
     .nonempty()
     .refine(
       (list) =>
         list.every((t) => workTools.includes(t)) ||
-        list.every((t) => householdTools.some((h) => h === t))
+        list.every((t) => itemTools.some((h) => h === t))
     )
     .refine((list) => new Set(list).size === list.length)
 });
@@ -51,10 +52,10 @@ async function json(path) {
 /**
  * @param {string} state
  * @param {string} directory
- * @param {boolean} home
+ * @param {boolean} legacy
  * @param {boolean} custom
  */
-export async function loadSpaces(state, directory, home, custom) {
+export async function loadSpaces(state, directory, legacy, custom) {
   const projects = new Set();
   const ports = new Set();
   /** @type {LoadedSpace[]} */
@@ -66,8 +67,17 @@ export async function loadSpaces(state, directory, home, custom) {
    * @param {number} port
    * @param {string} token
    * @param {string[]} tools
+   * @param {string} [legacyRegistry]
    */
-  async function add(name, workspace, database, port, token, tools) {
+  async function add(
+    name,
+    workspace,
+    database,
+    port,
+    token,
+    tools,
+    legacyRegistry
+  ) {
     const { project_id } = z
       .object({
         project_id: z.uuid(),
@@ -82,6 +92,7 @@ export async function loadSpaces(state, directory, home, custom) {
     ports.add(port);
     spaces.push({
       name,
+      legacyRegistry,
       tools,
       project_id,
       port,
@@ -93,10 +104,10 @@ export async function loadSpaces(state, directory, home, custom) {
           port,
           name === 'work' ? join(directory, 'policy.json') : undefined
         ),
-        householdTools.some((t) => tools.includes(t))
+        usesItems(tools)
           ? {
-              itemPrefix: name === 'household' ? 'home' : name,
-              householdLock: join(state, name + '.lock')
+              itemPrefix: legacyRegistry ? 'home' : name,
+              itemLock: join(state, name + '.lock')
             }
           : {}
       )
@@ -111,14 +122,17 @@ export async function loadSpaces(state, directory, home, custom) {
     join(directory, 'gateway-token'),
     workTools
   );
-  if (home && existsSync(join(directory, 'household.json')))
+  // Pre-spaces installs retain their original project, credentials and URLs.
+  const registry = join(directory, 'household.json');
+  if (legacy && existsSync(registry))
     await add(
       'household',
       join(state, 'household'),
       'beads_household',
-      18136,
+      PORTS.legacyItems,
       join(directory, 'household-token'),
-      householdTools
+      itemTools,
+      registry
     );
   const root = join(state, 'spaces');
   if (custom && existsSync(root)) {

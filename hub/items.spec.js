@@ -7,8 +7,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createAutomationApp } from './automation.js';
-import { householdTools, mountHousehold } from './household.js';
 import { LOOPBACK, createGatewayServer } from './http.js';
+import { itemTools, mountItems } from './items.js';
 import { ToolError } from './tools.js';
 
 /**
@@ -42,7 +42,7 @@ async function fixture(t, names, gateway) {
     workCalls++;
     return {};
   }, work);
-  mountHousehold(app, gateway, home);
+  mountItems(app, gateway, home, 'household');
   const server = createGatewayServer(app).listen(0, LOOPBACK);
   t.after(() => {
     server.close();
@@ -78,7 +78,7 @@ async function fixture(t, names, gateway) {
 }
 
 test('household HTTP and MCP share a revocable grant and cannot reach work', async (t) => {
-  const names = householdTools;
+  const names = itemTools;
   const meal = {
     id: 'home-abc',
     title: 'Soup',
@@ -219,7 +219,7 @@ test('one MCP call per shopping turn, merge, undo, rename and filter', async (t)
   const rows = new Map();
   const { rpc } = await fixture(
     t,
-    householdTools,
+    itemTools,
     async (_, actor, { method, path, params, body }) => {
       assert.equal(actor, 'kitchen');
       if (path === '/issues')
@@ -371,7 +371,7 @@ test('legacy grants cannot combine permissions they lack', async (t) => {
 });
 
 test('title resolution checks every page and never guesses or leaks upstream failures', async (t) => {
-  const { post, rpc } = await fixture(t, householdTools, async (_, __, req) => {
+  const { post, rpc } = await fixture(t, itemTools, async (_, __, req) => {
     assert.equal(req.method, 'GET');
     if (req.path === '/issues/home-c')
       return { id: 'home-c', title: 'Tea', status: 'open', revision: 'v1' };
@@ -530,7 +530,7 @@ test('legacy full grants support compound changes, stale titles fail before writ
     (await rpc('tools/list')).result.tools.map(
       /** @param {{name:string}} tool */ (tool) => tool.name
     ),
-    householdTools
+    itemTools
   );
   const input = {
     items: [{ title: 'tea', reopen: true, new_title: 'Green tea' }]
@@ -577,9 +577,9 @@ test('independent household gateways serialize matching and creation on the same
   const make = () =>
     fixture(
       t,
-      householdTools,
+      itemTools,
       Object.assign(core.bind(null), {
-        householdLock: join(root, 'household.lock')
+        itemLock: join(root, 'household.lock')
       })
     );
   const clients = await Promise.all([make(), make()]);
@@ -612,7 +612,7 @@ test('deadlines round trip through native fields and require item write access',
   };
   const { post } = await fixture(
     t,
-    householdTools,
+    itemTools,
     async (_, actor, { path, body, params }) => {
       if (path === '/issues') {
         assert.equal(params?.due_before, '2027-01-04T00:00:00Z');
