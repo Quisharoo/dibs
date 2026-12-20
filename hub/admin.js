@@ -50,7 +50,7 @@ export const inviteScriptHash = createHash('sha256')
   .update(inviteScript)
   .digest('base64');
 
-/** @typedef {{actor:string,label?:string,grants:Record<string,string[]>,kind:string,version:string}} Access */
+/** @typedef {{actor:string,label?:string,approvedBy?:string[],grants:Record<string,string[]>,kind:string,version:string}} Access */
 /** @typedef {{list:()=>Access[],revoke:(actor:string)=>boolean}} OAuthAdmin */
 /** @param {string} path */
 async function optional(path) {
@@ -63,6 +63,7 @@ const registry = z.record(
   z.object({
     kind: z.string().optional(),
     expires_at: z.number().optional(),
+    approved_by: z.array(z.string()).optional(),
     tools: z.array(z.string()),
     grants: z.record(z.string(), z.array(z.string())).optional()
   })
@@ -115,7 +116,14 @@ export function administration(
                     ? 'work CLI'
                     : 'work']: rule.tools
               };
-        rows.push({ kind, label: rule.kind, actor, grants, version });
+        rows.push({
+          kind,
+          label: rule.kind,
+          approvedBy: rule.approved_by,
+          actor,
+          grants,
+          version
+        });
       }
     }
     return rows;
@@ -126,12 +134,15 @@ export function administration(
    * @param {(res:import('express').Response)=>void} [signOutAll] - Owner-key hubs only.
    * @param {{text:string,note?:string,connector?:string}} [invite] - The agent invite, from
    * agentInvite. The page then needs inviteScriptHash in its CSP.
+   * @param {string} [person]
+   * @param {boolean} [member] - May only review pending connections.
    */
-  async function handle(req, res, signOutAll, invite) {
+  async function handle(req, res, signOutAll, invite, person, member = false) {
     const passkeys = Boolean(signOutAll);
     if (req.method === 'POST') {
       const form = new URLSearchParams(res.locals.raw_body.toString('utf8'));
       const action = form.get('action');
+      if (member && action !== 'deny') return res.sendStatus(403);
       if (action === 'sign-out-all' && signOutAll) return signOutAll(res);
       if (action === 'deny') {
         if (!deny(form.get('id') ?? '')) return res.sendStatus(410);
@@ -177,12 +188,22 @@ export function administration(
     }
     const empty = (/** @type {string} */ text) =>
       `<li class="empty">${text}</li>`;
+    const waiting = pending();
+    const requests = waiting
+      .map(
+        (e) =>
+          `<li><span class="dot${e.kind.includes(' ') ? '' : ' wait'}" aria-hidden="true"></span><div class="grow"><a class="title" href="/approve/${html(e.id)}">${html(e.actor)}</a><p class="meta">${html(e.kind)} · code <code>${html(e.code)}</code></p></div><div class="side"><a class="btn go small" href="/approve/${html(e.id)}">Review</a><form method="post"><input type="hidden" name="id" value="${html(e.id)}"><button class="textbtn small" name="action" value="deny">Deny</button></form></div></li>`
+      )
+      .join('');
+    const header = `<h1>Requests</h1>${person ? '<p>Signed in as ' + html(person) + '</p>' : ''}<h2>Waiting to connect <span class="pill gray">${waiting.length}</span></h2><p class="meta">Check the code on the requesting device before you approve.</p><ul class="rows">${requests || empty('None pending')}</ul><p><a class="back" href="/admin">Refresh</a></p>`;
+    if (member)
+      return res.type('html').send(layout({ title: 'Requests', body: header }));
     const gateRows = await gates().then(
       (list) =>
         list
           .map(
             (g) =>
-              `<li><span class="dot wait" aria-hidden="true"></span><div class="grow"><p class="title">${html(g.id)}</p><p class="ask">${html(g.description ?? '')}</p><p class="meta">Answer any agent, or run <code>dibs gate resolve ${html(g.id)}</code></p></div></li>`
+              `<li><span class="dot wait" aria-hidden="true"></span><div class="grow"><p class="title">${html(g.id)}</p><p class="ask">${html(g.description ?? '')}</p><p class="meta">${person ? 'Answer through your configured decision channel.' : 'Answer any agent, or run <code>dibs gate resolve ' + html(g.id) + '</code>'}</p></div></li>`
           )
           .join('') || empty('Nothing waiting'),
       () => empty('Could not read gates. Run <code>dibs gate list</code>.')
@@ -216,13 +237,6 @@ export function administration(
           .join('') || empty('All machines current'),
       () => empty('Could not read client versions.')
     );
-    const waiting = pending();
-    const requests = waiting
-      .map(
-        (e) =>
-          `<li><span class="dot${e.kind.includes(' ') ? '' : ' wait'}" aria-hidden="true"></span><div class="grow"><a class="title" href="/approve/${html(e.id)}">${html(e.actor)}</a><p class="meta">${html(e.kind)} · code <code>${html(e.code)}</code></p></div><div class="side"><a class="btn go small" href="/approve/${html(e.id)}">Review</a><form method="post"><input type="hidden" name="id" value="${html(e.id)}"><button class="textbtn small" name="action" value="deny">Deny</button></form></div></li>`
-      )
-      .join('');
     const boards = Object.entries(spaces)
       .map(
         ([name, tools]) =>
@@ -239,7 +253,7 @@ export function administration(
         : '';
     const saved = await access();
     const rows = saved
-      .map(({ actor, kind, label, grants, version }) => {
+      .map(({ actor, kind, label, approvedBy, grants, version }) => {
         const scopes = Object.entries(grants)
           .filter(([, tools]) => tools.length)
           .map(
@@ -248,7 +262,7 @@ export function administration(
           )
           .join('');
         const total = Object.values(grants).flat().length;
-        return `<details class="row"><summary><span class="t"><span class="dot" aria-hidden="true"></span>${html(actor)}</span><span class="s">${html(label ?? kind)} · ${count(total, 'tool')}</span><span class="more" aria-hidden="true">•••</span></summary><div class="body">${scopes}<form method="post"><input type="hidden" name="kind" value="${html(kind)}"><input type="hidden" name="actor" value="${html(actor)}"><input type="hidden" name="version" value="${html(version)}"><label class="confirm"><input type="checkbox" required name="confirm" value="yes">Remove all access for ${html(actor)}</label><button class="textbtn small" name="action" value="revoke">Revoke access</button></form></div></details>`;
+        return `<details class="row"><summary><span class="t"><span class="dot" aria-hidden="true"></span>${html(actor)}</span><span class="s">${html(label ?? kind)} · ${count(total, 'tool')}</span><span class="more" aria-hidden="true">•••</span></summary><div class="body">${approvedBy ? '<p>Approved by ' + html(approvedBy.join(' and ')) + '</p>' : ''}${scopes}<form method="post"><input type="hidden" name="kind" value="${html(kind)}"><input type="hidden" name="actor" value="${html(actor)}"><input type="hidden" name="version" value="${html(version)}"><label class="confirm"><input type="checkbox" required name="confirm" value="yes">Remove all access for ${html(actor)}</label><button class="textbtn small" name="action" value="revoke">Revoke access</button></form></div></details>`;
       })
       .join('');
     const connection =
@@ -263,7 +277,7 @@ export function administration(
         title: 'Requests',
         nav: { current: 'admin', passkeys },
         script: invite ? inviteScript : undefined,
-        body: `<h1>Requests</h1><h2>Waiting to connect <span class="pill gray">${waiting.length}</span></h2><p class="meta">Check the code on the requesting device before you approve.</p><ul class="rows">${requests || empty('None pending')}</ul><p><a class="back" href="/admin">Refresh</a></p>${connection}${inviting}<h2>Reminder inbox</h2><ul class="rows">${reminders.map((r) => '<li>' + html(r) + '</li>').join('') || empty('No reminders')}</ul><h2>Needs your answer</h2>${phone}<ul class="rows">${gateRows}</ul><h2>Claimed work</h2><p class="meta">Stalest first. A claim also lapses by itself once its holder stops naming it for 12 hours. Release one to put it back in the queue.</p><div class="rows">${claimRows}</div><h2>Machines behind</h2><p class="meta">Each updates itself at its next bdh command.</p><ul class="rows">${lagging}</ul><h2>Spaces</h2><ul class="rows">${boards || empty('None')}</ul><h2>Saved access <span class="pill gray">${saved.length}</span></h2><p class="meta">A space also limits which tools a grant can use.</p><div class="rows">${rows || '<p class="meta">None</p>'}</div>${signOutAll ? '<h2>Owner sessions</h2><form method="post"><button class="textbtn small" name="action" value="sign-out-all">Sign out all devices</button></form>' : ''}`
+        body: `${header}${connection}${inviting}<h2>Reminder inbox</h2><ul class="rows">${reminders.map((r) => '<li>' + html(r) + '</li>').join('') || empty('No reminders')}</ul><h2>Needs your answer</h2>${phone}<ul class="rows">${gateRows}</ul><h2>Claimed work</h2><p class="meta">Stalest first. A claim also lapses by itself once its holder stops naming it for 12 hours. Release one to put it back in the queue.</p><div class="rows">${claimRows}</div><h2>Machines behind</h2><p class="meta">Each updates itself at its next bdh command.</p><ul class="rows">${lagging}</ul><h2>Spaces</h2><ul class="rows">${boards || empty('None')}</ul><h2>Saved access <span class="pill gray">${saved.length}</span></h2><p class="meta">A space also limits which tools a grant can use.</p><div class="rows">${rows || '<p class="meta">None</p>'}</div>${signOutAll ? '<h2>Owner sessions</h2><form method="post"><button class="textbtn small" name="action" value="sign-out-all">Sign out all devices</button></form>' : ''}`
       })
     );
   }

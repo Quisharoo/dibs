@@ -31,6 +31,7 @@ import {
 } from './http.js';
 import { html, layout, styleHash } from './page.js';
 import { passkeyScript, passkeyScriptHash, passkeys } from './passkey.js';
+import { people, signIns } from './people.js';
 import { telegramPairing } from './telegram-pairing.js';
 import { ACTOR, workReadTools, workTools } from './tools.js';
 
@@ -372,9 +373,15 @@ export async function renderJoin(host, privateCa = false) {
  * @param {{owner_key_sha256: string, host: string}} config
  * @param {()=>number} now
  * @param {string} directory - Operator config directory for passkeys.json.
+ * @param {Map<string,string>} [identities]
  */
-export function ownerKey(config, now, directory) {
-  const expected = Buffer.from(config.owner_key_sha256, 'hex');
+export function ownerKey(
+  config,
+  now,
+  directory,
+  identities = signIns(undefined, config)
+) {
+  const owner = identities.get(config.owner_key_sha256);
   const origin = 'https://' + config.host + ':10000';
   let secret = randomBytes(32);
   const keys = passkeys(directory, config.host, origin, now);
@@ -388,31 +395,34 @@ export function ownerKey(config, now, directory) {
    * The sign-in method of a valid session, or undefined.
    *
    * @param {import('express').Request} req
-   * @returns {'key'|'passkey'|undefined}
    */
   function signedIn(req) {
     for (const part of (req.get('cookie') ?? '').split(';')) {
       const [name, value = ''] = part.trim().split('=');
       if (name !== SESSION) continue;
-      const [expires, method, mac = ''] = value.split('.');
+      const [expires, method, person, mac = ''] = value.split('.');
       if (method !== 'key' && method !== 'passkey') continue;
       const given = Buffer.from(mac, 'base64url');
-      const want = Buffer.from(sign(expires + '.' + method), 'base64url');
+      const want = Buffer.from(
+        sign(expires + '.' + method + '.' + person),
+        'base64url'
+      );
       if (
         /^[0-9]+$/.test(expires) &&
         Number(expires) > now() &&
         given.length === want.length &&
         timingSafeEqual(given, want)
       )
-        return method;
+        return { method, person };
     }
   }
   /**
    * @param {import('express').Response} res
    * @param {'key'|'passkey'} method
+   * @param {string} [person]
    */
-  function startSession(res, method) {
-    const payload = String(now() + SESSION_MS) + '.' + method;
+  function startSession(res, method, person = owner) {
+    const payload = String(now() + SESSION_MS) + '.' + method + '.' + person;
     res.set(
       'Set-Cookie',
       `${SESSION}=${payload}.${sign(payload)}; Path=/; Max-Age=${SESSION_MS / 1000}; Secure; HttpOnly; SameSite=Strict`
@@ -465,7 +475,7 @@ export function ownerKey(config, now, directory) {
         layout({
           title: 'Sign in',
           script: passkeyScript,
-          body: `<h1>Sign in</h1><p class="lede">Owner only. Approvals and access live here.</p><button id="passkey" class="go block" type="button" data-action="sign-in" data-next="${html(next)}" hidden>Sign in with a passkey</button><p id="passkey-status" role="status"></p><form method="post" action="/admin/login"><input type="hidden" name="next" value="${html(next)}"><label class="field">Owner key <input type="password" name="key" autocomplete="current-password" required></label><button class="block">Sign in with the owner key</button></form>`
+          body: `<h1>Sign in</h1><p class="lede">${identities.size > 1 ? 'Use your personal key.' : 'Owner only.'} Approvals and access live here.</p><button id="passkey" class="go block" type="button" data-action="sign-in" data-next="${html(next)}" hidden>Sign in with a passkey</button><p id="passkey-status" role="status"></p><form method="post" action="/admin/login"><input type="hidden" name="next" value="${html(next)}"><label class="field">${identities.size > 1 ? 'Personal key' : 'Owner key'} <input type="password" name="key" autocomplete="current-password" required></label><button class="block">${identities.size > 1 ? 'Sign in' : 'Sign in with the owner key'}</button></form>`
         })
       );
     }
@@ -500,12 +510,15 @@ export function ownerKey(config, now, directory) {
     const given = createHash('sha256')
       .update(form.get('key') ?? '')
       .digest();
-    if (!timingSafeEqual(given, expected)) {
+    let person;
+    for (const [digest, name] of identities)
+      if (timingSafeEqual(given, Buffer.from(digest, 'hex'))) person = name;
+    if (!person) {
       failed(req);
       return res.status(403).send('Wrong owner key.');
     }
     failures.delete(clientAddress(req));
-    startSession(res, 'key');
+    startSession(res, 'key', person);
     return res.redirect(303, destination(form.get('next')));
   }
   /**
@@ -523,7 +536,7 @@ export function ownerKey(config, now, directory) {
       if (req.method !== 'GET') return res.sendStatus(403);
       return res.redirect(303, '/admin/login?next=/admin/passkey');
     }
-    if (method !== 'key')
+    if (method.method !== 'key' || method.person !== owner)
       return res
         .status(403)
         .send('Sign in with the owner key to add or remove passkeys.');
@@ -618,8 +631,12 @@ export function enrollment(
         ? 'Agents off your tailnet can open the link only while port 443 serves the public CLI install (runbook: Optional public CLI installation).'
         : undefined
   };
+  const team = people(directory);
+  const identities = signIns(team, parsed);
   const signIn =
-    'owner_key_sha256' in parsed ? ownerKey(parsed, now, directory) : undefined;
+    'owner_key_sha256' in parsed
+      ? ownerKey(parsed, now, directory, identities)
+      : undefined;
   const app = createGatewayApp();
   app.locals.coreVersion = privateApp.locals.coreVersion;
   identityRoute(app, directory, project, custom, installerPin(config));
@@ -649,7 +666,7 @@ export function enrollment(
       .type('text')
       .send(await readFile(new URL(file, scripts), 'utf8'));
   });
-  /** @typedef {{digest:string,actor:string,source:string,kind:string,space?:string,created:number,expires:number,failure?:string,busy?:boolean,approved?:string[]}} Entry */
+  /** @typedef {{digest:string,actor:string,source:string,kind:string,space?:string,created:number,expires:number,failure?:string,busy?:boolean,vote?:{person:string,grants:Record<string,string[]>},approved?:string[]}} Entry */
   /** @type {Map<string,Entry>} */
   const pending = new Map();
   const admin = administration(
@@ -664,7 +681,13 @@ export function enrollment(
             e.kind === 'oauth'
               ? 'App for ' + (e.space === 'work' ? 'Dibs' : e.space)
               : e.actor,
-          kind: e.kind + (e.approved ? ' approved, awaiting exchange' : ''),
+          kind:
+            e.kind +
+            (e.approved
+              ? ' approved, awaiting exchange'
+              : e.vote
+                ? ' · first approval by ' + e.vote.person
+                : ''),
           code: e.digest.slice(0, 12)
         })),
     (id) => !pending.get(id)?.busy && pending.delete(id),
@@ -883,6 +906,7 @@ export function enrollment(
   privateApp.all(
     ['/admin', '/admin/telegram', '/approve/:id'],
     async (req, res) => {
+      let person;
       if (signIn) {
         // The owner key, not the transport, proves the owner here, so the
         // proxy may reach the TCP listener. The Tailscale header is ignored.
@@ -891,7 +915,8 @@ export function enrollment(
           return res
             .status(403)
             .send('Wrong approval host. Open the original approval link.');
-        if (!signIn.signedIn(req)) {
+        person = signIn.signedIn(req)?.person;
+        if (!person) {
           if (req.method !== 'GET') return res.sendStatus(403);
           return res.redirect(
             303,
@@ -910,29 +935,38 @@ export function enrollment(
             .send(
               'Wrong approval host. Open the original private link on Tailscale.'
             );
-        if (
-          req.get('tailscale-user-login') !==
-          /** @type {{owner:string}} */ (parsed).owner
-        )
+        person = identities.get(req.get('tailscale-user-login') ?? '');
+        if (!person)
           return res
             .status(403)
             .send(
               'Owner identity required. Open this link on the owner’s signed-in Tailscale device.'
             );
       }
+      const member = Boolean(team && person !== team.owner.name);
+      const nav = { passkeys: Boolean(signIn) && !member };
       if (req.path === '/admin' || req.path === '/admin/telegram') {
         if (
           req.method !== 'GET' &&
           (req.method !== 'POST' || req.get('origin') !== origin)
         )
           return res.sendStatus(403);
-        if (req.path === '/admin/telegram')
+        if (req.path === '/admin/telegram') {
+          // Channel setup is the owner's; members only review connections.
+          if (member) return res.sendStatus(403);
           return telegram.handle(req, res, Boolean(signIn));
-        return admin.handle(req, res, signIn?.signOutAll, invite);
+        }
+        return admin.handle(
+          req,
+          res,
+          member ? undefined : signIn?.signOutAll,
+          invite,
+          team ? person : undefined,
+          member
+        );
       }
       const id = req.params.id;
       const entry = pending.get(id);
-      const nav = { passkeys: Boolean(signIn) };
       if (
         !entry ||
         entry.approved ||
@@ -973,6 +1007,22 @@ export function enrollment(
             cli,
             read,
             nav,
+            notice: team
+              ? 'Signed in as ' +
+                person +
+                '. ' +
+                (entry.vote
+                  ? 'First approval by ' +
+                    entry.vote.person +
+                    '. Match their selection: ' +
+                    Object.entries(entry.vote.grants)
+                      .filter(([, tools]) => tools.length)
+                      .map(
+                        ([name, tools]) => name + ' (' + tools.join(', ') + ')'
+                      )
+                      .join(', ')
+                  : team.approvals_required + ' approval(s) required.')
+              : undefined,
             others: waitingFrom(network(entry.source)) - 1
           })
         );
@@ -1001,7 +1051,35 @@ export function enrollment(
               nav
             })
           );
+
+      if (team?.approvals_required === 2) {
+        if (!entry.vote) {
+          entry.vote = { person, grants };
+          return res
+            .status(202)
+            .type('html')
+            .send(
+              layout({
+                title: 'Waiting for approval',
+                body: '<h1>One approval recorded</h1><p>Another person must approve the same tools before this request expires.</p><a href="/admin">Requests</a>'
+              })
+            );
+        }
+        if (
+          entry.vote.person === person ||
+          JSON.stringify(entry.vote.grants) !== JSON.stringify(grants)
+        )
+          return res
+            .status(409)
+            .send(
+              'A different person must approve the same tools. Deny and restart to change the selection.'
+            );
+      }
+      const approvedBy = entry.vote ? [entry.vote.person, person] : [person];
       if (entry.space) {
+        if (team)
+          entry.actor =
+            'oauth-' + approvedBy.join('.') + '-' + entry.actor.slice(6);
         entry.approved = unified
           ? Object.entries(grants).flatMap(([name, tools]) =>
               tools.map((t) => name + '/' + t)
@@ -1025,6 +1103,7 @@ export function enrollment(
               ...(entry.kind === 'session'
                 ? { expires_at: Date.now() + 24 * 60 * 60 * 1000 }
                 : {}),
+              ...(team ? { approved_by: approvedBy } : {}),
               tools: cli ? grants.work : [],
               grants: cli ? {} : grants
             })
