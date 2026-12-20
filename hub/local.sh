@@ -138,12 +138,14 @@ WRAPPER
 }
 
 # A subshell, and && throughout: quiet runs it where errexit does not apply.
+# bd supports explicit noninteractive defaults. Never forward a tty to a step
+# whose output goes to startup.log, even if a future version adds a prompt.
 init_workspace() (
   cd "$work/workspace" &&
     git init -q --template= &&
     "${root[@]}" with-password "$client_bin" init --server --external --server-port "$dolt_port" \
-      --skip-hooks --skip-agents --prefix "$name" --database "beads_$name"
-)
+      --non-interactive --skip-hooks --skip-agents --prefix "$name" --database "beads_$name"
+) </dev/null
 
 start_local() {
   printf 'Local hub: starting in %s. The first start can take a few minutes on a slow or\n' "$work"
