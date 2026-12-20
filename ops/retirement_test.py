@@ -1,6 +1,7 @@
 """Behavior of the merge-only closer and its boundary with dispatch waits."""
 import json
 from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import call, patch
 
@@ -35,6 +36,19 @@ class Retirement(unittest.TestCase):
             call("bdh", "close", "--if-revision", "-456", "--reason",
                  "Linked PRs merged: 12,13 (org/app)", "--", "hub-1", parse=False),
         ])
+
+    def test_dispatch_duration_uses_merge_time_for_close_and_verify(self):
+        for key in ("pr", "verify_pr"):
+            with tempfile.TemporaryDirectory() as home, patch.object(sync, "HOME", Path(home)):
+                config = Path(home) / ".config/beads-hub/flow-metrics.json"
+                config.parent.mkdir(parents=True)
+                config.write_text("{}")
+                self.command.return_value = dict(state="MERGED", mergedAt="2026-12-01T10:02:00Z")
+                self.resume(task(**{key: 7}, repo="org/app", dispatch_cycles="2", claimed_via={"at": "2026-12-01T10:00:00Z"}))
+                self.assertIn("mergedAt", self.command.call_args_list[-2].args[-3])
+                event, = (Path(home) / ".local/state/beads-hub/flow").glob("*.json")
+                self.assertEqual(json.loads(event.read_text()), dict(stage="dispatch_to_merge",
+                                 dt="2026-12-01T10:02:00+00:00", dispatch_cycles=2, duration_seconds=120))
 
     def test_single_merge_only_closes_without_dispatch(self):
         self.resume(task(pr=7, repo="org/lib", dispatch_owner="supervisor"))

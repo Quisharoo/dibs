@@ -1376,6 +1376,29 @@ def close_orphan_recovery(row, by_id, apply):
         command("bdh", "close", "--reason", reason, "--", row["id"], parse=False)
 
 
+def queue_merge(meta, merged_at):
+    """Preserve the actual merge before verification takes another claim."""
+    claim = meta.get("claimed_via")
+    if not isinstance(claim, dict) or not meta.get("dispatch_cycles") or not merged_at:
+        return
+    try:
+        if not (HOME / ".config/beads-hub/flow-metrics.json").is_file():
+            return
+        start = datetime.fromisoformat(str(claim.get("at")).replace("Z", "+00:00"))
+        end = datetime.fromisoformat(max(merged_at).replace("Z", "+00:00"))
+        cycles = int(meta["dispatch_cycles"])
+        if not start.tzinfo or not end.tzinfo or end < start or cycles < 1:
+            return
+        directory = HOME / ".local/state/beads-hub/flow"
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(mode="w", dir=directory, delete=False) as out:
+            json.dump(dict(dt=end.isoformat(), stage="dispatch_to_merge", dispatch_cycles=cycles,
+                           duration_seconds=(end-start).total_seconds()), out)
+        os.replace(out.name, out.name + ".json")
+    except (OSError, ValueError, TypeError, OverflowError):
+        print("Could not record dispatch duration", file=sys.stderr)
+
+
 def resume_wait(row, repos, apply):
     """Close merge-only waits or wake dispatch for verification and repair."""
     if not managed(row) or row.get("assignee") not in (None, "") or row.get("issue_type") == "gate":
@@ -1420,9 +1443,14 @@ def resume_wait(row, repos, apply):
             progress = ["--set-metadata", "dispatch_attempts=0", "--set-metadata", "last_success="+number]
         evidence = f"https://github.com/{repo}/actions/runs/{number} completed: {run['conclusion']}"
     else:
+        merged_at = []
         fields = "state" if len(numbers) > 1 else "state,isDraft,updatedAt,mergeable,reviewDecision,statusCheckRollup"
+        if meta.get("dispatch_cycles"):
+            fields += ",mergedAt"
         for linked in numbers:
             pr = command("gh", "pr", "view", "-R", repo, "--json", fields, "--", linked)
+            if pr.get("mergedAt"):
+                merged_at.append(pr["mergedAt"])
             state = pr["state"]
             if len(numbers) > 1 and state != "MERGED":
                 return  # A single repair cannot replace the other linked PRs.
@@ -1432,6 +1460,8 @@ def resume_wait(row, repos, apply):
             if apply:
                 command("bdh", "close", "--if-revision", str(row["revision"]),
                         "--reason", reason, "--", ident, parse=False)
+                if len(merged_at) == len(numbers):
+                    queue_merge(meta, merged_at)
             return
         if state == "OPEN" and meta.get("dispatch_owner") == "supervisor":
             reasons = stuck_reasons(pr, required_checks(repo), datetime.now(timezone.utc))
@@ -1451,6 +1481,8 @@ def resume_wait(row, repos, apply):
                 "--unset-metadata", key, *UNPARK, *progress, "--set-metadata", "dispatch_owner=supervisor",
                 "--add-label", "dispatch", "--append-notes", evidence,
                 parse=False)
+        if key == "verify_pr" and state == "MERGED":
+            queue_merge(meta, merged_at)
 
 
 def report_items(failures, existing, conflicts, apply, complete):

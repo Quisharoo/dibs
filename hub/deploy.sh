@@ -406,7 +406,7 @@ backup_unit=beads-hub-backup.service
 timer=beads-hub-backup.timer
 all_units=(beads-hub.slice "${services[@]}" "$public_unit" "$backup_unit" "$timer")
 # Each is a .timer and the .service it starts. Older releases may lack some.
-jobs=(beads-hub-reclaim beads-hub-gate-alerts beads-hub-handoff-wake beads-hub-activity-feed beads-hub-ops-sync beads-hub-weekly beads-hub-digest)
+jobs=(beads-hub-reclaim beads-hub-gate-alerts beads-hub-handoff-wake beads-hub-activity-feed beads-hub-ops-sync beads-hub-flow-metrics beads-hub-weekly beads-hub-digest)
 # Auto-deploy runs this script, so a deploy never stops it, only (re)enables it.
 autodeploy=beads-hub-autodeploy
 telegram=beads-hub-telegram.service

@@ -1328,6 +1328,17 @@ class Reconcile(unittest.TestCase):
                          [("betterstack:heartbeat:42", "active"), ("betterstack:heartbeat:7", "recovered")])
         self.assertIn("/incidents/8", items[0][3])
 
+    def test_flow_heartbeat_incident_creates_only_an_ops_task(self):
+        calls = []
+        sync.command = lambda *args, parse=True: calls.append(args) or {"id": "hub-new"}
+        with patch.object(sync, "BETTERSTACK_REPOS", {"heartbeat:42": "beads-hub"}):
+            sync.reconcile(sync.observation("betterstack:heartbeat:42", "Claims without leases",
+                                            "active", "link", "details", "recovered"), {}, True)
+        create, = calls
+        self.assertEqual(create[:2], ("bdh", "create"))
+        self.assertEqual(create[create.index("--type")+1], "task")
+        self.assertEqual(create[create.index("--labels")+1], "ops,betterstack,repo:beads-hub")
+
     def test_betterstack_closes_on_recovery(self):
         kinds, _ = self.run_with(self.bead(), "recovered", "betterstack:monitor:1")
         self.assertEqual(kinds, [("bdh", "close")])

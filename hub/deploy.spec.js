@@ -868,6 +868,7 @@ test('a deploy turns on the optional jobs whose configuration exists', async (t)
   const { config, home, release } = await firstDeploy(t);
   await writeFile(join(config, 'ops.json'), '{}');
   await writeFile(join(config, 'handoff-wake.json'), '{}');
+  await writeFile(join(config, 'flow-metrics.json'), '{}');
   await appendFile(
     join(config, 'deploy.env'),
     'BEADS_DEPLOY_ALLOWED_SIGNERS=/tmp/allowed-signers\n'
@@ -879,6 +880,7 @@ test('a deploy turns on the optional jobs whose configuration exists', async (t)
   assert.deepEqual(await enabledTimers(home), [
     'beads-hub-autodeploy.timer',
     'beads-hub-backup.timer',
+    'beads-hub-flow-metrics.timer',
     'beads-hub-gate-alerts.timer',
     'beads-hub-handoff-wake.timer',
     'beads-hub-ops-sync.timer',

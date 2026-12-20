@@ -1,0 +1,11 @@
+[Unit]
+Description=Sample Dibs flow every five minutes
+ConditionPathExists=%h/.config/beads-hub/flow-metrics.json
+ConditionPathExists=%h/.config/beads-hub/ops.json
+
+[Timer]
+OnCalendar=*:0/5
+Persistent=true
+
+[Install]
+WantedBy=timers.target

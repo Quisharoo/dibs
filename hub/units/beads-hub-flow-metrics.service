@@ -1,0 +1,11 @@
+[Unit]
+Description=Send Dibs stage durations and healthy claim heartbeat to Better Stack
+Requires=beads-hub-core.service
+After=beads-hub-core.service
+
+[Service]
+Type=oneshot
+ExecStart=%h/services/beads-hub/current/node %h/services/beads-hub/current/hub/flow-metrics.js
+TimeoutStartSec=180
+Slice=beads-hub.slice
+UMask=0077
