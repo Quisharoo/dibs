@@ -205,7 +205,15 @@ def heartbeat(binary, inherited_lock, pid, started, bead):
     previous = None
     used = 0.0
     version = script_version()
+    launcher = os.environ.get("DIBS_LOCAL_LAUNCHER")
     while os.fstat(inherited_lock).st_nlink:
+        # Only the local trial has a foreground launcher. A remote transport
+        # failure alone is not evidence that a shared hub has shut down.
+        if launcher:
+            try:
+                os.kill(int(launcher), 0)
+            except ProcessLookupError:
+                return
         current_version = script_version()
         if version and current_version and current_version != version:
             # A long-lived worker would otherwise run the old rules until its
@@ -900,6 +908,45 @@ def task_worktree(binary, bead):
     print(root)
 
 
+def close_claims(binary, args):
+    status = subprocess.run([binary, *args]).returncode
+    # A reason or another option value can itself be a task ID. Confirm the
+    # closed state before signalling a worker, including on partial success.
+    for bead in set(args[1:]):
+        if not BEAD_ID.fullmatch(bead):
+            continue
+        lock = heartbeat_lock(bead)
+        try:
+            if not lock.exists():
+                continue
+            row, = json.loads(subprocess.check_output(
+                [binary, "show", bead, "--json"], stderr=subprocess.DEVNULL, timeout=5))
+            if row["id"] == bead and row["status"] == "closed":
+                lock.unlink(missing_ok=True)
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+            pass  # The worker can still detect the lost lease at renewal.
+    return status
+
+
+def in_dibs_terms(output, rename):
+    """Native output names its own command, bd. Through this wrapper the
+    command is dibs, and a plain bd on the same machine may be another tool.
+    Drop the tip to run bd setup, which a hub client must not, and where the
+    output is the CLI's own text rather than task titles, name dibs."""
+    kept = b"".join(line for line in output.splitlines(keepends=True)
+                    if not (b"bd setup" in line and re.match(rb"[^a-zA-Z0-9]*tip:", line, re.I)))
+    return re.sub(rb"(?<![\w/.-])bd (?=[a-z])", b"dibs ", kept) if rename else kept
+
+
+def relay(binary, args, rename):
+    """Run a short native command and show its output in dibs terms."""
+    result = subprocess.run([binary, *args], capture_output=True)
+    structured = any(arg in ("--json", "--json=true") for arg in args)
+    sys.stdout.buffer.write(result.stdout if structured else in_dibs_terms(result.stdout, rename))
+    sys.stderr.buffer.write(in_dibs_terms(result.stderr, rename))
+    return result.returncode
+
+
 def main(machine, binary, args):
     try:
         process, ancestor_tool = owner(os.getppid(), processes("-ax"))
@@ -976,6 +1023,12 @@ def main(machine, binary, args):
             claims = [arg for arg in args[:end] if arg.split("=")[0] == "--claim"]
             if claims and claims[-1] in ("--claim", "--claim=true"):
                 return claim(binary, args, metadata, process)
+    if args and args[0] in ("close", "done") and os.environ.get("BEADS_DIR"):
+        return close_claims(binary, args)
+    if args[:1] in (["gate"], ["help"]) or any(arg in ("-h", "--help") for arg in args):
+        return relay(binary, args, rename=True)
+    if args[:1] == ["ready"]:
+        return relay(binary, args, rename=False)
     if args and args[0] in ("create", "new"):
         try:
             args = create_arguments(args, metadata)

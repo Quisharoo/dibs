@@ -1139,3 +1139,89 @@ printf '[{"id":"%s","labels":[ "repo:%s" ],"assignee":"%s","status":"in_progress
   assert.notEqual(run('hub-a').status, 0);
   assert.equal(readFileSync(join(first, 'draft'), 'utf8'), 'pending');
 });
+
+test('ready hides the native setup tip and preserves task titles and errors', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'dibs-ready-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const fake = join(dir, 'bd');
+  writeFileSync(
+    fake,
+    `#!/bin/sh
+echo "hub-1 Tip: document bd setup"
+echo "💡 Tip: Run 'bd setup claude'"
+echo "Tip: Run 'bd setup claude'" >&2
+echo "warning" >&2
+exit 3
+`,
+    { mode: 0o755 }
+  );
+  const result = spawnSync('python3', [script, fake, 'ready'], {
+    env: { ...process.env, BEADS_HUB_MACHINE: 'test' },
+    encoding: 'utf8'
+  });
+  assert.equal(result.status, 3);
+  assert.equal(result.stdout, 'hub-1 Tip: document bd setup\n');
+  assert.equal(result.stderr, 'warning\n');
+});
+
+test('gate and help output name dibs, never a bare bd, and keep task ids and paths', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'dibs-gate-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const fake = join(dir, 'bd');
+  writeFileSync(
+    fake,
+    `#!/bin/sh
+echo "Created gate bd-1x"
+echo "Resolve with: bd gate resolve bd-1x"
+echo "Usage: bd gate [command]  (see /usr/bin/bd show)"
+echo "Run 'bd gate --help' for details" >&2
+`,
+    { mode: 0o755 }
+  );
+  for (const args of [['gate', 'create'], ['gate', '--help'], ['help']]) {
+    const result = spawnSync('python3', [script, fake, ...args], {
+      env: { ...process.env, BEADS_HUB_MACHINE: 'test' },
+      encoding: 'utf8'
+    });
+    assert.equal(result.status, 0, args.join(' '));
+    assert.equal(
+      result.stdout,
+      'Created gate bd-1x\nResolve with: dibs gate resolve bd-1x\nUsage: dibs gate [command]  (see /usr/bin/bd show)\n'
+    );
+    assert.equal(result.stderr, "Run 'dibs gate --help' for details\n");
+  }
+});
+
+test('heartbeat exits on confirmed close or local launcher exit while holder lives', () => {
+  python(`
+import os, tempfile
+from subprocess import CompletedProcess
+from unittest.mock import patch
+heartbeat = m["heartbeat"]
+holder = m["Process"](10, 1, "start", "S", "bash")
+for close in (True, False):
+    with tempfile.TemporaryDirectory() as state, patch.dict(os.environ,
+            BEADS_DIR=state, BEADS_ACTOR="actor", DIBS_LOCAL_LAUNCHER="99"):
+        lock = m["heartbeat_lock"]("hub-1")
+        lock.parent.mkdir()
+        other = m["heartbeat_lock"]("hub-2")
+        other.touch()
+        def finish(seconds):
+            assert sleep.call_count == 1
+            if close:
+                def show(argv, **kwargs):
+                    bead = argv[2]
+                    status = "closed" if bead == "hub-1" else "in_progress"
+                    return json.dumps([dict(id=bead, status=status)])
+                with patch("subprocess.check_output", side_effect=show):
+                    assert m["close_claims"]("bd", ["close", "hub-1", "--reason", "hub-2"]) == 0
+            else:
+                launcher.side_effect = ProcessLookupError
+        with lock.open("w") as fd, patch.dict(heartbeat.__globals__, processes=lambda *a: {10: holder}), \\
+                patch("os.kill") as launcher, patch("time.sleep", side_effect=finish) as sleep, \\
+                patch("subprocess.run", return_value=CompletedProcess([], 0)):
+            heartbeat("bd", fd.fileno(), 10, "start", "hub-1")
+            assert sleep.call_count == 1 and other.exists()
+            launcher.assert_called_with(99, 0)
+`);
+});

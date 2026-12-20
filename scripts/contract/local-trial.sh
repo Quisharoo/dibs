@@ -46,6 +46,10 @@ if ((status == 0)) || [[ $refusal != "$one is held by "*"run dibs ready"* ]] || 
 fi
 BEADS_CALLER_SESSION=a dibs close "$one" --reason 'Local trial works'
 [[ $(dibs show "$one" --json | jq -r '.[0].status') == closed ]]
+# A claim left open when the trial stops must not leave its heartbeat behind.
+two=$(BEADS_CALLER_SESSION=a dibs create 'Task two' -d demo --acceptance closed --silent)
+BEADS_CALLER_SESSION=a dibs update "$two" --claim
+pgrep -f "heartbeat-worker $bin/bd " > /dev/null || { echo 'An open claim started no heartbeat worker' >&2; exit 1; }
 
 kill "$launcher"
 wait "$launcher" 2>/dev/null || true
@@ -56,4 +60,12 @@ for port in 28130 28131 28132; do
     exit 1
   fi
 done
-echo 'local trial: create, claim, refused second claim and close all passed'
+for _ in $(seq 20); do
+  pgrep -f "heartbeat-worker $bin/bd " > /dev/null || break
+  sleep 0.5
+done
+if pgrep -fl "heartbeat-worker $bin/bd " >&2; then
+  echo 'Heartbeat workers outlived the launcher by 10s' >&2
+  exit 1
+fi
+echo 'local trial: create, claim, refused second claim, close and clean stop all passed'
