@@ -233,3 +233,85 @@ test('a superseded pick closes the waiting work; a comment still dispatches', as
     ['g3', undefined]
   ]);
 });
+
+test('a failed resolution rejects after other answers land and alerts once per streak', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'inbox-failure-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const h = memoryHarness('owner');
+  /** @type {string[]} */
+  const notices = [];
+  /** @type {string[]} */
+  const resolved = [];
+  let open = [{ id: 'g1' }, { id: 'g2' }];
+  let broken = true;
+  const sync = () =>
+    syncInbox({
+      channels: [
+        {
+          ...h.channel(),
+          async notify(text) {
+            notices.push(text);
+          }
+        }
+      ],
+      open,
+      stateFile: join(directory, 'inbox.json'),
+      resolve: async (id) => {
+        if (broken && id === 'g1')
+          throw new Error('core unavailable\nmore details');
+        resolved.push(id);
+      }
+    });
+  await sync();
+  h.close('1', 'owner');
+  h.close('2', 'owner');
+  await assert.rejects(sync(), AggregateError);
+  assert.deepEqual(resolved, ['g2']);
+  open = [{ id: 'g1' }];
+  await assert.rejects(sync(), AggregateError);
+  assert.deepEqual(notices, []);
+  await assert.rejects(sync(), AggregateError);
+  await assert.rejects(sync(), AggregateError);
+  assert.deepEqual(notices, ['inbox g1: core unavailable']);
+  broken = false;
+  assert.deepEqual(await sync(), [0, 1]);
+  assert.deepEqual(resolved, ['g2', 'g1']);
+});
+
+test('a successful read resets posting failures and a failed notice retries', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'inbox-reset-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const h = memoryHarness('owner');
+  let offline = true;
+  let attempts = 0;
+  const sync = () =>
+    syncInbox({
+      stateFile: join(directory, 'inbox.json'),
+      open: [{ id: 'g1' }, { id: 'g2' }],
+      channels: [
+        {
+          ...h.channel(),
+          async open(id) {
+            if (offline && id === 'g1') throw new Error('post failed');
+            return h.channel().open();
+          },
+          async notify() {
+            if (++attempts === 1) throw new Error('delivery failed');
+          }
+        }
+      ],
+      resolve: async () => {
+        throw new Error('resolve failed');
+      }
+    });
+  await assert.rejects(sync(), AggregateError);
+  await assert.rejects(sync(), AggregateError);
+  assert.equal(h.posted(), 1);
+  offline = false;
+  assert.deepEqual(await sync(), [1, 0]);
+  h.close('2', 'owner');
+  for (const expected of [0, 0, 1, 2, 2]) {
+    await assert.rejects(sync(), AggregateError);
+    assert.equal(attempts, expected);
+  }
+});
