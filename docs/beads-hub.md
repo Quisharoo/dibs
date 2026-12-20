@@ -120,9 +120,11 @@ dependencies from `hub/package-lock.json`.
    SSH to the hub host, then deploy manually from the beads-hub checkout on
    `main`, whose `origin` is `BEADS_RELEASE_ORIGIN`. The host keeps that
    checkout at its clone path. The script fetches `origin/main` again before
-   accepting the requested full SHA. The default starts Dolt, core, automation,
-   a backup and the nightly timer, and the reclaim timer. The public unit is
-   installed, stopped and disabled.
+   accepting the requested full SHA. The default starts Dolt, core, automation
+   and a backup, and enables the nightly, reclaim, gate-alerts, handoff-wake,
+   activity-feed, ops-sync, weekly and auto-deploy timers
+   ([what each does unconfigured](core-setup.md#what-a-default-deploy-also-starts)).
+   The public unit is installed, stopped and disabled.
 
    ```bash
    cd ~/code/beads-hub
@@ -139,12 +141,14 @@ dependencies from `hub/package-lock.json`.
    commit, so merging is the only decision. deploy.sh health-checks the new
    release and restores the previous one if a check fails. Exit codes tell the
    timer what to do: 75 (sync window, conflicting deploy, stale consumer hook)
-   retries on the next run; 3 (schema migrations pending) opens a human gate;
-   any other failure files a bead with the log, labelled by
-   `BEADS_DEPLOY_FAILURE_LABELS` in deploy.env (default `ops`), so whatever
-   dispatches those labels to agents picks it up. Either way that commit is held
-   until main moves. Logs: `journalctl --user -u beads-hub-autodeploy.service`.
-   Revisit if a merge needs a staged rollout: hold that commit with
+   retries on the next run, and files a bead once deferrals last longer than
+   `BEADS_DEPLOY_DEFER_ALERT_SECONDS` (default an hour); 3 (schema migrations
+   pending) opens a human gate; any other failure files a bead with the log,
+   labelled by `BEADS_DEPLOY_FAILURE_LABELS` in deploy.env (default `ops`), so
+   whatever dispatches those labels to agents picks it up. Either way that
+   commit is held until main moves. Logs:
+   `journalctl --user -u beads-hub-autodeploy.service`. Revisit if a merge needs
+   a staged rollout: hold that commit with
    `echo <sha> > ~/services/beads-hub/autodeploy.held`.
 
    Auto-deploy runs only a main commit whose signature `git verify-commit`
@@ -292,12 +296,13 @@ private release.
 
 Both JavaScript listeners close stalled HTTP headers after 10 seconds, close
 idle keep-alive connections after 5 seconds, and return HTTP 408 if the request
-body takes more than 10 seconds. The rate limit is 240 requests per client and
-2,400 per listener per minute. Keep the listeners on loopback. Only listeners
-behind a front door that replaces `X-Forwarded-For` read it: the Funnel
-listeners (18132, 18135), the private Serve socket, and 18133 when the proxy
-profile fronts it. Elsewhere a local process could forge the header, so 18133 on
-a Tailscale hub budgets each bearer token instead.
+body takes more than 3 seconds. Enrollment is also capped at 300 requests a
+minute per listener. The rate limit is 240 requests per client and 2,400 per
+listener per minute. Keep the listeners on loopback. Only listeners behind a
+front door that replaces `X-Forwarded-For` read it: the Funnel listeners (18132,
+18135), the private Serve socket, and 18133 when the proxy profile fronts it.
+Elsewhere a local process could forge the header, so 18133 on a Tailscale hub
+budgets each bearer token instead.
 
 ## Releasing a core
 
@@ -565,7 +570,7 @@ instead of a Tailscale login.
    hub.example.test:10000 {
      @owner {
        remote_ip <owner-cidr>
-       path /admin /admin/login /admin/login/* /admin/passkey /admin/passkey/* /approve/*
+       path /admin /admin/login /admin/login/* /admin/passkey /admin/passkey/* /admin/telegram /approve/*
      }
      handle @owner {
        reverse_proxy 127.0.0.1:18133
@@ -602,8 +607,8 @@ instead of a Tailscale login.
    previous config running; `journalctl -u caddy` shows why it failed.
 
 5. Deploy, open `https://<host>:10000/admin`, sign in with the key and approve
-   the hub host's own machine from `/join`; decision answers run through it
-   ([Enroll the hub host's own `dibs`](#enroll-the-hub-hosts-own-dibs)).
+   the hub host's own machine from `/join`; auto-deploy files its beads through
+   it ([Enroll the hub host's own `dibs`](#enroll-the-hub-hosts-own-dibs)).
    Sessions last 12 hours. On `/admin`, choose **Sign out all devices** to end
    all owner sessions immediately, including this one, without restarting. The
    owner key and registered passkeys still work. Restarting the automation
@@ -908,11 +913,10 @@ closes its ask.
 
 ### Enroll the hub host's own `dibs`
 
-`beads-hub-gate-alerts.service` applies every answer by running `dibs` on the
-hub host, from `~/.local/bin` of the hub user. Without it an answer is
-acknowledged in the channel but the gate stays open, and the run fails with
-`spawn bdh ENOENT`. Answers are kept and land once `dibs` works. So, once, as
-the hub user on the hub host:
+`beads-hub-gate-alerts.service` applies answers directly to the local core with
+the hub's `gateway-token`, so answers need no client on the hub host.
+Auto-deploy does: it files its failure and deferral beads through `dibs` in the
+hub user's `~/.local/bin`. So, once, as the hub user on the hub host:
 
 1. Run the install block from the [client guide](client.md) with
    `BEADS_HUB_HOST` set to the hub's own DNS name. On a private-CA hub use the
@@ -927,7 +931,7 @@ the hub user on the hub host:
 `beads-hub-gate-alerts.timer` syncs open gates every 20 seconds. Without channel
 configuration it logs the required files and sends nothing. Check
 `journalctl --user -u beads-hub-gate-alerts` for errors. The admin page lists
-open gates under “Waiting on you”.
+open gates under “Needs your answer”.
 
 It polls instead of following `events:watch` because the events journal is off,
 and enabling it adds a journal write to every mutation. Revisit if: something
@@ -956,9 +960,6 @@ Channels:
 | `github`   | `inbox-app.env`, `inbox-app.pem` | Closing or commenting on the inbox issue        |
 | `telegram` | `telegram.env`                   | A button press, or a reply to the hub's message |
 | `matrix`   | `matrix.env`                     | A reply or thread reply to the hub's message    |
-
-Every channel needs the [hub host's own `dibs`](#enroll-the-hub-hosts-own-dibs)
-before answers land.
 
 ### GitHub
 
@@ -1005,8 +1006,7 @@ from the link and press Start, then press Check. The link carries a one-time
 code, so only the account that opens it becomes the approver. The hub writes
 `telegram.env`, then lists `telegram` first in `channels.json` (keeping any
 channel already listed, or GitHub if it was in use) and sends a test message.
-The page connects one bot; to change it, remove `telegram.env` first. The hub
-host still needs its [own `dibs`](#enroll-the-hub-hosts-own-dibs).
+The page connects one bot; to change it, remove `telegram.env` first.
 
 By hand:
 
@@ -1025,8 +1025,6 @@ By hand:
 
 4. Put `telegram` first in `channels.json`, followed by `github` if GitHub still
    has open asks.
-5. [Enroll the hub host's own `dibs`](#enroll-the-hub-hosts-own-dibs) if you
-   haven't.
 
 Each decision arrives with one button per option, recommended first, and a "None
 of these" button that declines. A task arrives with Done and Not done. Reply to
@@ -1059,8 +1057,6 @@ timer, so it needs no public address.
 
 4. Put `matrix` first in `channels.json`, followed by any channel that still has
    open asks.
-5. [Enroll the hub host's own `dibs`](#enroll-the-hub-hosts-own-dibs) if you
-   haven't.
 
 Each decision arrives with its options numbered, recommended first, and a last
 "None of these" option that declines. A task offers 1 Done and 2 Not done. Reply
@@ -1166,7 +1162,7 @@ same origin.
 1. Open your bookmark. Match the 12 characters with the device requesting
    access. Deny unfamiliar requests. Select the space and tools, then approve.
    For OAuth, return to the requesting browser to finish.
-2. Expand an entry under Saved grants to review access. To revoke the whole
+2. Expand an entry under Saved access to review access. To revoke the whole
    entry, tick the confirmation and press **Revoke**. The next request must
    authenticate again. After concurrent registry changes, refresh and recheck.
 
@@ -1238,7 +1234,8 @@ Enable the optional `host_health` section of `~/.config/beads-hub/ops.json`
 using `ops/ops.json.example`. The ten-minute sync reads the local root
 filesystem and the last vps-health CSV sample (UTC timestamp, four resource
 fields plus disk level, status, failures). A sample older than 45 minutes, a
-failed check, or root usage above 90% opens one dispatch task per host.
+failed check, or root usage above 90% opens one ops task per host (labels `ops`,
+`vps-health`, `needs:host`; never dispatched).
 
 Set `read_last_success` to an operator-controlled argument list for a read-only
 command through the backup relay. Its first output field must be an ISO 8601

@@ -25,7 +25,8 @@ says how to reverse every step.
 - Only for a hub on a private CA: the CA file and its SHA-256, from the owner
   through a channel you already trust. Without them the link fails with a
   certificate error (curl exit 60).
-- A Mac or Linux shell for the installer. In a chat app, use the
+- A Mac or Linux shell with curl, Python 3, Node.js, tar and sha256sum (or
+  shasum) for the installer. In a chat app, use the
   [connector](beads-hub.md#chatgpt-and-claude) if the hub is publicly reachable.
   For a one-off cloud shell with current hooks, prefer `--pair-session`. Allow
   HTTPS to that host, github.com and release-assets.githubusercontent.com. The
@@ -81,9 +82,9 @@ changed with a one-line explanation each. Don't commit. If I don't want them,
 discard them with git.
 ```
 
-It adds hub guidance to `AGENTS.md` and session hooks for Claude Code and Codex.
-Review and commit the files, then restart the agent. In Codex, approve the hooks
-with `/hooks`.
+It adds hub guidance to `AGENTS.md` and `CLAUDE.md`, and session hooks for
+Claude Code (`.claude/`) and Codex (`.codex/hooks.json`). Review and commit the
+files, then restart the agent. In Codex, approve the hooks with `/hooks`.
 
 ## 4. Run a first task
 
@@ -129,8 +130,8 @@ Run `dibs health` and summarise the result.
   accepting its key at once.
 - **The install:** delete the installed `dibs` symlink, `bdh`, `bd-hub` and the
   `beads-*` helpers from `~/.local/bin`, then the `~/.local/share/beads-hub` and
-  `~/.config/beads-hub` folders. The installer doesn't edit your shell settings,
-  so nothing else is left behind.
+  `~/.config/beads-hub` folders. Unless you passed `--setup-path`, the installer
+  doesn't edit your shell settings. It also turns off bd's usage metrics.
 
 Or paste:
 
@@ -148,10 +149,10 @@ folders. List what you will delete and wait for my OK first.
 | `dibs: command not found`                                    | Run `export PATH="$HOME/.local/bin:$PATH"`. The installer prints the line that makes it permanent.                            |
 | The approval link stopped working                            | Links last ten minutes. Run the install block again for a fresh one.                                                          |
 | `Too many pending requests from this network`                | Only three machines per network wait at once. Get the waiting ones approved, or ask the owner to raise `pending_per_network`. |
-| The installer says the machine name is taken                 | Set a unique name first, for example `export BEADS_CLIENT_NAME=my-laptop`, and rerun.                                         |
+| The owner's page says `Name or key already registered`       | Set a unique name first, for example `export BEADS_CLIENT_NAME=my-laptop`, and rerun.                                         |
 | The installer refuses to send a saved credential             | A safeguard against sending your key to the wrong hub. Confirm the address with the owner.                                    |
 | A proxy error or `403` while downloading                     | Your network is blocking a required site. Allow the hub's address, `github.com` and `release-assets.githubusercontent.com`.   |
-| A new task is refused for missing acceptance                 | Add `--acceptance "<done when>"` to `dibs create`. The refusal names the fix.                                                 |
+| A new task or gate is refused                                | The refusal names the hub rule and the fix: acceptance, a project label, or a structured gate. `dibs conventions` lists them. |
 | `dibs health` shows `wrapper=stale`                          | Run the update command it prints. Clients also update themselves hourly.                                                      |
 | `dibs health` shows a space marked `no`, such as `garden:no` | Ask the owner for access to that space.                                                                                       |
 | curl exit 60 or a certificate error                          | The hub uses a private CA. Get the CA file and its SHA-256 from the owner and use the private-CA line in step 1.              |
