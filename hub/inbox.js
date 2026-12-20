@@ -276,23 +276,16 @@ export function coreTransport({
       });
     },
     async appendNote(id, line, dispatch) {
-      // The core has no append, so write against the revision just read and
-      // re-read on conflict: a concurrent note is never overwritten.
-      for (let attempt = 0; ; attempt++) {
-        const row = await show(id);
-        const notes = row.notes ? `${row.notes}\n${line}` : line;
-        try {
-          await request('PATCH', `/issues/${encodeURIComponent(id)}`, {
-            actor,
-            expected_version: row.revision,
-            patch: { ...(dispatch ? { add_labels: ['dispatch'] } : {}), notes }
-          });
-          return;
-        } catch (error) {
-          const status = /** @type {{status?: number}} */ (error).status;
-          if (attempt >= 4 || (status !== 409 && status !== 412)) throw error;
+      // append_notes is atomic in the core, so a concurrent note is never
+      // lost. Writing the whole notes field back is refused once a bead has
+      // notes (409 notes_overwrite_refused), which wedged every later answer.
+      await request('PATCH', `/issues/${encodeURIComponent(id)}`, {
+        actor,
+        patch: {
+          ...(dispatch ? { add_labels: ['dispatch'] } : {}),
+          append_notes: line
         }
-      }
+      });
     },
     async resolve(id, summary) {
       await request('POST', `/issues/${encodeURIComponent(id)}:close`, {
