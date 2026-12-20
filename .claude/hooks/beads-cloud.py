@@ -12,7 +12,7 @@ import tempfile
 home = Path.home()
 config = home / ".config/beads-hub"
 binary = home / ".local/bin/bdh"
-digest = "20d11ad4cd50a483dc8160747105553c5fed508b1e71489dbf8a8ee684cee4df"
+digest = "a716a595138203acdff31b8c94b778f9d74e31c9034c445346e5886542c41a7d"
 
 
 def pinned_ca():
@@ -120,7 +120,7 @@ def fetch_and_run(host, env, key, trust, pair):
         ["curl", "-qfsS", *trust, "--max-time", "15", f"https://{host}/install/v2"],
         env=download,
     )
-    own = b"836ac22aa2a0d0da829b8941ac74acf3f72537dd2fe15ffcdde8d14ee14a1dca  beads-agent-setup.js"
+    own = b"70eda24d620d1b2fb49d1eec338ffb3747af0518fa68b470775c7b5be47a6cad  beads-agent-setup.js"
     if script.count(own) != 1:
         raise ValueError("Refresh the Dibs setup hook. Client release mismatch.")
     canonical = script.replace(own, b"0" * 64 + b"  beads-agent-setup.js")

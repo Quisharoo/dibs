@@ -32,16 +32,21 @@ jobs:
       - name: Check
         if: matrix.node-version == '24.x'
         run: npm run all
-      # Release preparation runs these tests on the hub while the live hub holds
-      # its ports (hub-juaa0). A test that binds one fails here: let it share
-      # an existing listener instead.
-      - name: Test hub with the live hub's ports taken
+      # Release preparation (hub/deploy.sh) runs the hub tests in a bare copy of
+      # the commit with only the hub's production dependencies, while the live
+      # hub holds its ports (hub-juaa0). Mirror both: a test that binds a port,
+      # or a hub spec that imports a dev dependency such as prettier, fails here
+      # instead of on the hub's next deploy.
+      - name: Test hub as release preparation does
         if: matrix.node-version != '24.x'
         run: |
+          stage=$(mktemp -d)
+          git archive HEAD | tar -x -C "$stage"
+          (cd "$stage" && npm ci --prefix hub --omit=dev --ignore-scripts --no-audit --no-fund)
           node -e "for (let p = 18130; p <= 18136; p++) require('node:net').createServer((s) => s.end()).listen(p, '127.0.0.1')" &
           holder=$!
           sleep 1
-          npm run test:hub
+          (cd "$stage" && node --test hub/*.spec.js)
           kill "$holder"
 
   # The gateway in front of the pinned real core, driven by the pinned client.

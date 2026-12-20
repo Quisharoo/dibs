@@ -19,7 +19,7 @@ cd dibs
 ```
 
 On macOS, use [Docker Compose](#try-docker-compose). On Linux, you can also run
-[the local launcher](#run-a-local-hub) without Docker.
+[the local launcher](#local-trial-without-docker) without Docker.
 
 Know its limits before you start:
 
@@ -49,7 +49,7 @@ the old `docker-compose` (v1) command exists, install Docker Engine with the
 Compose plugin from
 [Docker's install guide](https://docs.docker.com/compose/install/linux/). Debian
 12's own `docker-compose` package is v1 and does not work here. No Docker? Use
-[the local launcher](#run-a-local-hub) instead.
+[the local launcher](#local-trial-without-docker) instead.
 
 From the checkout root, use Docker with Compose v2 on amd64 or arm64 (including
 Apple Silicon). The build downloads the pinned core, Beads CLI and Dolt for your
@@ -97,12 +97,15 @@ credentials and service logs under `/data/state`. Keep it private and retain the
 whole volume. Use `docker compose down` to finish. Adding `--volumes` deletes
 the tasks and credentials.
 
-## Run a local hub
+## Local trial without Docker
 
-For one machine, use the foreground launcher from the checkout. It binds Dolt,
-core and the CLI gateway to loopback ports 28130–28132. No front door or systemd
-setup is needed. Use Bash 4.3+, Node.js 22.16+, npm, Git, Python 3, jq, OpenSSL
-and the pinned binaries below.
+For a trial on one machine, use the foreground launcher from the checkout. It
+binds Dolt, core and the CLI gateway to loopback ports 28130–28132 and keeps its
+state wherever you point it. No front door or systemd setup is needed. Changing
+Dibs itself? Use the
+[contributor dev hub](../README.md#dev-hub-for-contributors) instead: it runs
+your checkout's gateway with the client already on `PATH`. Use Bash 4.3+,
+Node.js 22.16+, npm, Git, Python 3, jq, OpenSSL and the pinned binaries below.
 
 Run it as a regular user, not root: Beads refuses a root-owned workspace. In a
 fresh container, create one first (`useradd -m dibs && su - dibs`).
@@ -235,15 +238,43 @@ credentials never move: each machine enrolls with the shared hub afresh.
 | Tools on the hub        | Node.js 22.16+, npm, jq, curl, flock, sha256sum, tar, git, Go only for source builds, and `gh` only if you list consumers   | Verified (code)                                                                                               |
 | Binaries                | Beads v1.4.0 `bd` and Dolt v2.7.5 `dolt` at `~/services/beads-hub/bin/`. Deploy checks both versions exactly.               | Verified (code)                                                                                               |
 | A checkout of this repo | On `main`, with its `origin` URL equal to `BEADS_RELEASE_ORIGIN`.                                                           | Verified (code)                                                                                               |
-| Memory                  | The units are capped at 1152 MiB together in `hub/units/beads-hub.slice`. See below.                                        | Cap verified; host floor not measured                                                                         |
+| Memory                  | The units share one cap in `hub/units/beads-hub.slice`. See [Unit resources](#unit-resources).                              | Cap verified; host floor not measured                                                                         |
 | CPU architecture        | Linux amd64 or arm64. See below.                                                                                            | arm64 verified by CI (Compose quickstart); no long-running arm64 hub yet                                      |
 
-**Memory.** The three core services share `MemoryMax=1152M` in
-`beads-hub.slice`: Dolt 768M, core 256M, gateway 128M. Those are ceilings, not
-measured use. Nobody has measured the minimum host RAM. Release preparation
-(`npm ci`, the gateway tests and core installation) runs in your deploy shell,
-not in the slice, so size the host for that peak too. A host with less than 2
-GiB is untested here.
+### Unit resources
+
+Every hub unit runs in `beads-hub.slice`. Read from `hub/units`:
+
+<!-- generated:unit-resources -->
+
+| Unit                                 |  MemoryMax | CPUQuota |
+| ------------------------------------ | ---------: | -------: |
+| `beads-hub-activity-feed.service`    |       128M |      15% |
+| `beads-hub-automation.service`       |       128M |      25% |
+| `beads-hub-backup.service`           |       256M |      25% |
+| `beads-hub-core.service`             |       256M |      25% |
+| `beads-hub-dolt.service`             |       768M |      50% |
+| `beads-hub-gate-alerts.service`      |       128M |      15% |
+| `beads-hub-handoff-wake.service`     |       128M |      15% |
+| `beads-hub-household.service`        |       128M |      25% |
+| `beads-hub-ops-sync.service`         | slice only |     none |
+| `beads-hub-public.service`           |       192M |      25% |
+| `beads-hub-reclaim.service`          |       128M |      15% |
+| `beads-hub-space@.service`           |       128M |      25% |
+| `beads-hub-telegram.service`         |       128M |      15% |
+| `beads-hub-weekly.service`           | slice only |     none |
+| `beads-hub-workflow-webhook.service` | slice only |     none |
+
+All of them share `MemoryMax=1152M` in `beads-hub.slice`. The ceilings of the
+resident core (Dolt, core and gateway) add up to 1152 MiB of that 1152 MiB.
+
+<!-- /generated:unit-resources -->
+
+Those are ceilings, not measured use. Nobody has measured the minimum host RAM.
+Each [new space](beads-hub.md#create-a-space) adds a `beads-hub-space@` core
+inside the same cap. Release preparation (`npm ci`, the gateway tests and core
+installation) runs in your deploy shell, not in the slice, so size the host for
+that peak too. A host with less than 2 GiB is untested here.
 
 **arm64.** The client installer and `scripts/contract/fetch.sh` support Linux
 amd64 and arm64, with pinned checksums for each. CI runs the Compose quickstart
@@ -268,13 +299,13 @@ Clients reach the hub on 443 (installer) and the owner approves machines
 on 10000. Pick one way to serve them before step 1. The steps below mark each
 difference **Tailscale** or **Proxy**.
 
-|                     | Tailscale (default)                                                  | Proxy (`BEADS_FRONT_DOOR=proxy`)                                                                                                                    |
-| ------------------- | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| You need            | A tailnet with Funnel and HTTPS certificates allowed                 | A public DNS name (your domain, or a dynamic-DNS name), Caddy run as root so it can bind 443 and 10000                                              |
-| Certificates        | Tailscale issues them                                                | Caddy gets publicly trusted ones automatically, or issues them from its internal CA; clients then pin that CA ([Private CA](client.md#private-ca)). |
-| Owner approves with | The owner's Tailscale login, on a signed-in Tailscale device         | An owner key you keep in a password manager; the hub stores only its SHA-256                                                                        |
-| Private CLI port    | 10443, tailnet only                                                  | None. Clients use the installer and their own tokens.                                                                                               |
-| Details             | [Runbook, private first release](beads-hub.md#private-first-release) | [Runbook, without Tailscale](beads-hub.md#without-tailscale), [decision 0007](decisions/0007-front-door-without-tailscale.md)                       |
+|                     | Tailscale (default)                                          | Proxy (`BEADS_FRONT_DOOR=proxy`)                                                                                                                    |
+| ------------------- | ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| You need            | A tailnet with Funnel and HTTPS certificates allowed         | A public DNS name (your domain, or a dynamic-DNS name), Caddy run as root so it can bind 443 and 10000                                              |
+| Certificates        | Tailscale issues them                                        | Caddy gets publicly trusted ones automatically, or issues them from its internal CA; clients then pin that CA ([Private CA](client.md#private-ca)). |
+| Owner approves with | The owner's Tailscale login, on a signed-in Tailscale device | An owner key you keep in a password manager; the hub stores only its SHA-256                                                                        |
+| Private CLI port    | 10443, tailnet only                                          | None. Clients use the installer and their own tokens.                                                                                               |
+| Details             | [Steps](#steps), [runbook, deploys](beads-hub.md#deploys)    | [Runbook, without Tailscale](beads-hub.md#without-tailscale), [decision 0007](decisions/0007-front-door-without-tailscale.md)                       |
 
 Deploy refuses the proxy front door unless `enroll.json` uses owner-key
 approval, so a proxy can never sit in front of Tailscale-header approval.
@@ -288,11 +319,11 @@ approval, so a proxy can never sit in front of Tailscale-header approval.
 | Gateway | `beads-hub-automation.service` | 18133, 18135, `serve.sock` | Per-machine tokens, tool scopes, enrollment and approval, attribution. |
 | `dibs`  | on each client                 | none                       | The command agents use. Installed by the hub's `/install`.             |
 
-A default deploy also installs a backup timer and a reclaim timer. Backups write
-to `~/.local/share/beads-hub/backups`. Reclaim returns stale claims to open.
-Both belong to core operation.
-
-Go to [Optional extras](#optional-extras) for every other timer.
+A default deploy also runs a backup timer, which writes to
+`~/.local/share/beads-hub/backups`, and a reclaim timer, which returns stale
+claims to open. See
+[what a default deploy also starts](#what-a-default-deploy-also-starts) for
+every timer.
 
 ## Binaries and checksums
 
@@ -328,24 +359,24 @@ Everything below lives under `~/.config/beads-hub` on the hub host unless the
 path says otherwise. That directory is mode 0700. Never paste a secret into chat
 or a shell history; write each file directly with tracing off (`set +x`).
 
-| Path                                                                        | Mode           | What it is for                                                                           | Created by                                              | Required                               |
-| --------------------------------------------------------------------------- | -------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------- | -------------------------------------- |
-| `~/services/beads-hub/bin/bd`, `dolt`                                       | 0755           | Pinned Beads and Dolt binaries.                                                          | You, step 1                                             | Yes                                    |
-| `deploy.env`                                                                | 0600           | Hub DNS name, trusted release origin, front door, optional safeguards.                   | You, step 2                                             | Yes                                    |
-| `gateway-token`                                                             | 0600           | The gateway's bearer for the core. 64 hex characters.                                    | You, step 3                                             | Yes                                    |
-| `core-tokens`                                                               | 0600           | The core's token file. One line holding the same token as `gateway-token`.               | You, step 3                                             | Yes                                    |
-| `automation.json`                                                           | 0600           | Scoped tokens for automation clients. Use `{}` until you have one.                       | You, step 3                                             | Yes                                    |
-| `enroll.json`                                                               | 0600           | Hub DNS name and how the owner approves (Tailscale login, or owner-key digest).          | You, step 4                                             | Yes, to enroll any client              |
-| `cloud-hook-repos`                                                          | 0600           | Repos that use the cloud hook, one `owner/repo` per line. May be empty.                  | You, step 4                                             | Yes, once `enroll.json` exists         |
-| `cli.json`                                                                  | 0600           | Registry of enrolled machines: SHA-256 of each token and its scopes.                     | You create `{}` (step 4); approvals and installers edit | Yes, to enroll any client              |
-| `dolt-credentials`                                                          | 0600           | Dolt `root` password. This file is its only copy.                                        | First deploy                                            | Created for you. Back it up.           |
-| `~/.config/beads/credentials`                                               | link           | Lets Beads read `dolt-credentials`.                                                      | First deploy                                            | Created for you                        |
-| `serve.sock`                                                                | socket         | The private gateway socket that Tailscale Serve maps to port 10000. Unused with a proxy. | Gateway at start                                        | Created for you                        |
-| `policy.json`                                                               | 0600           | Write rules, such as `{"require_acceptance": true}`.                                     | You                                                     | Optional                               |
-| `conventions.md`                                                            | 0600           | Labels and priorities served by `dibs conventions`.                                      | You, from `hub/conventions.md.example`                  | Optional                               |
-| `oauth-signing-key`                                                         | 0600           | Signs OAuth tokens for chat apps and the standalone GitHub listener.                     | You                                                     | Optional, chat apps only               |
-| `github-client-secret`, `hub.env`                                           | 0600           | The standalone GitHub OAuth listener (`--enable-public`).                                | You                                                     | Optional, not needed for the core path |
-| Deploy signers (`BEADS_DEPLOY_GNUPGHOME` or `BEADS_DEPLOY_ALLOWED_SIGNERS`) | operator-owned | Keys that auto-deploy trusts on `main`.                                                  | You                                                     | Needed only for auto-deploy            |
+| Path                                                                        | Mode           | What it is for                                                                                 | Created by                                              | Required                               |
+| --------------------------------------------------------------------------- | -------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------- | -------------------------------------- |
+| `~/services/beads-hub/bin/bd`, `dolt`                                       | 0755           | Pinned Beads and Dolt binaries.                                                                | You, step 1                                             | Yes                                    |
+| `deploy.env`                                                                | 0600           | Hub DNS name, trusted release origin, front door, optional safeguards.                         | You, step 2                                             | Yes                                    |
+| `gateway-token`                                                             | 0600           | The gateway's bearer for the core. 64 hex characters.                                          | You, step 3                                             | Yes                                    |
+| `core-tokens`                                                               | 0600           | The core's token file. One line holding the same token as `gateway-token`.                     | You, step 3                                             | Yes                                    |
+| `automation.json`                                                           | 0600           | Scoped tokens for automation clients. Use `{}` until you have one.                             | You, step 3                                             | Yes                                    |
+| `enroll.json`                                                               | 0600           | Hub DNS name and how the owner approves (Tailscale login, or owner-key digest).                | You, step 4                                             | Yes, to enroll any client              |
+| `cloud-hook-repos`                                                          | 0600           | Repos that use the cloud hook. May be empty. See [the runbook](beads-hub.md#cloud-hook-repos). | You, step 4                                             | Yes, once `enroll.json` exists         |
+| `cli.json`                                                                  | 0600           | Registry of enrolled machines: SHA-256 of each token and its scopes.                           | You create `{}` (step 4); approvals and installers edit | Yes, to enroll any client              |
+| `dolt-credentials`                                                          | 0600           | Dolt `root` password. This file is its only copy.                                              | First deploy                                            | Created for you. Back it up.           |
+| `~/.config/beads/credentials`                                               | link           | Lets Beads read `dolt-credentials`.                                                            | First deploy                                            | Created for you                        |
+| `serve.sock`                                                                | socket         | The private gateway socket that Tailscale Serve maps to port 10000. Unused with a proxy.       | Gateway at start                                        | Created for you                        |
+| `policy.json`                                                               | 0600           | Write rules, such as `{"require_acceptance": true}`.                                           | You                                                     | Optional                               |
+| `conventions.md`                                                            | 0600           | Labels and priorities served by `dibs conventions`.                                            | You, from `hub/conventions.md.example`                  | Optional                               |
+| `oauth-signing-key`                                                         | 0600           | Signs OAuth tokens for chat apps and the standalone GitHub listener.                           | You                                                     | Optional, chat apps only               |
+| `github-client-secret`, `hub.env`                                           | 0600           | The standalone GitHub OAuth listener (`--enable-public`).                                      | You                                                     | Optional, not needed for the core path |
+| Deploy signers (`BEADS_DEPLOY_GNUPGHOME` or `BEADS_DEPLOY_ALLOWED_SIGNERS`) | operator-owned | Keys that auto-deploy trusts on `main`.                                                        | You                                                     | Needed only for auto-deploy            |
 
 Client side, under `~/.config/beads-hub` on each enrolled machine: the hub name
 in `host` and a per-machine gateway token. The installer creates both with your
@@ -435,20 +466,26 @@ later; a missing one fails the deploy then.
    chmod 600 enroll.json cli.json cloud-hook-repos
    ```
 
-5. **Deploy.** Follow the deploy block in the
-   [runbook, step 3](beads-hub.md#private-first-release). In short:
+5. **Deploy.** From the checkout on `main`, whose `origin` is
+   `BEADS_RELEASE_ORIGIN`. This is the one deploy command; later manual deploys,
+   `--enable-public` and `--migrate` reruns use it too.
 
    ```sh
    cd ~/code/beads-hub
    git switch main && git fetch origin main
    release_sha=$(git rev-parse origin/main)
    git show "$release_sha:hub/deploy.sh" | bash -s -- deploy "$release_sha"
+   journalctl --user -u beads-hub-backup.service -n 15
+   jq -r .project_id ~/.local/state/beads-hub/workspace/.beads/metadata.json
    ```
 
-   The deploy installs dependencies, runs the gateway tests, fetches the core,
-   starts the services, takes a backup and health-checks everything. It rolls
-   back on a failed check. If it stops with exit 3, a Beads schema migration
-   needs your consent; read the runbook before rerunning with `--migrate`.
+   The script fetches `origin/main` again before accepting the full SHA. It
+   installs dependencies, runs the gateway tests, fetches the core, starts the
+   services, takes a backup and health-checks everything. It rolls back on a
+   failed check. If it stops with exit 3, a Beads schema migration needs your
+   consent; read [migrations](beads-hub.md#schema-migrations) before rerunning
+   with `--migrate`. After this the hub deploys itself
+   ([auto-deploy](beads-hub.md#auto-deploy)).
 
 6. **Add the routes.**
 
@@ -457,7 +494,11 @@ later; a missing one fails the deploy then.
    and only the approval paths on 10000 to the gateway. Check from outside that
    only those answer.
 
-   **Tailscale:**
+   **Tailscale:** compare `tailscale serve status` with the
+   [port table](beads-hub.md#dibs) first. The unprivileged hub user may need
+   `sudo -n` for Serve. Funnel 443 serves either this installer or the
+   [OAuth MCP listener](beads-hub.md#optional-standalone-github-oauth-listener),
+   never both.
 
    ```sh
    sudo -n tailscale serve --bg --https=10000 "unix:$HOME/.config/beads-hub/serve.sock"
@@ -466,7 +507,10 @@ later; a missing one fails the deploy then.
    tailscale serve status
    ```
 
-   Check from off the tailnet that 10000 and 10443 are unreachable.
+   Check from off the tailnet that 10000 and 10443 are unreachable. After an
+   upgrade, repeat the 10000 command. From the tailnet, make a disposable issue
+   and check its history, and check that a read-only automation token gets 403
+   for a write.
 
 7. **Enroll the first client.** On the client machine, run the install block
    from the [client guide](client.md) with `BEADS_HUB_HOST` set to your hub's
@@ -531,21 +575,39 @@ tools you install, are out of scope.
 
 ## What a default deploy also starts
 
-A default deploy enables more timers than the core needs. Each one exits 0 when
-its config is absent, but they still run. Disable what you do not use.
+A default deploy starts Dolt, core, the gateway and a backup, and enables every
+timer below. The public unit is installed, stopped and disabled. Read from
+`hub/units`:
 
-| Timer                           | Without its config                                                                                                                                       |
-| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `beads-hub-gate-alerts.timer`   | Logs the files it needs and sends nothing.                                                                                                               |
-| `beads-hub-handoff-wake.timer`  | Logs that `handoff-wake.json` is missing and exits 0.                                                                                                    |
-| `beads-hub-activity-feed.timer` | Logs that `activity-feed.json` is missing and exits 0.                                                                                                   |
-| `beads-hub-ops-sync.timer`      | Prints "ops-sync is not configured" and exits 0. It runs `/usr/bin/python3`.                                                                             |
-| `beads-hub-weekly.timer`        | Skipped unless `ops.json` exists.                                                                                                                        |
-| `beads-hub-autodeploy.timer`    | Checks `origin/main` in `~/code/beads-hub` every five minutes. Refuses to deploy until you name signers, and files a bead through the hub host's `dibs`. |
+<!-- generated:timers -->
+
+| Timer                           | Runs                               | Description                                          |
+| ------------------------------- | ---------------------------------- | ---------------------------------------------------- |
+| `beads-hub-activity-feed.timer` | 1 minute after the last run ends   | Check for bead status changes to post                |
+| `beads-hub-autodeploy.timer`    | 5 minutes after the last run ends  | Check Beads Hub main for a new release               |
+| `beads-hub-backup.timer`        | `OnCalendar=*-*-* 03:05:00 UTC`    | Nightly Beads Hub backup                             |
+| `beads-hub-gate-alerts.timer`   | 20 seconds after the last run ends | Check for new Beads human gates                      |
+| `beads-hub-handoff-wake.timer`  | 1 minute after the last run ends   | Check for unclaimed agent handoffs                   |
+| `beads-hub-ops-sync.timer`      | `OnCalendar=*:0/10`                | Reconcile operational beads every ten minutes        |
+| `beads-hub-reclaim.timer`       | 2 minutes after the last run ends  | Check for expired Beads Hub leases                   |
+| `beads-hub-weekly.timer`        | `OnCalendar=*-*-* 04:15:00 UTC`    | Collect mature weekly cohorts and retry missed weeks |
+
+<!-- /generated:timers -->
+
+Backup and reclaim belong to core operation. The rest exit 0 when their config
+is absent, but they still run. Disable what you do not use.
+
+| Timer           | Without its config                                                                                   |
+| --------------- | ---------------------------------------------------------------------------------------------------- |
+| `gate-alerts`   | Logs the files it needs and sends nothing.                                                           |
+| `handoff-wake`  | Logs that `handoff-wake.json` is missing and exits 0.                                                |
+| `activity-feed` | Logs that `activity-feed.json` is missing and exits 0.                                               |
+| `ops-sync`      | Prints "ops-sync is not configured" and exits 0. It runs `/usr/bin/python3`.                         |
+| `weekly`        | Skipped unless `ops.json` exists.                                                                    |
+| `autodeploy`    | Refuses to deploy until you name signers ([auto-deploy](beads-hub.md#auto-deploy)) and files a bead. |
 
 Each deploy re-enables the timers its release ships, so a disable lasts only
-until the next deploy. For auto-deploy and its signing keys, see
-[the runbook](beads-hub.md#private-first-release), step 3.
+until the next deploy.
 
 ## GitHub Actions as a client
 
@@ -565,7 +627,7 @@ Skip them until the core works.
 | Extra          | What it is                                                                                                  | Where                                                                                                                                |
 | -------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | Dispatch       | Starts coding agents for ready work. **macOS launchd only today.** Nothing ships for Linux systemd or cron. | [dispatch.md](dispatch.md), `ops/install-dispatch.sh`                                                                                |
-| ops-sync       | A ten-minute job that syncs PRs, CI and incidents into beads. Needs `ops.json`.                             | [Where the watch list lives](beads-hub.md#where-the-watch-list-lives), `ops/`                                                        |
+| ops-sync       | A timer job that syncs PRs, CI and incidents into beads. Needs `ops.json`.                                  | [Where the watch list lives](beads-hub.md#where-the-watch-list-lives), `ops/`                                                        |
 | Auto-merge     | PRs from the owner merge themselves when checks pass. Armed by ops-sync, single author.                     | [Decision records](decisions/README.md)                                                                                              |
 | Codex review   | An automated review gate on pull requests.                                                                  | [Decision records](decisions/README.md)                                                                                              |
 | Decision inbox | Human decisions sent to GitHub issues, Telegram or Matrix. Needs the hub host's own `dibs` (step 7).        | [Human gate alerts](beads-hub.md#human-gate-alerts)                                                                                  |

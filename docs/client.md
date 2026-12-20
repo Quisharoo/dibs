@@ -89,10 +89,13 @@ export in the current shell too. Login shells and unattended jobs may need their
 own PATH configuration.
 
 The installer requires curl, Python 3, Node.js, tar and sha256sum or shasum, on
-arm64 or x86-64 macOS or glibc Linux. Use a Debian-based container for the
-pinned Linux binary. The client generates its own key, and an interrupted
-install resumes with the same one. Set `BEADS_CLIENT_NAME` to override the
-hostname. Before enrolling a revoked client again, remove its gateway token.
+arm64 or x86-64 macOS or glibc Linux, and names anything missing. Use a
+Debian-based container for the pinned Linux binary. It writes only to your home
+directory (`~/.local/bin`, `~/.local/share/beads-hub`, `~/.config/beads-hub`)
+and needs no admin password. The client generates its own key; nobody ever sends
+you one. Nothing connects until the owner approves, and an interrupted install
+resumes with the same key. Set `BEADS_CLIENT_NAME` to override the hostname.
+Before enrolling a revoked client again, remove its gateway token.
 
 ## Optional agent hooks
 
@@ -117,13 +120,23 @@ prints how long each step took, and `wrapper=stale` with the update command when
 this `dibs` doesn't match the hub's version. Use `dibs self-check --verbose` for
 all scopes.
 
+### Spaces
+
 Separate projects live in hub spaces, not in the work queue. `dibs health` lists
 them as `spaces=garden:yes,shop:no`. Run any native command in a space with
 `dibs --space garden <command>`, for example `dibs --space garden ready` or
-`dibs --space garden create "Prune roses"`. For a space marked `no`, ask the
-owner to run `hub/grant-space.sh <machine> <space>` on the hub. `health`,
-`doctor`, `self-check`, `conventions`, `setup`, `unclaim`, agent hooks and
-updates are for the work queue only.
+`dibs --space garden create "Prune roses"`. Each space gets a workspace of its
+own, connected once to `/garden` on whichever hub endpoint the machine uses. For
+a space marked `no`, ask the owner to
+[grant it](beads-hub.md#project-spaces-on-the-command-line).
+
+<!-- generated:space-refused -->
+
+These commands are for the work queue only, and `dibs --space` refuses them:
+`setup`, `agent-hook`, `self-update`, `self-check`, `health`, `doctor`,
+`conventions`, `unclaim`.
+
+<!-- /generated:space-refused -->
 
 ### Import open GitHub issues
 
@@ -308,12 +321,10 @@ comment, a close or `bdh heartbeat <id>`. Set `BEADS_HUB_IDLE_SECONDS`,
 to change these. Running workers pick up an updated client automatically.
 
 Only the holder, a coordinator or the hub owner can release a claim. The holder
-runs `bdh unclaim <id>`. The hub owner designates a coordinator machine with
-`hub/grant-release.sh <machine>`. On that machine, release another session's
-abandoned claim with `bdh unclaim <id> --force --reason "<why>"`. It names the
-current holder, so the hub refuses it if the claim has moved, and the reason
-goes in the bead's notes. The owner releases one from the hub's `/admin` page
-(Claimed work), from a phone or any browser.
+runs `bdh unclaim <id>`. On a coordinator machine, release another session's
+abandoned claim with `bdh unclaim <id> --force --reason "<why>"`. Granting a
+coordinator and the owner's release from `/admin`:
+[release an abandoned claim](beads-hub.md#release-an-abandoned-claim).
 
 ## Verify the installer
 
@@ -429,3 +440,31 @@ without delete or sweep. Keep the secret away from untrusted jobs.
    installation without asking for approval. On the hub run
    `./scripts/disconnect-machine.sh <assigned-name>` to revoke all copies, then
    remove the environment secret. Other identities keep working.
+
+## Undo
+
+- **A project's setup:** `dibs setup` only adds files to the project folder.
+  Before you commit, discard them with git; after, revert that commit.
+- **The connection:** ask the owner to disconnect the machine. The hub stops
+  accepting its key at once.
+- **The install:** delete the installed `dibs` symlink, `bdh`, `bd-hub` and the
+  `beads-*` helpers from `~/.local/bin`, then the `~/.local/share/beads-hub` and
+  `~/.config/beads-hub` folders. Unless you passed `--setup-path`, the installer
+  doesn't edit your shell settings. It also turns off bd's usage metrics.
+
+## Troubleshooting
+
+| What you see                                                 | Fix                                                                                                                           |
+| ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| Exit code 75, or `status=pending`                            | Waiting for approval. Send the owner the approval line, then rerun the install block.                                         |
+| `dibs: command not found`                                    | Run `export PATH="$HOME/.local/bin:$PATH"`. The installer prints the line that makes it permanent.                            |
+| The approval link stopped working                            | Links last ten minutes. Run the install block again for a fresh one.                                                          |
+| `Too many pending requests from this network`                | Only three machines per network wait at once. Get the waiting ones approved, or ask the owner to raise `pending_per_network`. |
+| The owner's page says `Name or key already registered`       | Set a unique name first, for example `export BEADS_CLIENT_NAME=my-laptop`, and rerun.                                         |
+| The installer refuses to send a saved credential             | A safeguard against sending your key to the wrong hub. Confirm the address with the owner.                                    |
+| A proxy error or `403` while downloading                     | Your network is blocking a required site. Allow the hub's address, `github.com` and `release-assets.githubusercontent.com`.   |
+| A new task or gate is refused                                | The refusal names the hub rule and the fix: acceptance, a project label, or a structured gate. `dibs conventions` lists them. |
+| `dibs health` shows `wrapper=stale`                          | Run the update command it prints. Clients also update themselves hourly.                                                      |
+| `dibs health` shows a space marked `no`, such as `garden:no` | Ask the owner for access to that space.                                                                                       |
+| curl exit 60 or a certificate error                          | The hub uses a private CA. Get the CA file and its SHA-256 from the owner and use the [Private CA](#private-ca) block.        |
+| Something else                                               | Have your agent run `dibs self-check --verbose` and send the owner its findings.                                              |
