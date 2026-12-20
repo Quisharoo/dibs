@@ -1,8 +1,8 @@
 # Dibs
 
-A shared to-do list for you and your AI agents, built on [**Beads**](https://github.com/gastownhall/beads).
+A shared to-do list for you and your AI agents, built on Beads.
 
-Beads tracks the work. Dibs lets your chat apps, coding agents and other machines use the same Beads list. You can report a login bug in ChatGPT on your phone, have Claude Code pick it up on your laptop and ask Codex what's left to do.
+[**Beads**](https://github.com/gastownhall/beads) tracks the work. Dibs lets your chat apps, coding agents and other machines use the same Beads list. You can report a login bug in ChatGPT on your phone, have Claude Code pick it up on your laptop and ask Codex what's left to do.
 
 **Everything on one machine?** [Beads on its own](https://github.com/gastownhall/beads) may be all you need.
 
