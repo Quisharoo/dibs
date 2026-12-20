@@ -409,6 +409,12 @@ async function preparedRelease(t) {
   await mkdir(binaries, { recursive: true });
   await mkdir(prepared, { recursive: true });
   await writeFile(join(prepared, '.prepared'), '');
+  // deploy.sh reads the work prefix from the release it activates.
+  await mkdir(join(prepared, 'hub'), { recursive: true });
+  await writeFile(
+    join(prepared, 'hub/work-prefix'),
+    await readFile(new URL('work-prefix', import.meta.url))
+  );
   await writeFile(
     join(binaries, 'bd'),
     '#!/bin/bash\necho "bd version 1.4.0"\n',
@@ -703,7 +709,7 @@ test('a deploy sets the saved Dolt root password before Beads reads the database
     `[[ $(< "$HOME/server-password") == ${password} ]] || { echo "Access denied for user 'root'" >&2; exit 1; }`
   );
   const home = join(root, '..', '..');
-  await mkdir(join(prepared, 'hub'));
+  await mkdir(join(prepared, 'hub'), { recursive: true });
   await writeFile(
     join(prepared, 'hub/dolt-root.sh'),
     await readFile(new URL('dolt-root.sh', import.meta.url))
@@ -781,7 +787,7 @@ async function firstDeploy(t) {
       .listen(18130, '127.0.0.1', () => resolve(true))
   );
   if (listening) t.after(() => dolt.close());
-  await mkdir(join(prepared, 'hub'));
+  await mkdir(join(prepared, 'hub'), { recursive: true });
   await writeFile(
     join(prepared, 'hub/dolt-root.sh'),
     await readFile(new URL('dolt-root.sh', import.meta.url))

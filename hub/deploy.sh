@@ -584,8 +584,9 @@ if [[ ! -f $state/workspace/.beads/metadata.json ]]; then
     # credentials file, so hand it the saved one.
     init=("$root/bin/bd")
     if [[ -n $dolt_root_helper ]]; then init=(bash "$dolt_root_helper" with-password "$root/bin/bd"); fi
+    read -r work_prefix < "$release/hub/work-prefix"
     "${init[@]}" init --server --external --server-port 18130 --skip-hooks --skip-agents \
-      --prefix hub --database beads_hub
+      --prefix "$work_prefix" --database beads_hub
   )
 fi
 (

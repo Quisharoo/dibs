@@ -11,12 +11,12 @@ import { getMigrations } from 'better-auth/db/migration';
 import { createHash, randomBytes } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
-import { decodeGrant, registerSpaces } from './connector.js';
+import { decodeGrant, registerSpaces, spaceInstructions } from './connector.js';
 import { bearerToken, clientAddress, createGatewayApp } from './http.js';
 import { usesItems } from './item-tools.js';
 import { serveMcp } from './mcp.js';
 import { html, layout, matchCode, styleHash } from './page.js';
-import { ACTOR, TASK_INSTRUCTIONS, registerTools, workTools } from './tools.js';
+import { ACTOR, registerTools, taskInstructions, workTools } from './tools.js';
 import { prepareSessions, workspaceSessions } from './workspace.js';
 
 /**
@@ -744,9 +744,13 @@ export async function createPublicApp(gateway, config) {
                 : undefined
             ),
           undefined,
-          TASK_INSTRUCTIONS
+          spaceInstructions(spaces, grants)
         );
       }
+      const space = names.get(audience) ?? 'work';
+      const granted = ceiling
+        ? ceiling.filter((t) => tools?.includes(t))
+        : tools;
       await serveMcp(
         request,
         response,
@@ -755,10 +759,13 @@ export async function createPublicApp(gateway, config) {
             server,
             board,
             approvedActor ?? actor,
-            ceiling ? ceiling.filter((t) => tools?.includes(t)) : tools
+            granted,
+            '',
+            undefined,
+            space
           ),
         undefined,
-        TASK_INSTRUCTIONS
+        taskInstructions(!granted || granted.includes('show') ? [space] : [])
       );
     });
   }
