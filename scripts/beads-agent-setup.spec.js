@@ -433,6 +433,7 @@ esac
     return result.stderr;
   };
   for (const change of [
+    { homepage: '' },
     { private: false },
     { fork: true },
     { owner: { id: 456 } },
@@ -440,7 +441,10 @@ esac
     { homepage: 'https://user@hub.example.test/join' },
     { homepage: 'https://hub.example.test/join?token=unsafe' }
   ]) {
-    assert.match(run(change), /No trusted Dibs hub/);
+    assert.match(
+      run(change),
+      /No trusted Dibs hub found.*Copy invite for an agent/
+    );
     assert.ok(!existsSync(log));
   }
   assert.match(run(), /release mismatch/);
