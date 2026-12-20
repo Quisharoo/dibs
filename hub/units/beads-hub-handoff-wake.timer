@@ -1,5 +1,6 @@
 [Unit]
 Description=Check for unclaimed agent handoffs
+ConditionPathExists=%h/.config/beads-hub/handoff-wake.json
 
 [Timer]
 OnActiveSec=1min

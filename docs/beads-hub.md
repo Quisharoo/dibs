@@ -115,7 +115,8 @@ consumers.
 
 ### Auto-deploy
 
-After the first deploy the hub deploys itself. `beads-hub-autodeploy.timer`
+Once `deploy.env` names trusted commit signers, the hub deploys itself.
+`beads-hub-autodeploy.timer`
 ([schedule](core-setup.md#what-a-default-deploy-also-starts)) checks
 `origin/main` and runs the [deploy command](core-setup.md#steps) for a new
 commit, so merging is the only decision. deploy.sh health-checks the new release
@@ -1109,7 +1110,8 @@ work. Copy the bead ID from the notice into the chat and ask:
 For automatic wake-ups, use the `url` target above with a webhook receiver that
 can run [an enrolled agent](quickstart.md) with write access.
 
-Without `handoff-wake.json` the timer logs once per run and sends nothing. Check
+Without `handoff-wake.json` a deploy leaves the timer off
+([turning a job on](core-setup.md#what-a-default-deploy-also-starts)). Check
 `journalctl --user -u beads-hub-handoff-wake`.
 
 ## Post an activity feed
@@ -1141,8 +1143,9 @@ exists, so enabling the feed posts no backlog. Configure
   number.
 
 A failed post is retried each run for a day, then dropped. A delivered one is
-never sent again. Without `activity-feed.json` the timer logs once per run and
-contacts nothing. Check `journalctl --user -u beads-hub-activity-feed`.
+never sent again. Without `activity-feed.json` a deploy leaves the timer off
+([turning a job on](core-setup.md#what-a-default-deploy-also-starts)). Check
+`journalctl --user -u beads-hub-activity-feed`.
 
 ## Approve on a phone
 

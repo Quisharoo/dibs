@@ -557,8 +557,8 @@ belong to features you can leave unconfigured.
 | `api.github.com`, `github.com` (`hub/inbox-github.js`, ops-sync)      | Runtime                                                                                  | Decision inbox issues through a GitHub App; ops-sync reads PRs and CI through `gh`                  | Yes: a GitHub App, a private repo | Yes: pick another channel in `channels.json`, and leave `ops.json` absent. Optional.                          |
 | `api.telegram.org`                                                    | Runtime (`hub/inbox-telegram.js`)                                                        | Polls and posts the decision inbox through your bot                                                 | Yes: a Telegram bot token         | Yes. Optional.                                                                                                |
 | Your `MATRIX_HOMESERVER`                                              | Runtime (`hub/inbox-matrix.js`)                                                          | Posts decisions to and reads answers from your room                                                 | Yes: a Matrix account and token   | Yes. Optional.                                                                                                |
-| The HTTPS webhook URLs you list in `handoff-wake.json`                | Runtime (`hub/handoff-wake.js`)                                                          | POSTs to wake an agent when a handoff waits                                                         | Whatever that service needs       | Yes: the timer exits 0 without its config. Optional.                                                          |
-| The HTTPS URLs you list in `activity-feed.json`                       | Runtime (`hub/activity-feed.js`)                                                         | Posts bead status changes                                                                           | Whatever that service needs       | Yes: the timer exits 0 without its config. Optional.                                                          |
+| The HTTPS webhook URLs you list in `handoff-wake.json`                | Runtime (`hub/handoff-wake.js`)                                                          | POSTs to wake an agent when a handoff waits                                                         | Whatever that service needs       | Yes: the timer stays off without its config. Optional.                                                        |
+| The HTTPS URLs you list in `activity-feed.json`                       | Runtime (`hub/activity-feed.js`)                                                         | Posts bead status changes                                                                           | Whatever that service needs       | Yes: the timer stays off without its config. Optional.                                                        |
 | `api.github.com`, `github.com` (`hub/public.js`)                      | Runtime, only with `--enable-public`                                                     | GitHub OAuth sign-in for chat apps                                                                  | Yes: a GitHub OAuth app           | Yes: not part of the core path. Optional.                                                                     |
 | `sentry.io`, `uptime.betterstack.com`, `appstoreconnect.apple.com`    | Runtime, only if `ops.json` names them (`ops/sync.py`)                                   | Syncs incidents, monitors and build status into beads                                               | Yes: a token for each             | Yes: ops-sync exits 0 when not configured. Optional.                                                          |
 | Tailscale control plane and certificate issuer                        | Deploy (`tailscale status`) and runtime, Tailscale front door only                       | Node identity, Funnel and HTTPS certificates                                                        | Yes: a Tailscale account          | Yes: use the proxy front door.                                                                                |
@@ -576,40 +576,36 @@ tools you install, are out of scope.
 
 ## What a default deploy also starts
 
-A default deploy starts Dolt, core, the gateway and a backup, and enables every
-timer below. The public unit is installed, stopped and disabled. Read from
-`hub/units`:
+A default deploy starts Dolt, core, the gateway and a backup. It enables only
+the timers that work without setup: backup, reclaim and gate-alerts, which
+delivers decisions once you connect a channel. Every other timer stays off until
+the file in the last column exists. The public unit is installed, stopped and
+disabled. Read from `hub/units`:
 
 <!-- generated:timers -->
 
-| Timer                           | Runs                               | Description                                          |
-| ------------------------------- | ---------------------------------- | ---------------------------------------------------- |
-| `beads-hub-activity-feed.timer` | 1 minute after the last run ends   | Check for bead status changes to post                |
-| `beads-hub-autodeploy.timer`    | 5 minutes after the last run ends  | Check Beads Hub main for a new release               |
-| `beads-hub-backup.timer`        | `OnCalendar=*-*-* 03:05:00 UTC`    | Nightly Beads Hub backup                             |
-| `beads-hub-digest.timer`        | `OnCalendar=*-*-* 19:00:00 UTC`    | Send the evening dispatch digest                     |
-| `beads-hub-gate-alerts.timer`   | 20 seconds after the last run ends | Check for new Beads human gates                      |
-| `beads-hub-handoff-wake.timer`  | 1 minute after the last run ends   | Check for unclaimed agent handoffs                   |
-| `beads-hub-ops-sync.timer`      | `OnCalendar=*:0/10`                | Reconcile operational beads every ten minutes        |
-| `beads-hub-reclaim.timer`       | 2 minutes after the last run ends  | Check for expired Beads Hub leases                   |
-| `beads-hub-weekly.timer`        | `OnCalendar=*-*-* 04:15:00 UTC`    | Collect mature weekly cohorts and retry missed weeks |
+| Timer                           | Runs                               | Description                                          | On when this exists        |
+| ------------------------------- | ---------------------------------- | ---------------------------------------------------- | -------------------------- |
+| `beads-hub-activity-feed.timer` | 1 minute after the last run ends   | Check for bead status changes to post                | `activity-feed.json`       |
+| `beads-hub-autodeploy.timer`    | 5 minutes after the last run ends  | Check Beads Hub main for a new release               | Always                     |
+| `beads-hub-backup.timer`        | `OnCalendar=*-*-* 03:05:00 UTC`    | Nightly Beads Hub backup                             | Always                     |
+| `beads-hub-digest.timer`        | `OnCalendar=*-*-* 19:00:00 UTC`    | Send the evening dispatch digest                     | `telegram.env`, `ops.json` |
+| `beads-hub-gate-alerts.timer`   | 20 seconds after the last run ends | Check for new Beads human gates                      | Always                     |
+| `beads-hub-handoff-wake.timer`  | 1 minute after the last run ends   | Check for unclaimed agent handoffs                   | `handoff-wake.json`        |
+| `beads-hub-ops-sync.timer`      | `OnCalendar=*:0/10`                | Reconcile operational beads every ten minutes        | `ops.json`                 |
+| `beads-hub-reclaim.timer`       | 2 minutes after the last run ends  | Check for expired Beads Hub leases                   | Always                     |
+| `beads-hub-weekly.timer`        | `OnCalendar=*-*-* 04:15:00 UTC`    | Collect mature weekly cohorts and retry missed weeks | `ops.json`                 |
 
 <!-- /generated:timers -->
 
-Backup and reclaim belong to core operation. The rest exit 0 when their config
-is absent, but they still run. Disable what you do not use.
+To turn an optional job on, write its file, then either run the next deploy or
+`systemctl --user enable --now beads-hub-<job>.timer`. To turn it off, remove
+the file: the next deploy leaves its timer disabled. Deploys decide from the
+files alone, so a timer you disable by hand while its file exists comes back
+with the next deploy.
 
-| Timer           | Without its config                                                                                   |
-| --------------- | ---------------------------------------------------------------------------------------------------- |
-| `gate-alerts`   | Logs the files it needs and sends nothing.                                                           |
-| `handoff-wake`  | Logs that `handoff-wake.json` is missing and exits 0.                                                |
-| `activity-feed` | Logs that `activity-feed.json` is missing and exits 0.                                               |
-| `ops-sync`      | Prints "ops-sync is not configured" and exits 0. It runs `/usr/bin/python3`.                         |
-| `weekly`        | Skipped unless `ops.json` exists.                                                                    |
-| `autodeploy`    | Refuses to deploy until you name signers ([auto-deploy](beads-hub.md#auto-deploy)) and files a bead. |
-
-Each deploy re-enables the timers its release ships, so a disable lasts only
-until the next deploy.
+Auto-deploy has no file. It turns on once `deploy.env` names trusted commit
+signers ([auto-deploy](beads-hub.md#auto-deploy)), and a deploy never stops it.
 
 ## GitHub Actions as a client
 

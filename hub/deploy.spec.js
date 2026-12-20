@@ -749,15 +749,22 @@ done
   );
 });
 
-test('a first deploy initializes the workspace as Dolt root with the saved password', async (t) => {
-  const { root, release, prepared, stub } = await preparedRelease(t);
+/**
+ * A first deploy on a fresh host that runs through activation: fake Dolt and
+ * Beads binaries, a listener on Dolt's port, and every systemctl call recorded
+ * in systemctl.log under the returned home.
+ *
+ * @param {TestContext} t
+ */
+async function firstDeploy(t) {
+  const { config, root, release, prepared, stub } = await preparedRelease(t);
   const home = join(root, '..', '..');
   // Activation uses GNU mv -T.
   if (process.platform === 'darwin') await stub('mv', 'exec gmv "$@"');
-  // Units start and pass their checks; this test is about bd init.
+  // Units start and pass their checks; each call is recorded.
   await stub(
     'systemctl',
-    '[[ "$*" == "--user is-active --quiet example-sync.service" ]] && exit 1\nexit 0'
+    'echo "$*" >> "$HOME/systemctl.log"\n[[ "$*" == "--user is-active --quiet example-sync.service" ]] && exit 1\nexit 0'
   );
   await stub(
     'curl',
@@ -816,6 +823,66 @@ touch "$HOME/initialized"
 `,
     { mode: 0o700 }
   );
+  return { config, home, release };
+}
+
+/**
+ * The timers a deploy enabled, from the recorded systemctl calls.
+ *
+ * @param {string} home
+ */
+async function enabledTimers(home) {
+  const log = await readFile(join(home, 'systemctl.log'), 'utf8');
+  return log
+    .split('\n')
+    .filter((line) => line.startsWith('--user enable '))
+    .flatMap((line) => line.split(' '))
+    .filter((word) => word.endsWith('.timer'))
+    .sort();
+}
+
+test('a default install schedules only the jobs that work without setup', async (t) => {
+  const { home, release } = await firstDeploy(t);
+
+  const result = await release();
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(
+    await enabledTimers(home),
+    [
+      'beads-hub-backup.timer',
+      'beads-hub-gate-alerts.timer',
+      'beads-hub-reclaim.timer'
+    ],
+    'An optional job is on only once its configuration exists (one small core): name the file it needs as ConditionPathExists in its .timer, which deploy.sh start_jobs reads'
+  );
+});
+
+test('a deploy turns on the optional jobs whose configuration exists', async (t) => {
+  const { config, home, release } = await firstDeploy(t);
+  await writeFile(join(config, 'ops.json'), '{}');
+  await writeFile(join(config, 'handoff-wake.json'), '{}');
+  await appendFile(
+    join(config, 'deploy.env'),
+    'BEADS_DEPLOY_ALLOWED_SIGNERS=/tmp/allowed-signers\n'
+  );
+
+  const result = await release();
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(await enabledTimers(home), [
+    'beads-hub-autodeploy.timer',
+    'beads-hub-backup.timer',
+    'beads-hub-gate-alerts.timer',
+    'beads-hub-handoff-wake.timer',
+    'beads-hub-ops-sync.timer',
+    'beads-hub-reclaim.timer',
+    'beads-hub-weekly.timer'
+  ]);
+});
+
+test('a first deploy initializes the workspace as Dolt root with the saved password', async (t) => {
+  const { home, release } = await firstDeploy(t);
 
   const result = await release();
 
