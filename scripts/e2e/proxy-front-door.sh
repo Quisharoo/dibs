@@ -57,6 +57,7 @@ run() { bash -e "$work/$1"; }
 fill() {
   local text
   text=$(< "$work/$1")
+  [[ $text == *"$2"* ]] || fail "$1 no longer contains '$2': update the fill in this script to match the doc"
   printf '%s\n' "${text//"$2"/$3}" > "$work/$1"
 }
 
@@ -101,6 +102,10 @@ tar -xzf "$work/dolt.tar.gz" -C "$work"
 install -m 755 "$work/dolt-linux-amd64/bin/dolt" "$bin/dolt"
 origin=$work/origin.git
 git init -q --bare -b main "$origin"
+# A push can start detached auto-maintenance in the origin, whose lock file
+# vanishes mid-copy and fails the clone below (maintenance.lock: No such file).
+git -C "$origin" config maintenance.auto false
+git -C "$origin" config receive.autogc false
 git -C "$repo" push -q "$origin" HEAD:refs/heads/main
 checkout=$work/beads-hub
 git clone -q "$origin" "$checkout"
@@ -130,7 +135,7 @@ pass 'enroll.json uses owner-key approval'
 
 step 'Step 5: deploy'
 block deploy docs/core-setup.md '## Steps' sh deploy.sh
-fill deploy '<your checkout>' "$checkout"
+fill deploy '~/code/beads-hub' "$checkout"
 run deploy
 for unit in beads-hub-dolt beads-hub-core beads-hub-automation; do
   systemctl --user is-active --quiet "$unit.service" || fail "$unit is not active"
