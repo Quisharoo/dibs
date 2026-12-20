@@ -5,7 +5,8 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
-const hub = dirname(fileURLToPath(import.meta.url));
+// Lives in scripts/ because hub specs run without dev dependencies at release.
+const hub = join(dirname(fileURLToPath(import.meta.url)), '../hub');
 
 test('the container image ships every file the hub imports', () => {
   // The Dockerfile copies hub/*.js and .dockerignore drops the specs.
