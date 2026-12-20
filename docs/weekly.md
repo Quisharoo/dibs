@@ -25,8 +25,18 @@ workspace. Only aggregates go into the private file.
   `shell_closes` counts distinct hub beads last closed that week by a shell
   caller. Agents share user accounts and scripts can run in shells. Neither
   proves human involvement. Bare legacy or service actors are unclassified.
-- Median dispatch seconds runs from the earliest active dispatch label (from
-  `policy.json`) to the first subsequent claim, for beads first claimed under
-  those labels that week. Retries don't add samples. A null median means there
-  were no samples. This measures queue wait to claim, including any manually
-  picked work, and excludes execution time.
+
+## Flow, for agents
+
+The same run measures how long work takes for any process kept as beads. For
+each label (repo labels excluded; gates as one group) it takes the median hours
+from created to claimed (wait) and from created to closed (total), this week
+against the four weeks before. When either doubles and grows by at least an
+hour, with ten or more closed beads in each window, it files a P2 `dispatch`
+task with `--external-ref flow:<label>:<wait|total>` for an agent to find the
+cause. An open task for the same slowdown is not repeated. Each run also names
+the steady bottleneck: the label with ten or more closed beads whose median wait
+to be claimed is at least an hour and at least twice its median work, weighted
+by volume. It files one `flow:bottleneck:<label>` task, and no other while that
+one is open. Nothing is sent to the owner. Thresholds are the constants above
+`flow()` in `ops/weekly.py`.

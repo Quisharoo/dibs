@@ -4,7 +4,6 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
-import { hours } from './flow.js';
 import { count, html, layout, when } from './page.js';
 import { ACTOR } from './tools.js';
 
@@ -90,8 +89,7 @@ export function administration(
   behind = async () => [],
   claimed = async () => [],
   release = async () => 'missing',
-  inbox = async () => [],
-  flow = async () => /** @type {import('./flow.js').Flow[]} */ ([])
+  inbox = async () => []
 ) {
   /** @type {OAuthAdmin|undefined} */
   let oauth;
@@ -225,17 +223,6 @@ export function administration(
       () =>
         '<p class="meta">Could not read claims. Run <code>bdh list --status in_progress</code>.</p>'
     );
-    const flowRows = await flow().then(
-      (list) =>
-        list
-          .slice(0, 12)
-          .map(
-            (f) =>
-              `<li><div class="grow"><p class="title">${html(f.group)} <span class="pill gray">${f.done} done</span></p><p class="meta">wait ${hours(f.wait.median)} · work ${hours(f.work.median)} · total ${hours(f.total.median)}, slowest tenth ${hours(f.total.p90)}</p></div></li>`
-          )
-          .join('') || empty('Nothing closed this week'),
-      () => empty('Could not read closed work.')
-    );
     const lagging = await behind().then(
       (list) =>
         list
@@ -286,7 +273,7 @@ export function administration(
         title: 'Requests',
         nav: { current: 'admin', passkeys },
         script: invite ? inviteScript : undefined,
-        body: `${header}${connection}${inviting}<h2>Reminder inbox</h2><ul class="rows">${reminders.map((r) => '<li>' + html(r) + '</li>').join('') || empty('No reminders')}</ul><h2>Needs your answer</h2>${phone}<ul class="rows">${gateRows}</ul><h2>Claimed work</h2><p class="meta">Stalest first. A claim also lapses by itself once its holder stops naming it for 12 hours. Release one to put it back in the queue.</p><div class="rows">${claimRows}</div><h2>How work flows, last 7 days</h2><p class="meta">Medians per label: wait is created to claimed, work is claimed to closed. Gates measure your answer time.</p><ul class="rows">${flowRows}</ul><h2>Machines behind</h2><p class="meta">Each updates itself at its next bdh command.</p><ul class="rows">${lagging}</ul><h2>Spaces</h2><ul class="rows">${boards || empty('None')}</ul><h2>Saved access <span class="pill gray">${saved.length}</span></h2><p class="meta">A space also limits which tools a grant can use.</p><div class="rows">${rows || '<p class="meta">None</p>'}</div>${signOutAll ? '<h2>Owner sessions</h2><form method="post"><button class="textbtn small" name="action" value="sign-out-all">Sign out all devices</button></form>' : ''}`
+        body: `${header}${connection}${inviting}<h2>Reminder inbox</h2><ul class="rows">${reminders.map((r) => '<li>' + html(r) + '</li>').join('') || empty('No reminders')}</ul><h2>Needs your answer</h2>${phone}<ul class="rows">${gateRows}</ul><h2>Claimed work</h2><p class="meta">Stalest first. A claim also lapses by itself once its holder stops naming it for 12 hours. Release one to put it back in the queue.</p><div class="rows">${claimRows}</div><h2>Machines behind</h2><p class="meta">Each updates itself at its next bdh command.</p><ul class="rows">${lagging}</ul><h2>Spaces</h2><ul class="rows">${boards || empty('None')}</ul><h2>Saved access <span class="pill gray">${saved.length}</span></h2><p class="meta">A space also limits which tools a grant can use.</p><div class="rows">${rows || '<p class="meta">None</p>'}</div>${signOutAll ? '<h2>Owner sessions</h2><form method="post"><button class="textbtn small" name="action" value="sign-out-all">Sign out all devices</button></form>' : ''}`
       })
     );
   }

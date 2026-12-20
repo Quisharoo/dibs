@@ -207,17 +207,7 @@ test('the owner page lists claims and releases one only with the confirm box tic
     async (choice) => {
       released.push(choice);
       return outcome;
-    },
-    async () => [],
-    async () => [
-      {
-        group: 'app',
-        done: 4,
-        wait: { count: 4, median: 0.5, p90: 2 },
-        work: { count: 4, median: 3, p90: 5 },
-        total: { count: 4, median: 4, p90: 72 }
-      }
-    ]
+    }
   );
   const app = createGatewayApp();
   app.all('/admin', (req, res) => admin.handle(req, res));
@@ -232,9 +222,7 @@ test('the owner page lists claims and releases one only with the confirm box tic
   const url = 'http://' + LOOPBACK + ':' + addr.port + '/admin';
   const page = await (await fetch(url)).text();
   assert.match(page, /<h2>Claimed work<\/h2>/);
-  assert.match(page, /How work flows, last 7 days/);
-  assert.match(page, /app <span class="pill gray">4 done<\/span>/);
-  assert.match(page, /wait 30m · work 3h · total 4h, slowest tenth 3d/);
+  assert.doesNotMatch(page, /How work flows/, 'agents read flow, from tasks');
   assert.match(page, /pro\/codex\/671beb9b69f9 · claimed \d+ days ago/);
   assert.match(page, /Confirm &lt;launch&gt; hang/);
   assert.match(page, /may be picked up again at once/);

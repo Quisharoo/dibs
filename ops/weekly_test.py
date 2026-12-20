@@ -30,21 +30,51 @@ class Evidence(unittest.TestCase):
                          dict(merged=4, direct_user_merges=1, no_human_review=2,
                               unknown_review=1, reverted=1, linked_bug=1, either=1))
 
-    def test_dispatch_wait_does_not_restart_on_retry(self):
+    def test_close_actors_are_classified(self):
         def event(key, kind, seconds, actor="host/codex/session"):
-            return dict(issue_id=key, event_type=kind, actor=actor, label="queue",
+            return dict(issue_id=key, event_type=kind, actor=actor, label="",
                         created_at=f"2026-12-07T00:00:{seconds:02}Z")
-        # A close before the first claim does not remove a label on reopen.
-        events = [event(1, "label_added", 0), event(1, "closed", 1),
-                  event(2, "label_added", 1),
-                  event(2, "label_removed", 2), event(2, "label_added", 3),
-                  event(1, "claimed", 4), event(1, "claimed", 6), event(2, "claimed", 9),
-                  event(2, "closed", 10), event(1, "closed", 11, "host/shell/s"),
-                  event(3, "closed", 12, "legacy")]
-        self.assertEqual(weekly.dispatch(events, ["queue"], START),
-                         dict(dispatch_n=2, median_dispatch_seconds=5,
-                              shell_closes=1, unclassified_closes=1))
-        self.assertIsNone(weekly.dispatch([], [], START)["median_dispatch_seconds"])
+        events = [event(1, "claimed", 1), event(2, "closed", 10),
+                  event(1, "closed", 11, "host/shell/s"), event(3, "closed", 12, "legacy")]
+        self.assertEqual(weekly.closes(events, START),
+                         dict(shell_closes=1, unclassified_closes=1))
+
+    def test_flow_files_a_task_only_for_a_real_slowdown(self):
+        now = weekly.timestamp("2026-12-20T00:00:00Z")
+        def row(n, label, closed_days_ago, wait_h, total_h, kind="task"):
+            closed = now - weekly.timedelta(days=closed_days_ago)
+            created = closed - weekly.timedelta(hours=total_h)
+            return dict(id=f"{label}-{n}-{closed_days_ago}", issue_type=kind, label=label,
+                        created_at=created.isoformat(), closed_at=closed.isoformat(),
+                        started_at=(created + weekly.timedelta(hours=wait_h)).isoformat() if wait_h is not None else None)
+        rows = []
+        for n in range(10):
+            rows += [row(n, "dispatch", 1, 3, 4), row(n, "dispatch", 10, 0.5, 1)]   # wait 6x, +2.5h
+            rows += [row(n, "ci", 1, 0.2, 0.4), row(n, "ci", 10, 0.05, 0.1)]       # 4x, but under 1h
+            rows += [row(n, "repo:x", 1, 9, 9), row(n, "repo:x", 10, 0.1, 0.1)]    # where, not what
+        rows += [row(n, "app", 1, 9, 9) for n in range(9)] + [row(n, "app", 10, 0.1, 0.1) for n in range(10)]
+        rows.append(row(0, "dispatch", 40, 0.1, 0.1))                             # outside the baseline
+        stats = weekly.flow(rows, now)
+        self.assertEqual(stats["dispatch"]["week"], dict(done=10, wait=3, work=1, total=4))
+        self.assertEqual(stats["dispatch"]["before"]["done"], 10)
+        self.assertNotIn("repo:x", stats)
+        hits = weekly.slowdowns(stats)
+        self.assertEqual([(h["label"], h["metric"]) for h in hits],
+                         [("dispatch", "wait"), ("dispatch", "total")])
+        self.assertEqual(weekly.bottleneck(stats)[0], "dispatch", "waits 3h for 1h of work")
+        with patch.object(weekly, "select", side_effect=[rows, [], [{"id": "hub-x"}], []]), \
+                patch.object(weekly, "command") as command:
+            weekly.file_slowdowns(now)
+        self.assertEqual(command.call_count, 2, "an open task for the same slowdown is not repeated")
+        self.assertIn("flow:bottleneck:dispatch", command.call_args.args)
+        with patch.object(weekly, "select", side_effect=[rows, [], [], [{"id": "hub-y"}]]), \
+                patch.object(weekly, "command") as again:
+            weekly.file_slowdowns(now)
+        self.assertEqual(again.call_count, 2, "one bottleneck task open at a time")
+        args = command.call_args_list[0].args
+        self.assertIn("flow:dispatch:wait", args)
+        self.assertIn("ops,dispatch,repo:beads-hub", args)
+        self.assertEqual(args[2], "Flow: dispatch wait rose to 3.0h from 0.5h")
 
     def test_only_mature_weeks_once_and_catch_up_after_failure(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(weekly, "collect") as collect:
@@ -59,17 +89,14 @@ class Evidence(unittest.TestCase):
             self.assertEqual(path.read_text().splitlines(), [
                 '{"week": "2026-11-23"}', '{"week": "2026-11-30"}', '{"week": "2026-12-07"}'])
 
-    def test_optional_dispatch_policy_preserves_merge_evidence(self):
+    def test_collect_records_merge_evidence(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(weekly, "CONFIG", Path(tmp) / "ops.json"):
             weekly.CONFIG.write_text('{"pr_repos":["o/r"]}')
             with patch.object(weekly, "hub", return_value=([], [])), patch.object(
                     weekly, "github", return_value=([pr(1)], [])):
-                for policy in [None, '{"require_acceptance":true}']:
-                    if policy:
-                        weekly.CONFIG.with_name("policy.json").write_text(policy)
-                    row = weekly.collect(START)
-                    self.assertIsNone(row["median_dispatch_seconds"])
-                    self.assertEqual(row["repos"]["o/r"]["merged"], 1)
+                row = weekly.collect(START)
+            self.assertNotIn("median_dispatch_seconds", row, "queue wait is flow()'s")
+            self.assertEqual(row["repos"]["o/r"]["merged"], 1)
 
     def test_incomplete_search_fails_closed(self):
         with patch.object(weekly, "command", return_value=[

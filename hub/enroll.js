@@ -22,7 +22,6 @@ import {
   spaceScopes
 } from './cli.js';
 import { clientsBehind, recordClient } from './clients.js';
-import { flowStats, recentlyClosed } from './flow.js';
 import { openHumanGates } from './gates.js';
 import {
   bearerToken,
@@ -752,11 +751,7 @@ export function enrollment(
     async () => clientsBehind(directory, await clientRelease()),
     () => heldClaims(directory, project),
     (choice) => releaseClaim(directory, project, choice),
-    inbox,
-    async () => {
-      const since = Date.now() - 7 * 86400000;
-      return flowStats(await recentlyClosed(directory, since), since);
-    }
+    inbox
   );
   const telegram = telegramPairing({ directory, now });
   /** @param {string} from */
