@@ -18,8 +18,8 @@ git clone https://github.com/Quisharoo/dibs.git
 cd dibs
 ```
 
-Then pick [Docker Compose](#try-docker-compose) or, without Docker,
-[the local launcher](#run-a-local-hub).
+On macOS, use [Docker Compose](#try-docker-compose). On Linux, you can also run
+[the local launcher](#run-a-local-hub) without Docker.
 
 Know its limits before you start:
 
