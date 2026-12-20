@@ -1,5 +1,6 @@
 [Unit]
 Description=Check for bead status changes to post
+ConditionPathExists=%h/.config/beads-hub/activity-feed.json
 
 [Timer]
 OnActiveSec=1min

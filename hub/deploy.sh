@@ -486,6 +486,17 @@ stop_jobs() {
   fi
 }
 
+# A timer names the configuration its job needs as ConditionPathExists lines.
+# Until every such file exists the timer stays off, so a default install
+# schedules only what works unconfigured, and removing the file turns the job
+# off again at the next deploy.
+job_configured() {
+  local path
+  while IFS= read -r path; do
+    [[ -e ${path//%h/$HOME} ]] || return 1
+  done < <(sed -n 's/^ConditionPathExists=//p' "$units/$1.timer")
+}
+
 start_jobs() {
   local job
   if [[ -f $units/$telegram ]]; then
@@ -493,13 +504,18 @@ start_jobs() {
   fi
   for job in "${jobs[@]}"; do
     [[ -f $units/$job.timer ]] || continue
+    job_configured "$job" || continue
     systemctl --user enable --now "$job.timer" || return
     systemctl --user is-active --quiet "$job.timer" || return
   done
 }
 
+# Auto-deploy only ever deploys signed commits, so without trusted signers it
+# stays off. A deploy never stops a running one: it runs this script.
 start_autodeploy() {
-  [[ ! -f $units/$autodeploy.timer ]] || systemctl --user enable --now "$autodeploy.timer"
+  [[ -f $units/$autodeploy.timer ]] || return 0
+  [[ -n ${BEADS_DEPLOY_GNUPGHOME:-}${BEADS_DEPLOY_ALLOWED_SIGNERS:-} ]] || return 0
+  systemctl --user enable --now "$autodeploy.timer"
 }
 
 rollback_activation() {

@@ -57,6 +57,13 @@ what counts as the public interface.
   (`require_acceptance`, `projects`), in the words of the refusal. A hub with no
   policy no longer tells agents to follow either. Nothing to do.
 
+- A deploy enables an optional timer only when its configuration exists:
+  `handoff-wake.json`, `activity-feed.json`, `ops.json` (ops-sync, weekly and,
+  with `telegram.env`, digest), and commit signers in `deploy.env` for
+  auto-deploy. A default install schedules backup, reclaim and gate-alerts
+  alone. Hubs that already use a job keep it. To stop one, remove its file. See
+  [what a default deploy also starts](docs/core-setup.md#what-a-default-deploy-also-starts).
+
 - `dibs ready` piped to `head` stops quietly instead of printing a Python
   traceback, and the "More available" notice prints after the last item.
 

@@ -10,9 +10,15 @@
 - Without a connector, use an existing CLI or configured cloud identity. Never
   run plain `bd setup` in a hub-connected repository.
 - Continue unrelated work silently when disconnected. Never request an invite or
-  run discovery just because the CLI is absent. If the task requires Dibs,
-  report the missing access and offer one-time workspace connection. Pair a
-  machine only on explicit request.
+  run discovery just because the CLI is absent.
+- When asked to connect to an existing hub, use the workspace connector or
+  existing CLI/cloud identity if available. If workspace tools are missing,
+  direct the owner to
+  [Connect a workspace → Copy MCP address](docs/chat.md#connect-a-workspace).
+  For explicit machine pairing, use trusted discovery and return the approval
+  link and code. If there is no trusted match, ask for **Copy invite for an
+  agent** from the owner page. Stop there; only start a local trial if the user
+  asked to try a separate list.
 
 - To connect a machine, follow [the client guide](docs/client.md). Use
   [the hub runbook](docs/beads-hub.md) for service ownership and operational

@@ -6,7 +6,9 @@ An agent calls dibs on a task before it starts, so no two agents do the same wor
 
 **There's no task board to open.** You and your agents read and change the list from chat apps and the `dibs` command. The hub's one web page is the owner page, where you approve agents, answer decisions, check reminders and see who holds which task. Teams and households can [give each approver a separate sign-in](docs/beads-hub.md#named-approvers) and require two people to agree on connections and inbox decisions.
 
-You can [try Dibs for free on one machine](docs/core-setup.md#try-it-on-one-machine) without setting up a separate server. To share the list across machines, run a small server called a hub. Free, open source and built on the [Beads](https://github.com/gastownhall/beads) tracker, which the installer sets up for you.
+**Already have a Dibs hub?** [Connect this workspace once](docs/chat.md#connect-a-workspace), then ask your agent which Dibs spaces it can use. Pairing a shell instead? [Find or join your hub](docs/quickstart.md).
+
+**Just looking?** [Try an empty local list](docs/core-setup.md#try-it-on-one-machine). The trial does not connect to your existing hub. Dibs is free and open source, built on the [Beads](https://github.com/gastownhall/beads) tracker.
 
 > **Status:** personal project. Built for one person's agents and shared as is. Expect rough edges, and read [what it needs](#made-for) before running your own hub.
 
@@ -46,12 +48,12 @@ Two agents see the same ready list:
 
 Pick one way in:
 
-| You want to                         | Path                                                             | You need                                                                                                    |
-| ----------------------------------- | ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| **Try it on one machine**           | [Local trial](docs/core-setup.md#try-it-on-one-machine), minutes | macOS requires Docker. On Linux, use Docker or Node.js. No invitation, domain or public server.             |
-| **Join someone's hub**              | [Quickstart](docs/quickstart.md), about five minutes             | A join link from the hub's owner. Without one, ask them to press **Copy invite for an agent**.              |
-| **Use a chat assistant**            | [Connect a chat app](docs/chat.md), once per app                 | An app with custom MCP connectors and the address the hub's owner gives you.                                |
-| **Share a hub with other machines** | [Core setup](docs/core-setup.md#what-you-need), a few hours      | An always-on Linux computer, Tailscale or a domain with a reverse proxy, and you approve each machine once. |
+| You want to                           | Path                                                                        | You need                                                                                                    |
+| ------------------------------------- | --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| **Use an existing hub from chat**     | [Connect a workspace](docs/chat.md#connect-a-workspace), once per workspace | An app with custom MCP connectors and owner approval.                                                       |
+| **Join an existing hub from a shell** | [Quickstart](docs/quickstart.md)                                            | Trusted discovery or an invite from the hub's owner, then owner approval.                                   |
+| **Try an empty list locally**         | [Local trial](docs/core-setup.md#try-it-on-one-machine), minutes            | macOS requires Docker. On Linux, use Docker or Node.js. No invitation, domain or public server.             |
+| **Share a hub with other machines**   | [Core setup](docs/core-setup.md#what-you-need), a few hours                 | An always-on Linux computer, Tailscale or a domain with a reverse proxy, and you approve each machine once. |
 
 ## Details
 

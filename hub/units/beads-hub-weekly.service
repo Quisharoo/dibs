@@ -1,6 +1,5 @@
 [Unit]
 Description=Record weekly unattended merge and dispatch evidence
-ConditionPathExists=%h/.config/beads-hub/ops.json
 Requires=beads-hub-dolt.service
 After=beads-hub-dolt.service
 

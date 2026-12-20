@@ -1,5 +1,6 @@
 [Unit]
 Description=Reconcile operational beads every ten minutes
+ConditionPathExists=%h/.config/beads-hub/ops.json
 
 [Timer]
 OnCalendar=*:0/10
