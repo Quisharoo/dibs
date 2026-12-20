@@ -70,3 +70,42 @@ test('formats durations for a phone', () => {
     ['–', '15m', '1.5h', '3h', '3d']
   );
 });
+
+test('reads closed work by close time, the one filter core offers for it', async () => {
+  /** @type {string[]} */
+  const urls = [];
+  const { mkdtemp, writeFile } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { recentlyClosed } = await import('./flow.js');
+  const dir = await mkdtemp(join(tmpdir(), 'flow-'));
+  await writeFile(join(dir, 'gateway-token'), 'secret\n');
+  const pages = [
+    { items: [{ id: 'a' }], has_more: true, next_cursor: 'c2' },
+    { items: [{ id: 'b' }], has_more: false }
+  ];
+  const send = /** @type {typeof fetch} */ (
+    async (url) => {
+      urls.push(String(url));
+      return Response.json(pages.shift());
+    }
+  );
+  const items = await recentlyClosed(
+    dir,
+    Date.parse(at(0)),
+    'http://core',
+    send
+  );
+  assert.deepEqual(
+    items.map((i) => i.id),
+    ['a', 'b']
+  );
+  const first = new URL(urls[0]);
+  assert.equal(first.searchParams.get('closed_after'), at(0));
+  assert.equal(
+    first.searchParams.get('sort'),
+    null,
+    'core sorts only by created or priority'
+  );
+  assert.equal(new URL(urls[1]).searchParams.get('cursor'), 'c2');
+});

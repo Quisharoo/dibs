@@ -85,7 +85,7 @@ export function flowStats(closed, since = 0) {
 }
 
 /**
- * Beads closed since `since`, newest first, read from core over loopback.
+ * Beads closed since `since`, read from core over loopback.
  *
  * @param {string} directory
  * @param {number} since
@@ -105,9 +105,10 @@ export async function recentlyClosed(
   const items = [];
   let cursor = '';
   for (let i = 0; i < 10; i++) {
+    // Core filters on close time; it sorts only by created or priority.
     const query = new URLSearchParams({
       status: 'closed',
-      sort: 'closed',
+      closed_after: new Date(since).toISOString(),
       limit: '500'
     });
     if (cursor) query.set('cursor', cursor);
@@ -120,13 +121,7 @@ export async function recentlyClosed(
       throw new Error('Core refused the closed list: ' + result.status);
     const list = page.parse(await result.json());
     items.push(...list.items);
-    const last = list.items.at(-1)?.closed_at;
-    if (
-      !list.has_more ||
-      !list.next_cursor ||
-      (last && Date.parse(last) < since)
-    )
-      break;
+    if (!list.has_more || !list.next_cursor) break;
     cursor = list.next_cursor;
   }
   return items;
@@ -135,7 +130,7 @@ export async function recentlyClosed(
 /** @param {number|undefined} h */
 export function hours(h) {
   if (h === undefined) return '–';
-  if (h < 1) return Math.round(h * 60) + 'm';
+  if (Math.round(h * 60) < 60) return Math.round(h * 60) + 'm';
   if (h < 48)
     return (Math.round(h * 10) / 10).toString().replace(/\.0$/, '') + 'h';
   return Math.round(h / 24) + 'd';
