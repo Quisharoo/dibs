@@ -1075,13 +1075,18 @@ it in `hub/channels.js` and pass `channelContract` from `hub/inbox-contract.js`.
 agent then reads and claims the beads with its own `dibs` credentials, so the
 payload carries no bead content and no secret. A bead still unclaimed an hour
 later is sent again, and a failed webhook is retried on the next run. Configure
-`~/.config/beads-hub/handoff-wake.json` (mode 600; the URL is the only secret):
+`~/.config/beads-hub/handoff-wake.json` (mode 600; the URL and any key are the
+only secrets):
 
 ```json
 {
   "targets": [{ "label": "handoff-example", "url": "https://example.com/wake" }]
 }
 ```
+
+If the receiver needs a key, add `"bearer": "<key>"` to the target. The hub then
+sends `Authorization: Bearer <key>`. Like the URL, the key stays in this file
+only.
 
 An agent without a webhook, such as one on a laptop, can name a decision channel
 instead of a URL. The hub then messages you through that channel with each
