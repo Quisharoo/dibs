@@ -215,9 +215,9 @@ export function telegramChannel(config, stateDir, send = fetch) {
       chat_id: config.chat,
       text: note,
       reply_parameters: { message_id: Number(ref) }
-    }).catch(() => undefined);
+    });
   }
-  /** Drain new updates into durable readings, then confirm them. */
+  /** Drain new updates into durable readings before acknowledging taps. */
   async function pull() {
     const s = await load();
     const updates = z.array(update).parse(
@@ -227,8 +227,7 @@ export function telegramChannel(config, stateDir, send = fetch) {
         allowed_updates: ['callback_query', 'message']
       })
     );
-    /** @type {string[]} */
-    const answered = [];
+    const accepted = new Set();
     /** @type {string[]} */
     const acks = [];
     for (const u of updates) {
@@ -243,7 +242,12 @@ export function telegramChannel(config, stateDir, send = fetch) {
         const ref = String(press.message.message_id);
         const message = s.messages[ref];
         const index = Number(press.data);
-        if (!message?.open || !Number.isInteger(index)) continue;
+        if (
+          !message?.open ||
+          !Number.isInteger(index) ||
+          !message.choices[index]
+        )
+          continue;
         const declinedAt = message.choices.length - 1;
         s.readings[ref] = {
           ...s.readings[ref],
@@ -255,7 +259,7 @@ export function telegramChannel(config, stateDir, send = fetch) {
         };
         // An approver's answer is final for this message, even in this batch.
         message.open = false;
-        answered.push(ref);
+        accepted.add(press.id);
       }
       const reply = u.message;
       if (reply?.reply_to_message && reply.from && reply.text) {
@@ -272,17 +276,16 @@ export function telegramChannel(config, stateDir, send = fetch) {
           replies: [...(previous?.replies ?? []), { sender, text: reply.text }]
         };
         s.messages[ref].open = false;
-        answered.push(ref);
       }
     }
     // Save before confirming: once the next getUpdates passes this offset,
     // Telegram forgets these updates, so they must already be on disk.
     await save(s);
     for (const id of acks)
-      await bot('answerCallbackQuery', { callback_query_id: id }).catch(
-        () => undefined
-      );
-    for (const ref of answered) await settle(ref, 'Answer received.');
+      await bot('answerCallbackQuery', {
+        callback_query_id: id,
+        text: accepted.has(id) ? 'Got it' : undefined
+      }).catch(() => undefined);
     return s;
   }
   /** @type {Promise<z.output<typeof state>>|undefined} */
@@ -317,6 +320,19 @@ export function telegramChannel(config, stateDir, send = fetch) {
         ? { ...reading, link: link(ref) }
         : { closed: false, link: link(ref) };
     },
+    async resolution(ref, id, status, reading) {
+      if (status === 'retrying') {
+        await settle(
+          ref,
+          `Your answer for ${id} is not recorded yet. Dibs is stuck and will retry automatically.`
+        );
+        return;
+      }
+      const choice = reading.declined
+        ? ((await pulled)?.messages[ref]?.choices.at(-1) ?? 'Decline')
+        : (reading.choice ?? 'Your reply');
+      await settle(ref, `Recorded: ${id} ${choice}`);
+    },
     async reopen(ref) {
       const s = await load();
       const reading = s.readings[ref];
@@ -332,7 +348,10 @@ export function telegramChannel(config, stateDir, send = fetch) {
       delete s.messages[ref];
       delete s.readings[ref];
       await save(s);
-      if (wasOpen) await settle(ref, 'Answered elsewhere. Nothing to do here.');
+      if (wasOpen)
+        await settle(ref, 'Answered elsewhere. Nothing to do here.').catch(
+          () => undefined
+        );
     },
     async notify(text) {
       // No buttons and nothing recorded: a reply to it answers nothing.
