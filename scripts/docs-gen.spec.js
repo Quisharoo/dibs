@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -118,4 +119,54 @@ test('every handoff-wake.json example in the docs parses with the schema', async
       `docs/beads-hub.md has a handoff-wake.json example the schema in hub/handoff-wake.js rejects. Every fact has one owner: fix the example to match the schema.\n${example}\n${parsed.error?.message}`
     );
   }
+});
+
+/**
+ * Run the owner-key step from a core-setup.md text in an empty directory.
+ *
+ * @param {import('node:test').TestContext} t
+ * @param {string} setup
+ */
+async function runOwnerKeyStep(t, setup) {
+  const at = setup.indexOf('**Proxy:** make an owner key');
+  assert.ok(at > 0, 'core-setup.md lost its owner-key step');
+  const block = setup.slice(at).match(/```sh\n([\s\S]*?)```/);
+  assert.ok(block, 'the owner-key step has no sh block');
+  const dir = await mkdtemp(join(tmpdir(), 'owner-key-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const run = spawnSync('bash', ['-c', block[1].replace(/^ {3}/gm, '')], {
+    cwd: dir,
+    encoding: 'utf8'
+  });
+  return { run, dir };
+}
+
+test('the documented owner-key step writes the key to a file and prints nothing', async (t) => {
+  const setup = await readFile(join(repo, 'docs/core-setup.md'), 'utf8');
+  const { run, dir } = await runOwnerKeyStep(t, setup);
+  assert.equal(run.status, 0, run.stderr);
+  // An agent running the step sees its output, so the key must not be in it.
+  assert.equal(
+    run.stdout,
+    '',
+    'docs/core-setup.md: the owner-key step prints output. An agent running setup would see the key; write it to the owner-key file only.'
+  );
+  const key = (await readFile(join(dir, 'owner-key'), 'utf8')).trim();
+  assert.match(key, /^[0-9a-f]{64}$/);
+  const enroll = JSON.parse(await readFile(join(dir, 'enroll.json'), 'utf8'));
+  assert.equal(
+    enroll.owner_key_sha256,
+    createHash('sha256').update(key).digest('hex')
+  );
+});
+
+test('an owner-key step that echoes the key is caught', async (t) => {
+  const setup = (
+    await readFile(join(repo, 'docs/core-setup.md'), 'utf8')
+  ).replace(
+    'key=$(openssl rand -hex 32);',
+    'key=$(openssl rand -hex 32); echo "$key";'
+  );
+  const { run } = await runOwnerKeyStep(t, setup);
+  assert.notEqual(run.stdout, '');
 });
