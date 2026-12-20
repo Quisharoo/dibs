@@ -890,12 +890,21 @@ def finish_hook(repo, number, head, apply):
 def auto_merge(repo, apply):
     """Enable squash auto-merge on the owner's ready PRs. GitHub merges once the
     required checks pass, Codex's review included in reviewed_repos."""
-    _, hub = landing_checks(repo, REVIEWED_REPOS, HUB_REPOSITORY)
+    required, hub = landing_checks(repo, REVIEWED_REPOS, HUB_REPOSITORY)
+    fields = "number,isDraft,autoMergeRequest,baseRefName,headRefOid,mergeStateStatus"
+    if hub:
+        fields += ",reviewDecision,statusCheckRollup"
     prs = command("gh", "pr", "list", "-R", repo, "--state", "open", "--author", AUTO_MERGE_AUTHOR,
-                  "-L", "200", "--json", "number,isDraft,autoMergeRequest,baseRefName,headRefOid,mergeStateStatus")
+                  "-L", "200", "--json", fields)
+    if hub:
+        # Keep the same turn across syncs, including while the updated head runs CI.
+        # Sorting only BEHIND heads would start another rerun on every tick.
+        prs.sort(key=lambda pr: pr["number"])
     enabled = []
     for pr in prs:
         if pr["isDraft"] or (hub and pr["baseRefName"] != "main"):
+            continue
+        if hub and (pr["mergeStateStatus"] == "DIRTY" or pr["reviewDecision"] == "CHANGES_REQUESTED"):
             continue
         if hub and pr["mergeStateStatus"] == "BEHIND":
             # Already armed PRs also need a fresh head to trigger checks again.
@@ -908,8 +917,12 @@ def auto_merge(repo, apply):
                     print(f"{repo}#{number}: branch update failed: {error}", file=sys.stderr)
                     continue
             print(f"{repo}#{number}: branch update {'requested' if apply else 'needed'}")
+            break
+        if hub and any(result in PR_FAILED for result in check_results(pr, required).values()):
             continue
         if pr.get("autoMergeRequest"):
+            if hub:
+                break
             continue
         # One PR that cannot be armed (closed meanwhile, conflicts) must not stop the rest.
         error = arm(repo, pr["number"]) if apply else None
@@ -918,6 +931,8 @@ def auto_merge(repo, apply):
             continue
         print(f"{repo}#{pr['number']}: auto-merge {'enabled' if apply else 'would be enabled'}")
         enabled.append(pr["number"])
+        if hub:
+            break
     return enabled
 
 
