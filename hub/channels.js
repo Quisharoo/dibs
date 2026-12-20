@@ -89,14 +89,8 @@ export async function configuredChannels({
   send = fetch,
   known = decisionChannels
 }) {
-  const text = await readFile(join(directory, 'channels.json'), 'utf8').catch(
-    (error) => {
-      if (error.code !== 'ENOENT') throw error;
-      return null;
-    }
-  );
-  const listed = text !== null;
-  const names = listed ? file.parse(JSON.parse(text)).decisions : ['github'];
+  const listed = await decisionNames(directory);
+  const names = listed ?? ['github'];
   const channels = [];
   for (const name of names) {
     const make = known[name];
@@ -120,4 +114,15 @@ export async function configuredChannels({
       );
   }
   return channels;
+}
+
+/** @param {string} directory */
+export async function decisionNames(directory) {
+  const text = await readFile(join(directory, 'channels.json'), 'utf8').catch(
+    (error) => {
+      if (error.code !== 'ENOENT') throw error;
+      return null;
+    }
+  );
+  return text === null ? null : file.parse(JSON.parse(text)).decisions;
 }
