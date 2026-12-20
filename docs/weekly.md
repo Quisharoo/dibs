@@ -43,6 +43,19 @@ one is open. Nothing is sent to the owner. Thresholds are the constants above
 
 ## Owner attention, for agents
 
+Every connected Claude Code and Codex client sends one tick per prompt the owner
+types: `dibs setup` installs a `UserPromptSubmit` hook, which runs
+`bdh attention <tool> <start|reply> <session hash>` in the background and never
+delays the prompt. The first prompt in a session is a `start` (the owner
+choosing to delegate), later ones a `reply` (the agent needed the owner). The
+hub stores `{ts, actor, tool, kind, session}` in `attention.jsonl` in its config
+directory, with its own clock and the authenticated machine as actor; the
+endpoint refuses any other field. Dispatch workers set `DIBS_HEADLESS` and send
+none. Not covered yet: Antigravity, Cursor, cloud workspaces, chat apps over
+MCP, and Windows without bash.
+
+### Stopgap until the ticks have a baseline
+
 The owner's time is the cost Dibs exists to reduce, so it is measured like any
 other stage. On each machine the owner works from, `ops/attention.py` (launchd,
 through `beads-run-latest`) counts the prompts the owner typed per UTC day into

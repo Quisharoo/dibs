@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -102,8 +102,39 @@ async function hub(t) {
     });
     return { status: response.status, text: await response.text() };
   };
-  return { call, calls, desk, lamp, app };
+  return { call, calls, desk, lamp, app, directory };
 }
+
+test('an attention tick is stored with the authenticated machine and no text', async (t) => {
+  const { call, desk, directory } = await hub(t);
+  const tick = '/attention?tool=claude&kind=reply&session=0123456789abcdef';
+  assert.equal((await call(tick, desk, { method: 'POST' })).status, 204);
+  assert.equal(
+    (await call(tick, 'f'.repeat(64), { method: 'POST' })).status,
+    401
+  );
+  for (const bad of [
+    '/attention?tool=claude&kind=reply&session=0123456789abcdef&prompt=hi',
+    '/attention?tool=other&kind=reply&session=0123456789abcdef',
+    '/attention?tool=claude&kind=reply&session=short'
+  ]) {
+    assert.equal((await call(bad, desk, { method: 'POST' })).status, 400, bad);
+  }
+  const lines = (await readFile(join(directory, 'attention.jsonl'), 'utf8'))
+    .trim()
+    .split('\n')
+    .map((l) => JSON.parse(l));
+  assert.equal(lines.length, 1);
+  assert.deepEqual(Object.keys(lines[0]).sort(), [
+    'actor',
+    'kind',
+    'session',
+    'tool',
+    'ts'
+  ]);
+  assert.equal(lines[0].kind, 'reply');
+  assert.match(lines[0].actor, /\S/);
+});
 
 test('a space grant reaches only that space core, with its token and project', async (t) => {
   const { call, calls, desk } = await hub(t);

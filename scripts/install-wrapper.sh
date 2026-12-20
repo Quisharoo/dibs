@@ -66,6 +66,15 @@ if [[ ${1:-} == --space ]]; then
   shift 2
 fi
 case ${1:-} in setup|agent-hook) ;; *) use_hub_proxy ;; esac
+# One tick per owner prompt, sent by the agent hook (scripts/beads-agent-setup.js).
+# Arguments are fixed shapes; no prompt text ever reaches this command.
+if [[ -z $space_dir && ${1:-} == attention ]]; then
+  [[ ${2:-} =~ ^(claude|codex)$ && ${3:-} =~ ^(start|reply)$ && ${4:-} =~ ^[a-f0-9]{16}$ ]] || exit 2
+  printf 'Authorization: Bearer %s\n' "$(<"$token_file")" |
+    hub_curl -s -o /dev/null --connect-timeout 2 --max-time 3 -H @- -X POST \
+      "https://$endpoint/attention?tool=$2&kind=$3&session=$4" 2>/dev/null
+  exit 0
+fi
 # The native help cannot know the wrapper's own flags; name them first.
 if [[ -z $space_dir && ( ${1:-} == help || ${1:-} == --help || ${1:-} == -h ) ]]; then
   printf '%s\n' 'dibs doctor [--json]      Check installation and connectivity without updating.' 'dibs open                 Print the owner page address and open it in a browser.' 'dibs --space NAME COMMAND  Run any command below in a hub space (dibs health lists them).' ''

@@ -379,6 +379,7 @@ def work(row, repo, root, sha):
     with tempfile.TemporaryDirectory() as temp, (LOG / (row["id"] + ".log")).open("a") as log:
         output = Path(temp) / "report"
         env = {k: os.environ[k] for k in ("HOME", "PATH", "USER", "LANG") if k in os.environ}
+        env["DIBS_HEADLESS"] = "1"  # its prompts are not the owner's attention (docs/weekly.md)
         if WORKER_USER:
             # The worker user can write only the checkout, so its report goes there.
             output = root / SCRATCH / "report"
