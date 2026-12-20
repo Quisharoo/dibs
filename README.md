@@ -8,13 +8,15 @@ Built on [Beads](https://github.com/gastownhall/beads).
 
 Find your situation and follow that page exactly.
 
-| You are                                                   | Follow                                                  |
-| --------------------------------------------------------- | ------------------------------------------------------- |
-| A chat agent (ChatGPT, Claude, Grok…) asked to join a hub | [docs/chat.md](docs/chat.md#connect-a-workspace)        |
-| An agent with a terminal asked to join a hub              | [docs/quickstart.md](docs/quickstart.md)                |
-| Asked to try Dibs on one machine                          | [Local trial](docs/core-setup.md#try-it-on-one-machine) |
-| Asked to set up a new hub                                 | [Core setup](docs/core-setup.md#what-you-need)          |
-| Changing Dibs itself                                      | [AGENTS.md](AGENTS.md)                                  |
+| You are                                                               | Follow                                                                                |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| A chat agent (ChatGPT, Claude, Grok…) asked to join a hub             | [docs/chat.md](docs/chat.md#connect-a-workspace)                                      |
+| An agent with a terminal asked to join a hub                          | [docs/quickstart.md](docs/quickstart.md)                                              |
+| Asked to try Dibs on one machine                                      | [Local trial](docs/core-setup.md#try-it-on-one-machine)                               |
+| Asked to set up a new hub                                             | [Core setup](docs/core-setup.md#what-you-need)                                        |
+| Asked whether Dibs fits a person, team or household, before any setup | [What you need](docs/core-setup.md#what-you-need), then [SECURITY.md](SECURITY.md)    |
+| Asked to set Dibs up for someone with no server or no technical help  | [Chat app checklist](docs/chat.md#chat-app-checklist): there is no hosted sign-up yet |
+| Changing Dibs itself                                                  | [AGENTS.md](AGENTS.md)                                                                |
 
 Once connected, check your access, then use `dibs --help`, `dibs prime` and
 your connector's tool descriptions as the reference. Errors say how to fix
