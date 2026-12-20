@@ -17,10 +17,11 @@ Status: Accepted 2026-12-14 (owner, hub-segw.7, onemore#3210, beads-hub#61)
   after arming. Ops-sync refuses to arm without strict protection and handles
   one ready owner PR at a time: the most urgent bead named in a PR's `Bead:`
   lines, title or branch first (P1 before P2), then lowest PR number. It updates
-  that branch if behind main and holds its turn while checks run, even when
-  already armed. Conflicts, requested changes and failed required checks on a
-  current head let the next PR proceed. Verify that a stale PR stays blocked
-  until checks pass again on the updated head.
+  a behind branch only once its existing required checks pass, even when already
+  armed. Conflicts, requested changes and failed, pending or missing checks on a
+  behind head let the next ready PR proceed. A failed head needs a repair or a
+  targeted rerun before another automatic refresh. Verify that a stale PR stays
+  blocked until checks pass again on the updated head.
 - A clean review carries over a rebase or a merge of the base branch when the
   PR's net diff from its merge base stays the same. When the diff changes,
   ops-sync requests another review once per head only for PRs authored by the

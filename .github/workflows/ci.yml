@@ -121,9 +121,21 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Select Compose coverage
+        id: scope
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$BASE" ]]; then git fetch --quiet --depth=1 origin "$BASE"; fi
+          scope=$(bash scripts/compose-scope.sh "$BASE")
+          case "$scope" in full|quickstart|unrelated) ;; *) exit 1 ;; esac
+          echo "scope=$scope" | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
       - name: Use Buildx
+        if: steps.scope.outputs.scope != 'unrelated'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build the hub image
+        if: steps.scope.outputs.scope != 'unrelated'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -132,30 +144,12 @@ jobs:
           cache-from: type=gha,scope=compose-${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=compose-${{ matrix.arch }}
       - name: Compose quickstart survives container replacement
+        if: steps.scope.outputs.scope != 'unrelated'
         run: scripts/contract/compose-quickstart.sh ${{ matrix.machine }}
-      # The slow-start test below sleeps 120s. What it proves (the health
-      # budget allows a slow first start) depends only on these files; the
-      # quickstart above covers hub code on every PR. main always runs it
-      # (hub-39zd9.4).
-      - name: Did the start budget change?
-        id: budget
-        env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-        run: |
-          set -euo pipefail
-          if [ -z "$BASE" ]; then echo "changed=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          git fetch --quiet --depth=1 origin "$BASE"
-          if git diff --name-only "$BASE" HEAD -- compose.yaml Dockerfile .dockerignore \
-              hub/local.sh 'scripts/contract/compose-*' .github/workflows/ci.yml | grep -q .; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-            echo "Start budget files unchanged; the slow-start test runs on main."
-          fi
       # hub-0fyi.21: a first start slower than the old health budget (about
       # 90s in CI) must pass the first `up --wait`, with no retry.
       - name: Compose first start survives slow initialization
-        if: steps.budget.outputs.changed == 'true'
+        if: steps.scope.outputs.scope == 'full'
         run: |
           set -euo pipefail
           docker compose down --volumes

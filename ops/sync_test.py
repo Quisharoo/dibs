@@ -34,6 +34,12 @@ def check(name, conclusion, status="COMPLETED"):
     return {"name": name, "status": status, "conclusion": conclusion}
 
 
+def ready_behind(**changes):
+    return pr(baseRefName="main", mergeStateStatus="BEHIND",
+              statusCheckRollup=[check("validation", "SUCCESS"), check("codex-review", "SUCCESS")],
+              **changes)
+
+
 class HubDeployLag(unittest.TestCase):
     def test_first_missing_merge_starts_clock_and_each_tip_alerts_once(self):
         with tempfile.TemporaryDirectory() as root, patch.object(sync, "HOME", Path(root)):
@@ -638,7 +644,7 @@ class AutoMerge(unittest.TestCase):
 
     @patch.object(sync, "HUB_REPOSITORY", "o/r")
     def test_behind_hub_pr_updates_before_landing(self):
-        stale = pr(baseRefName="main", mergeStateStatus="BEHIND", headRefOid="old")
+        stale = ready_behind(headRefOid="old")
         for apply in (False, True):
             for request in (None, {"mergeMethod": "SQUASH"}):
                 seen, writes, armed, arm = self.gh([dict(stale, autoMergeRequest=request),
@@ -676,7 +682,7 @@ class AutoMerge(unittest.TestCase):
 
     @patch.object(sync, "HUB_REPOSITORY", "o/r")
     def test_strict_queue_spends_one_ci_cycle_per_armed_pr(self):
-        queue = [pr(number=n, baseRefName="main", mergeStateStatus="BEHIND",
+        queue = [ready_behind(number=n,
                     autoMergeRequest={"mergeMethod": "SQUASH"}, headRefOid=f"head-{n}")
                  for n in range(10, 4, -1)]
 
@@ -700,7 +706,8 @@ class AutoMerge(unittest.TestCase):
     @patch.object(sync, "HUB_REPOSITORY", "o/r")
     def test_an_urgent_bead_takes_the_next_turn(self):
         # hub-39zd9.2: a P1 fix (#315) waited behind older P2 work.
-        behind = dict(baseRefName="main", mergeStateStatus="BEHIND", autoMergeRequest={"mergeMethod": "SQUASH"})
+        behind = dict(baseRefName="main", mergeStateStatus="BEHIND", statusCheckRollup=ready_behind()["statusCheckRollup"],
+                      autoMergeRequest={"mergeMethod": "SQUASH"})
         prs = [pr(number=3, headRefOid="old-p2", body="Bead: hub-a", **behind),
                pr(number=9, headRefOid="new-p1", body="Bead: hub-b", **behind),
                pr(number=5, headRefOid="unlinked", body="", **behind)]
@@ -729,7 +736,7 @@ class AutoMerge(unittest.TestCase):
 
     @patch.object(sync, "HUB_REPOSITORY", "o/r")
     def test_hub_turn_skips_prs_needing_intervention(self):
-        stale = pr(baseRefName="main", mergeStateStatus="BEHIND", headRefOid="next",
+        stale = ready_behind(headRefOid="next",
                    autoMergeRequest={"mergeMethod": "SQUASH"})
         prs = [dict(stale, number=1, headRefOid="dirty", mergeStateStatus="DIRTY"),
                dict(stale, number=2, headRefOid="review", reviewDecision="CHANGES_REQUESTED"),
@@ -741,6 +748,24 @@ class AutoMerge(unittest.TestCase):
             sync.auto_merge("o/r", True)
         self.assertEqual(writes, [{"expected_head_sha": "next"}])
         self.assertEqual(armed, [])
+
+    @patch.object(sync, "HUB_REPOSITORY", "o/r")
+    def test_behind_unready_head_does_not_spend_an_update_turn(self):
+        for result in ("FAILURE", "CANCELLED", "IN_PROGRESS", None):
+            checks = [check("codex-review", "SUCCESS")]
+            if result:
+                checks.append(check("validation", None, result) if result == "IN_PROGRESS"
+                              else check("validation", result))
+            for request in (None, {"mergeMethod": "SQUASH"}):
+                first = dict(ready_behind(headRefOid="blocked"), statusCheckRollup=checks,
+                             autoMergeRequest=request)
+                second = ready_behind(number=8, headRefOid="ready")
+                _, writes, armed, arm = self.gh([first, second], strict=True)
+                with arm:
+                    sync.auto_merge("o/r", True)
+                self.assertEqual(writes, [{"expected_head_sha": "ready"}],
+                                 "Spend the refresh on the ready PR. Repair failed checks first.")
+                self.assertEqual(armed, [])
 
     def test_only_the_owner_account_is_listed(self):
         seen, writes, armed, arm = self.gh([])
@@ -797,7 +822,7 @@ class AutoMerge(unittest.TestCase):
         failed["statusCheckRollup"].append(status)
         self.assertEqual(sync.stuck_reasons(failed, {"validation", "codex-review"}, NOW),
                          ["required checks failed: codex-review"])
-        waiting = pr(number=8, headRefOid="next", baseRefName="main", mergeStateStatus="BEHIND")
+        waiting = ready_behind(number=8, headRefOid="next")
         for state in ("BLOCKED", "BEHIND"):
             _, writes, _, arm = self.gh([dict(failed, mergeStateStatus=state), waiting], strict=True)
             with arm:
