@@ -195,12 +195,11 @@ test('native CLI gateway enforces registry, route, actor, project and lease boun
         items: [
           { create: { owner: 'other' } },
           {
-            close: { target: 'job-1', expected_version: '7', session: 'other' }
+            close: { target: { id: 'job-1' }, session: 'other' }
           },
           {
             update: {
-              target: 'job-1',
-              expected_version: '7',
+              target: { key: 'fresh' },
               patch: { owner: 'other' }
             }
           }
@@ -218,7 +217,7 @@ test('native CLI gateway enforces registry, route, actor, project and lease boun
     assert.deepEqual((await response.json()).body, {
       ...JSON.parse(
         JSON.stringify(body, (k, v) =>
-          k === 'update' ? { ...v, expected_assignee: '' } : v
+          k === 'close' ? { ...v, expected_version: '7' } : v
         ).replaceAll('other', 'desk')
       ),
       actor: 'desk'

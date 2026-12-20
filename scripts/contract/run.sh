@@ -271,7 +271,7 @@ refused 'dispatch guard: create cannot add a dispatch label' 'may not add dispat
 refused 'dispatch guard: update add_labels cannot add a dispatch label' 'may not add dispatch' \
   abuse -X PATCH --data '{"patch":{"add_labels":["ci-review"]}}' "$g/issues/$target"
 refused 'dispatch guard: batchApply update cannot add a dispatch label' 'may not add dispatch' \
-  abuse --data '{"items":[{"kind":"update","update":{"target":"'"$target"'","patch":{"labels":["dispatch"]}}}]}' "$g/issues:batchApply"
+  abuse --data '{"items":[{"kind":"update","update":{"target":{"id":"'"$target"'"},"patch":{"labels":["dispatch"]}}}]}' "$g/issues:batchApply"
 mv -f "$work/config/policy.save" "$work/config/policy.json"
 
 # Query core through the gateway without the wrapper's parked-label exclusion.
@@ -283,7 +283,7 @@ target_ready() {
 check 'target is ready before dispatch' target_ready true
 check 'claim before parking' bdh_session holder update "$target" --claim
 refused 'batch edits cannot alter another claim' 'Claim changed' \
-  abuse --data '{"items":[{"kind":"update","update":{"target":"'"$target"'","patch":{"priority":1}}}]}' "$g/issues:batchApply"
+  abuse --data '{"items":[{"kind":"update","update":{"target":{"id":"'"$target"'"},"patch":{"priority":1}}}]}' "$g/issues:batchApply"
 refused 'metadata CAS cannot alter another claim' 'Claim changed' \
   abuse --data '{"key":"mark","value":"stale"}' "$g/issues/$target:casMetadata"
 claimant=$(bd show "$target" --json | jq -er '.[0].assignee')

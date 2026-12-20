@@ -38,7 +38,10 @@ export async function guardClaim(path, body, read) {
     if (row.id !== id) throw new ClaimConflict();
     // ops-sync explicitly closes merged claims against its own snapshot.
     const override =
-      close && edit.force === true && typeof edit.expected_version === 'string';
+      close &&
+      path.endsWith(':close') &&
+      edit.force === true &&
+      typeof edit.expected_version === 'string';
     if (
       !override &&
       row.status === 'in_progress' &&
@@ -52,9 +55,19 @@ export async function guardClaim(path, body, read) {
   if (path === '/issues:batchApply') {
     if (!Array.isArray(body.items) || body.items.length > 1000)
       throw new ClaimConflict();
+    // Core resolves key references only to creates in this transaction.
+    // Fence each existing row on its first edit. Later edits (e.g. rename
+    // then close) see the preceding edit's revision inside the atomic batch.
+    const checked = new Set();
     for (const item of body.items) {
-      if (item?.update) await guard(item.update.target, item.update, false);
-      if (item?.close) await guard(item.close.target, item.close, true);
+      const edit = item?.update ?? item?.close;
+      if (!edit) continue;
+      const target = edit.target;
+      if (target?.key && !target.id) continue;
+      if (!target?.id) throw new ClaimConflict();
+      if (checked.has(target.id)) continue;
+      await guard(target.id, edit, !!item.close);
+      checked.add(target.id);
     }
   } else if (path === '/issues:batchClose') {
     // Native batch close enforces each assignee but has no revision field.

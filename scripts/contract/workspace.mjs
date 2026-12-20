@@ -46,3 +46,25 @@ const renewed = await invokeTool(gateway, 'heartbeat', first, { id });
 assert.equal(renewed.holder, first);
 await invokeTool(gateway, 'close', first, { id });
 db.close();
+
+// Household update_items can rename and close a single item atomically.
+const item = await invokeTool(gateway, 'create', first, {
+  title: 'Shopping',
+  acceptance_criteria: 'Purchased',
+  labels: ['repo:contract']
+});
+const target = { id: item.id ?? item.issue.id };
+await gateway('update_items', first, {
+  method: 'POST',
+  path: '/issues:batchApply',
+  body: {
+    actor: first,
+    items: [
+      { kind: 'update', update: { target, patch: { title: 'Groceries' } } },
+      { kind: 'close', close: { target, reason: 'Purchased' } }
+    ]
+  }
+});
+const closed = await invokeTool(gateway, 'show', first, target);
+assert.equal(closed.title, 'Groceries');
+assert.equal(closed.status, 'closed');
