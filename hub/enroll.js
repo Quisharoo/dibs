@@ -12,6 +12,7 @@ import { promisify } from 'node:util';
 import { z } from 'zod';
 import { administration, agentInvite, inviteScriptHash } from './admin.js';
 import { approvePage, approvedPage, stoppedPage } from './approval-page.js';
+import { attachmentInputs } from './attachments.js';
 import { TICK, recordAttention } from './attention.js';
 import { authenticate } from './automation.js';
 import { heldClaims, releaseClaim } from './claims.js';
@@ -124,6 +125,7 @@ const scripts = new URL('../scripts/', import.meta.url);
 const assets = [
   'beads-attribution.py',
   'beads-read.py',
+  'beads-files.py',
   'beads-agent-setup.js',
   'beads-task-hook'
 ];
@@ -1075,11 +1077,18 @@ export function enrollment(
         entry.space && !unified
           ? { [entry.space]: spaces[entry.space] }
           : cli
-            ? { work: cliTools }
+            ? {
+                work: [
+                  ...cliTools,
+                  ...Object.keys(attachmentInputs).filter((t) =>
+                    spaces.work?.includes(t)
+                  )
+                ]
+              }
             : spaces;
       const read = (/** @type {string} */ tool) =>
         cli
-          ? cliReadTools.includes(tool)
+          ? cliReadTools.includes(tool) || workReadTools.includes(tool)
           : workReadTools.includes(tool) || itemReadTools.includes(tool);
       if (req.method === 'GET')
         return res.type('html').send(

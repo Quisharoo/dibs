@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { z } from 'zod';
+import { attachmentInputs } from './attachments.js';
 import { authenticate } from './automation.js';
 import { readTokenFile } from './cache.js';
 import { ClaimConflict, guardClaim } from './claim-guard.js';
@@ -14,6 +15,7 @@ import {
   policyPath,
   refusal
 } from './policy.js';
+import { ToolError, invokeTool, isTool } from './tools.js';
 
 /** @import { Express } from 'express' */
 
@@ -624,4 +626,52 @@ function mountGateway(app, directory, send, options) {
       );
     }
   });
+}
+
+/** @param {Express} app @param {string} directory @param {import('./spaces.js').LoadedSpace[]} spaces */
+export function mountAttachmentCli(app, directory, spaces) {
+  for (const { gateway, name, tools, project_id } of spaces) {
+    if (!gateway.attachments) continue;
+    const base = name === 'work' ? '' : '/' + name;
+    app.post(base + '/attachments/:operation', async (req, res) => {
+      res.set('Cache-Control', 'no-store');
+      const identity = await authenticate(
+        join(directory, 'cli.json'),
+        bearerToken(req),
+        true
+      );
+      if (!identity) return res.sendStatus(401);
+      const grants =
+        name === 'work' ? identity.tools : (identity.grants?.[name] ?? []);
+      const operation = req.params.operation;
+      if (
+        !isTool(operation) ||
+        !Object.hasOwn(attachmentInputs, operation) ||
+        !tools.includes(operation) ||
+        !tools.includes('show') ||
+        !grants.includes(operation) ||
+        !grants.includes(name === 'work' ? 'issues.get' : 'show')
+      )
+        return res.sendStatus(403);
+      if (name === 'work' && req.get('BD-Project-ID') !== project_id)
+        return res.sendStatus(400);
+      try {
+        const result = await invokeTool(
+          gateway,
+          operation,
+          identity.actor,
+          JSON.parse(res.locals.raw_body.toString('utf8'))
+        );
+        return res.json(result);
+      } catch (error) {
+        if (error instanceof ToolError)
+          return res.status(error.status).json({ error: error.message });
+        return res.sendStatus(
+          error instanceof z.ZodError || error instanceof SyntaxError
+            ? 400
+            : 503
+        );
+      }
+    });
+  }
 }

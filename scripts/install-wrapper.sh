@@ -77,8 +77,13 @@ if [[ -z $space_dir && ${1:-} == attention ]]; then
 fi
 # The native help cannot know the wrapper's own flags; name them first.
 if [[ -z $space_dir && ( ${1:-} == help || ${1:-} == --help || ${1:-} == -h ) ]]; then
+  printf '%s\n' 'dibs attach ID FILE [MIME] | list_attachments ID [CURSOR] | get_attachment ID FILE_ID OUTPUT_BASENAME'
   printf '%s\n' 'dibs doctor [--json]      Check installation and connectivity without updating.' 'dibs open                 Print the owner page address and open it in a browser.' 'dibs --space NAME COMMAND  Run any command below in a hub space (dibs health lists them).' ''
 fi
+case ${1:-} in
+  attach|list_attachments|get_attachment)
+    exec python3 -I "$bin/beads-files.py" "https://$endpoint${space_dir:+/${space_dir##*/}}" "$token_file" "$expected_project" "$hub_ca" "$@" ;;
+esac
 if [[ -z $space_dir && ${1:-} == unclaim ]]; then
   export BEADS_HUB_URL="https://$endpoint" BEADS_HUB_TOKEN_FILE="$token_file" BEADS_HUB_PROJECT="$expected_project" BEADS_HUB_CA_FILE="$hub_ca"
 fi
@@ -409,6 +414,7 @@ CHECK
 chmod 700 "$client/.beads"
 install -m 644 "$scripts/beads-agent-setup.js" "$bin/beads-agent-setup.mjs"
 install -m 644 "$scripts/beads-attribution.py" "$bin/beads-attribution.py"
+install -m 644 "$scripts/beads-files.py" "$bin/beads-files.py"
 install -m 644 "$scripts/beads-read.py" "$bin/beads-read.py"
 install -m 755 "$stage/bdh" "$bin/bdh"
 install -m 755 "$scripts/beads-task-hook" "$bin/"

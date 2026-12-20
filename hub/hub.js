@@ -7,7 +7,7 @@ import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { createAutomationApp, mountTasks } from './automation.js';
-import { mountCli, mountSpaceCli } from './cli.js';
+import { mountAttachmentCli, mountCli, mountSpaceCli } from './cli.js';
 import {
   conventionsRoute,
   enrollment,
@@ -53,6 +53,7 @@ async function main() {
     for (const space of taskSpaces)
       mountTasks(app, join(directory, 'automation.json'), space);
     mountCli(app, directory, project_id);
+    mountAttachmentCli(app, directory, spaces);
     // Machines reach the hub on the private listener or the installer's
     // public one; both serve the same work and space routes.
     const cliSpaces = taskSpaces.map((space) => ({
@@ -102,6 +103,7 @@ async function main() {
         cliSpaces,
         () => inbox(itemSpaces)
       );
+      mountAttachmentCli(listener, directory, spaces);
       if (settings.redirect_uris) {
         const { createPublicApp } = await import('./public.js');
         const { grants } = await createPublicApp(gateway, {

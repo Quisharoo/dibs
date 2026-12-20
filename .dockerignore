@@ -14,3 +14,4 @@ hub/*.spec.js
 !scripts/install-binary.sh
 !scripts/beads-attribution.py
 !scripts/beads-read.py
+!scripts/beads-files.py
