@@ -30,6 +30,11 @@ CYCLE_LIMIT = 6
 SCRATCH = ".build"
 
 
+
+class Refusal(ValueError):
+    """Dispatch declining a bead. Its message is fixed text written here, never
+    input, so failure notes can name it."""
+
 def changes(root, *flags):
     """git status of the checkout, without the worker's scratch or the
     dependencies the supervisor installed (install_dependencies)."""
@@ -134,7 +139,7 @@ def eligible(row):
 
 def wait_metadata(repo, kind, number):
     if not re.fullmatch("[1-9][0-9]*", str(number)):
-        raise ValueError("Invalid GitHub identifier")
+        raise Refusal("Invalid GitHub identifier")
     key = {"merge": "pr", "verify": "verify_pr", "run": "dispatch_run"}[kind]
     return {"repo": repo, key: str(number), "dispatch_owner": "supervisor"}
 
@@ -288,7 +293,7 @@ def worker_user(value):
             and re.fullmatch("_?[a-z][a-z0-9_-]*", str(value["name"]))
             and all(re.fullmatch("/[A-Za-z0-9._/-]+", str(value[k])) and ".." not in str(value[k])
                     for k in ("home", "work_root"))):
-        raise ValueError("Invalid worker_user")
+        raise Refusal("Invalid worker_user")
     return value
 
 
@@ -377,7 +382,7 @@ def work(row, repo, root, sha):
         # The sandbox cannot write the host's TMPDIR; keep temp files in the scratch folder.
         # A PR checkout can supply symlinks. Never follow one to write task text.
         if (root / SCRATCH).is_symlink():
-            raise ValueError("Unexpected scratch symlink")
+            raise Refusal("Unexpected scratch symlink")
         (root / SCRATCH / "tmp").mkdir(parents=True, exist_ok=True)
         with (root / TASK_DATA).open("x", encoding="utf-8") as data:
             json.dump(task_data(row), data)
@@ -439,14 +444,16 @@ def merged_prs_naming(repo, ident):
 
 
 def repository(row, default, hub_slug="beads-hub"):
-    names = [s[5:] for s in row.get("labels", []) if s.startswith("repo:")]
+    # The hub repo was renamed, so its old and new labels name one repository.
+    names = sorted({hub_slug if s[5:] in ("beads-hub", hub_slug) else s[5:]
+                    for s in row.get("labels", []) if s.startswith("repo:")})
     name = names[0] if names else default.split("/")[1]
     if name == "beads-hub":
         name = hub_slug
     # GitHub's rule (so .github resolves), minus "." and ".." and a leading
     # hyphen, which would read as a path or an option.
     if len(names) > 1 or not re.fullmatch(r"(?!\.{1,2}$)(?!-)[A-Za-z0-9_.-]{1,100}", name):
-        raise ValueError("Invalid repository label")
+        raise Refusal("Invalid repository label: a bead needs exactly one repo: label")
     return default.split("/")[0] + "/" + name
 
 
@@ -463,7 +470,7 @@ def repair_target(row, repo, *, before_push=False):
             (row.get("description") or "") + "\n" + (row.get("notes") or ""),
         )
         if not comparisons:
-            raise ValueError("Missing late-push comparison")
+            raise Refusal("Missing late-push comparison")
         diff = call(
             "gh",
             "api",
@@ -472,12 +479,12 @@ def repair_target(row, repo, *, before_push=False):
             "Accept: application/vnd.github.diff",
         )
         if not diff or len(diff) > 64000:
-            raise ValueError("Late diff needs separate investigation")
+            raise Refusal("Late diff needs separate investigation")
         row["late_diff"] = diff
         return None
     if not match:
         if "github-pr" in row.get("labels", []):
-            raise ValueError("Missing linked PR")
+            raise Refusal("Missing linked PR")
         return None
     number = match[1]
 
@@ -499,20 +506,20 @@ def repair_target(row, repo, *, before_push=False):
         or branch in ("main", "master", pr["baseRefName"])
         or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._/-]*", branch)
     ):
-        raise ValueError("Outside repair scope")
+        raise Refusal("Outside repair scope")
     target = number, branch, pr["headRefOid"]
     row["repair_base"] = pr["baseRefName"]
     if EXTERNAL_LABEL in {label.get("name") for label in pr.get("labels") or []}:
         row["external_pr"] = True
     if before_push:
         if target != row["repair"]:
-            raise ValueError("Stale PR repair")
+            raise Refusal("Stale PR repair")
         # A failed check can return a previously approved draft for repair.
         # The owner's review covered only the old head.
         if external_input(row) and not pr["isDraft"]:
             call("gh", "pr", "ready", number, "--undo", "-R", repo)
             if view() != dict(pr, isDraft=True):
-                raise ValueError("Could not confirm unchanged repair target in draft")
+                raise Refusal("Could not confirm unchanged repair target in draft")
     return target
 
 
@@ -520,7 +527,7 @@ def checkout(repo, ident, target=None):
     source = HOME / "code" / repo.split("/")[1]
     remote = call("git", "remote", "get-url", "--push", "origin", cwd=source).removesuffix(".git")
     if remote not in ("https://github.com/" + repo, "git@github.com:" + repo):
-        raise ValueError("Unexpected repository")
+        raise Refusal("Unexpected repository")
     root = work_root() / repo.split("/")[1] / ident
     root.parent.mkdir(parents=True, exist_ok=True)
     ref = "refs/pull/" + target[0] + "/head" if target else "HEAD"
@@ -530,17 +537,17 @@ def checkout(repo, ident, target=None):
     sha = call("git", "rev-parse", fetched, cwd=source)
     call("git", "update-ref", "-d", fetched, sha, cwd=source)
     if target and sha != target[2]:
-        raise ValueError("PR moved before checkout")
+        raise Refusal("PR moved before checkout")
     if root.exists():
         if call("git", "rev-parse", "--show-toplevel", cwd=root) != str(root):
-            raise ValueError("Unexpected worktree")
+            raise Refusal("Unexpected worktree")
         old = call("git", "rev-parse", "HEAD", cwd=root)
         if old != sha and call(
             "git", "log", "-1", "--format=%H", sha + ".." + old, "--not", "--remotes", cwd=root
         ):
-            raise ValueError("Preserved unpublished commit")
+            raise Refusal("Preserved unpublished commit")
         if changes(root):
-            raise ValueError("Preserved dirty checkout")
+            raise Refusal("Preserved dirty checkout")
         shutil.rmtree(root / SCRATCH, ignore_errors=True)
         call("git", "switch", "--detach", sha, cwd=root)
     else:
@@ -584,7 +591,7 @@ def publication_subject(row):
     # Commitlint measures the whole header in JavaScript UTF-16 code units.
     remaining = 100 * 2 - len(prefix.encode("utf-16-le"))
     if remaining < 0:
-        raise ValueError("Task ID exceeds commit header limit")
+        raise Refusal("Task ID exceeds commit header limit")
     title = re.sub(r"[\s\x00\ufeff]+", " ", row["title"]).strip()
     # Drop a partial surrogate pair at the cutoff, then trim any exposed period.
     suffix = (" " + title).encode("utf-16-le")[:remaining].decode("utf-16-le", errors="ignore")
@@ -601,10 +608,10 @@ def previous_publication(repo, ident):
                if pr["head"]["ref"].startswith(prefix) or named.search(pr["title"])]
     if matches:
         if len(matches) != 1:
-            raise ValueError("Multiple open PRs for bead")
+            raise Refusal("Multiple open PRs for bead")
         pr = matches[0]
         if ((pr["head"]["repo"] or {}).get("full_name") != repo or pr["user"]["login"] != repo.split("/")[0]):
-            raise ValueError("Outside dispatch scope")
+            raise Refusal("Outside dispatch scope")
         return pr, None
 
     refs = json.loads(call("gh", "api", api + "/git/matching-refs/heads/" + prefix))
@@ -616,18 +623,18 @@ def previous_publication(repo, ident):
         history = json.loads(call("gh", "pr", "list", "-R", repo, "--state", "all",
                                   "--head", branch, "--json", "state"))
         if any(pr["state"] == "OPEN" for pr in history):
-            raise ValueError("PR opened during discovery")
+            raise Refusal("PR opened during discovery")
         if not history:
             branches.append((branch, ref["object"]["sha"]))
     if not branches:
         return None
     if len(branches) != 1:
-        raise ValueError("Multiple unpublished branches")
+        raise Refusal("Multiple unpublished branches")
     branch, oid = branches[0]
     commit = json.loads(call("gh", "api", api + "/git/commits/" + oid))
     if (len(commit["parents"]) != 1 or branch != prefix + commit["parents"][0]["sha"][:10]
             or commit["message"].split(maxsplit=3)[:3] != ["chore:", "dispatch", ident]):
-        raise ValueError("Unexpected dispatch branch")
+        raise Refusal("Unexpected dispatch branch")
     return None, branch
 
 
@@ -649,31 +656,31 @@ def publish(row, repo, root, sha, report):
             for f in files
         )
     ):
-        raise ValueError("Invalid publication paths")
+        raise Refusal("Invalid publication paths")
     if call("git", "rev-parse", "HEAD", cwd=root) != sha:
-        raise ValueError("Checkout moved")
+        raise Refusal("Checkout moved")
     title = publication_subject(row)
     target = row.get("repair")
     branch = target[1] if target else "dispatch/" + row["id"] + "-" + sha[:10]
     if not target and previous_publication(repo, row["id"]):
-        raise ValueError("Publication appeared during worker run")
+        raise Refusal("Publication appeared during worker run")
     if merge and not set(merge["conflicted"]) <= set(files):
-        raise ValueError("Unresolved merge conflicts")
+        raise Refusal("Unresolved merge conflicts")
     if files:
         call("git", "--literal-pathspecs", "add", "--", *files, cwd=root)
     # A merge also stages what the base changed; only those paths may join the report.
     expected = set(files) | set(merge["staged"] if merge else ())
     if set(call("git", "diff", "--cached", "--name-only", cwd=root).splitlines()) != expected:
-        raise ValueError("Staged changes differ from report")
+        raise Refusal("Staged changes differ from report")
     if merge and call("git", "ls-files", "--unmerged", cwd=root):
-        raise ValueError("Unresolved merge conflicts")
+        raise Refusal("Unresolved merge conflicts")
     # Also rejects leftover conflict markers.
     call("git", "diff", "--cached", "--check", cwd=root)
     if changes(root, "--untracked-files=all").count("\n") + 1 != len(expected):
-        raise ValueError("Unreported changes")
+        raise Refusal("Unreported changes")
     call("git", "commit", "-m", title, cwd=root)
     if target and repair_target(row, repo, before_push=True) is None:
-        raise ValueError("Stale PR repair")
+        raise Refusal("Stale PR repair")
     call("git", "push", "--quiet", "origin", "HEAD:refs/heads/" + branch, cwd=root)
     if target:
         return target[0]
@@ -768,7 +775,7 @@ def finish(row, repo, root, sha, report, workflow=None):
     action = report["action"]
     note = report["summary"].strip()
     if not note:
-        raise ValueError("Evidence required")
+        raise Refusal("Evidence required")
     if row.get("merge") and action != "publish":
         abort_merge(root)
     if action != "publish" and action != "blocked" and changes(root):
@@ -838,7 +845,7 @@ def finish(row, repo, root, sha, report, workflow=None):
             note = f"{action} at {sha}. Report in notes. See {ref}."[:CLOSE_REASON_MAX]
         return call("bdh", "close", ident, "--reason", note)
     else:
-        raise ValueError("Unknown handoff")
+        raise Refusal("Unknown handoff")
     return record_wait(row, repo, action, number, note)
 
 
@@ -904,6 +911,8 @@ def failure_note(ident, cycle, error):
         detail += f" after {error.timeout}s"
     elif isinstance(error, OSError) and error.errno:
         detail += f" (errno {error.errno})"
+    elif isinstance(error, Refusal):
+        detail += f": {error}"
     message = f"Dispatch cycle {cycle} failed: {detail}."
     path = LOG / (ident + ".log")
     try:
@@ -954,7 +963,7 @@ def worker_dependencies(ident, root, target):
 def dry_run(ident, default, hub_slug):
     row = board("show", ident)[0]
     if row["id"] != ident:
-        raise ValueError("Unexpected bead")
+        raise Refusal("Unexpected bead")
     row["dry_run"] = True
     repo = repository(row, default, hub_slug)
     target = repair_target(row, repo)
@@ -1139,7 +1148,7 @@ def dispatch_parallel(labels, default, operator, workers, max_load):
                 continue
             rows = board("ready", "--label-any", ",".join(labels), "--unassigned", "--limit", "0")
             if not isinstance(rows, list):
-                raise ValueError("Invalid hub ready response")
+                raise Refusal("Invalid hub ready response")
             candidates = [r for r in rows if r["id"] not in seen and eligible(r)]
             if not candidates:
                 break
@@ -1155,7 +1164,7 @@ def dispatch_parallel(labels, default, operator, workers, max_load):
             started += 1
             try:
                 if not re.fullmatch("[A-Za-z0-9][A-Za-z0-9._-]*", ident):
-                    raise ValueError("Bad id")
+                    raise Refusal("Bad id")
                 row = board("show", ident)[0]
                 if not (eligible(row) and set(labels).intersection(row.get("labels", []))):
                     continue
@@ -1200,7 +1209,7 @@ def main(argv=None):
         archive = operator.get("log_archive")
         if archive is not None and not (isinstance(archive, dict) and re.fullmatch("[A-Za-z0-9][A-Za-z0-9._@-]*", str(archive.get("host")))
                                         and re.fullmatch("/[A-Za-z0-9._/-]+", str(archive.get("dir")))):
-            raise ValueError("Invalid log_archive")
+            raise Refusal("Invalid log_archive")
         ARCHIVE = archive
         workers = positive(operator.get("max_workers"), "max_workers", int) or 1
         max_load = positive(operator.get("max_load"), "max_load", (int, float))
@@ -1209,7 +1218,7 @@ def main(argv=None):
         if worker is not None and not (isinstance(worker, list) and worker
                                        and all(isinstance(a, str) and a for a in worker)
                                        and "{" not in worker[0]):
-            raise ValueError("Invalid worker")
+            raise Refusal("Invalid worker")
         WORKER = worker
         global WORKER_USER
         WORKER_USER = worker_user(operator.get("worker_user"))
@@ -1221,7 +1230,7 @@ def main(argv=None):
             or "dispatch" not in labels
             or not all(re.fullmatch("[a-z0-9-]+", label) for label in labels)
         ):
-            raise ValueError("Invalid dispatch labels")
+            raise Refusal("Invalid dispatch labels")
         default = operator["workflow_repo"]
         if workers > 1:
             return dispatch_parallel(labels, default, operator, workers, max_load)
@@ -1230,7 +1239,7 @@ def main(argv=None):
         for _ in range(STARTS):
             rows = board("ready", "--label-any", ",".join(labels), "--unassigned", "--limit", "0")
             if not isinstance(rows, list):
-                raise ValueError("Invalid hub ready response")
+                raise Refusal("Invalid hub ready response")
             candidates = [r for r in rows if r["id"] not in seen and eligible(r)]
             if not candidates:
                 break
@@ -1241,7 +1250,7 @@ def main(argv=None):
             seen.add(ident)
             try:
                 if not re.fullmatch("[A-Za-z0-9][A-Za-z0-9._-]*", ident):
-                    raise ValueError("Bad id")
+                    raise Refusal("Bad id")
                 row = board("show", ident)[0]
                 if eligible(row) and set(labels).intersection(row.get("labels", [])):
                     if dispatch(row, default, operator.get("ci"), operator.get("hub_slug", "beads-hub")) is False:

@@ -146,6 +146,19 @@ class Lifecycle(unittest.TestCase):
         with self.assertRaises(ValueError):
             d.repository(row, "org/app", "../wrong")
 
+    def test_old_and_new_hub_labels_name_one_repository(self):
+        row = dict(task(), labels=["repo:beads-hub", "repo:dibs"])
+        self.assertEqual(d.repository(row, "org/app", "dibs"), "org/dibs")
+        with self.assertRaises(d.Refusal):
+            d.repository(dict(task(), labels=["repo:a", "repo:b"]), "org/app", "dibs")
+
+    def test_failure_note_names_a_refusal_but_not_other_errors(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(d, "LOG", Path(tmp)):
+            note = d.failure_note("hub-1", 1, d.Refusal("Invalid repository label"))
+            self.assertIn("Refusal: Invalid repository label", note)
+            hidden = d.failure_note("hub-2", 1, ValueError("private input"))
+            self.assertNotIn("private input", hidden)
+
     def test_park_and_resume(self):
         for kind in ("verify", "merge", "run"):
             row = task()
