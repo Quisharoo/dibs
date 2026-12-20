@@ -3,7 +3,12 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { EXAMPLES, parseGate, renderGate } from './human-gate.js';
+import {
+  EXAMPLES,
+  parseGate,
+  renderGate,
+  unlinkedReference
+} from './human-gate.js';
 import { resolveWithBdh } from './inbox.js';
 import { loadPolicy, refusal } from './policy.js';
 
@@ -372,4 +377,39 @@ test('the human_gate setting turns the format off or replaces it', async (t) => 
     await writeFile(file, JSON.stringify({ human_gate: bad }));
     await assert.rejects(loadPolicy(file));
   }
+});
+
+test('a new gate needs a full URL, and a stored one with a bare #number still parses', async () => {
+  const base = /** @type {any} */ (EXAMPLES[1]);
+  const bare = { ...base, details: ['Work merged in #401.'] };
+  const stored = parseGate(JSON.stringify(bare));
+  assert.equal(
+    stored.error,
+    undefined,
+    'already-filed gates keep their meaning'
+  );
+  assert.match(
+    unlinkedReference(stored.data) ?? '',
+    /full pull request or issue URL/
+  );
+  assert.equal(
+    unlinkedReference({
+      ...base,
+      steps: ['See https://github.com/org/repo/pull/401.']
+    }),
+    undefined
+  );
+  const policy = /** @type {any} */ ({});
+  const create = (/** @type {unknown} */ reason) =>
+    refusal(
+      policy,
+      'issues.create',
+      {
+        issue_type: 'gate',
+        await_type: 'human',
+        description: JSON.stringify(reason)
+      },
+      'desk'
+    );
+  assert.match(create(bare) ?? '', /full pull request or issue URL/);
 });

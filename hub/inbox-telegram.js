@@ -5,6 +5,7 @@
 // Gate alerts alone writes state.json, including the offset it has consumed.
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import process from 'node:process';
 import { z } from 'zod';
 
 const api = 'https://api.telegram.org/bot';
@@ -144,9 +145,15 @@ const numbered = (items) => items.map((s, i) => `${i + 1}. ${s}`).join('\n');
  * @param {string} id
  * @param {import('./inbox.js').Ask|undefined} ask
  * @param {string} legacy
+ * @param {string} [origin] - The hub's public origin; Telegram links a bare URL.
  */
-export function renderTelegram(id, ask, legacy) {
-  const footer = [...(ask?.details ?? []), `Beads gate: ${id}`].join('\n');
+export function renderTelegram(id, ask, legacy, origin = '') {
+  const page = /^https:\/\/[^/\s]+$/.test(origin)
+    ? [`Owner page: ${origin}/admin`]
+    : [];
+  const footer = [...(ask?.details ?? []), ...page, `Beads gate: ${id}`].join(
+    '\n'
+  );
   if (!ask)
     return {
       text: `${legacy}\n\nReply to this message to answer differently.\n\n${footer}`,
@@ -372,7 +379,12 @@ export function telegramChannel(config, stateDir, send = fetch) {
     name: 'telegram',
     approvers: { allows: (id) => id !== undefined && config.approvers.has(id) },
     async open(id, ask, legacy, prompt = '') {
-      const { text, choices } = renderTelegram(id, ask, legacy);
+      const { text, choices } = renderTelegram(
+        id,
+        ask,
+        legacy,
+        process.env.BEADS_PUBLIC_URL
+      );
       const sent = z.object({ message_id: z.number() }).parse(
         await bot('sendMessage', {
           chat_id: config.chat,

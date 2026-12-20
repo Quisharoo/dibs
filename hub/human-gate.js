@@ -200,6 +200,23 @@ export function parseGate(description, format = PRINCIPLE_5) {
   return { data };
 }
 
+/**
+ * A rule for new gates only: stored gates keep parsing as they were filed,
+ * so their buttons keep their meaning. The owner reads gates on a phone,
+ * where only a full URL opens.
+ *
+ * @param {{steps?: string[], details?: string[]}|undefined} data
+ * @returns {string|undefined}
+ */
+export function unlinkedReference(data) {
+  const hit = [...(data?.steps ?? []), ...(data?.details ?? [])].find((s) =>
+    /(^|[\s(])#\d+\b/.test(s)
+  );
+  return hit
+    ? `Give the full pull request or issue URL, not a bare #number (found "${hit}").`
+    : undefined;
+}
+
 /** @param {string[]} items */
 const numbered = (items) =>
   items.map((item, i) => `${i + 1}. ${item}`).join('\n');

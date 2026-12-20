@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { createFileCache } from './cache.js';
-import { gateFormat, parseGate } from './human-gate.js';
+import { gateFormat, parseGate, unlinkedReference } from './human-gate.js';
 
 const POLICY = z.strictObject({
   require_acceptance: z.boolean().default(false),
@@ -175,7 +175,8 @@ export function refusal(policy, operation, body, machine) {
   for (const issue of issues) {
     if (issue.await_type !== 'human') continue;
     const format = gateFormat(policy.human_gate);
-    const { error } = parseGate(issue.description, format);
+    const parsed = parseGate(issue.description, format);
+    const error = parsed.error ?? unlinkedReference(parsed.data);
     if (format && error) return format.rule + ' ' + error;
   }
   const work = issues.filter(

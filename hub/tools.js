@@ -2,7 +2,12 @@ import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 import { readTokenFile } from './cache.js';
 import { ClaimConflict, guardClaim } from './claim-guard.js';
-import { PRINCIPLE_5, gateFormat, parseGate } from './human-gate.js';
+import {
+  PRINCIPLE_5,
+  gateFormat,
+  parseGate,
+  unlinkedReference
+} from './human-gate.js';
 import { createRules, loadPolicy, refusal } from './policy.js';
 
 /** @import { CallToolResult } from '@modelcontextprotocol/server' */
@@ -488,7 +493,8 @@ const TOOLS = Object.freeze({
       const format = gateway.gateFormat
         ? await gateway.gateFormat()
         : PRINCIPLE_5;
-      const { error } = parseGate(description, format);
+      const parsed = parseGate(description, format);
+      const error = parsed.error ?? unlinkedReference(parsed.data);
       if (format && error) throw new ToolError(format.rule + ' ' + error, 400);
       return {
         method: 'POST',
