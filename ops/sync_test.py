@@ -1358,8 +1358,69 @@ class Project(unittest.TestCase):
 
 
 class Heartbeat(unittest.TestCase):
-    """hub-eyt26: a failed run reached nobody. Only a clean applied run pings
-    Better Stack, so repeated failures raise one incident there."""
+    """The timer reports completion even when individual items fail."""
+
+    def test_item_failure_is_tracked_once_until_a_complete_recovery(self):
+        hub = Hub()
+        hub.reply("bdh", "list", value=lambda: list(hub.beads.values()))
+        bad = sync.observation("github:o/r:bad", "Bad", "failed", "", "", "")
+        good = sync.observation("github:o/r:good", "Good", "failed", "", "", "")
+        hub.reply("bdh", "create", "Bad", value=RuntimeError("Invalid repository label"))
+        with tempfile.TemporaryDirectory() as root, patch.dict(sync.os.environ, OPS_SYNC_LOCK=root + "/lock"), \
+                patch("sys.argv", ["sync", "--apply"]), patch("urllib.request.urlopen") as ping, \
+                patch.multiple(sync, CONFIG=Path(root), load_config=lambda: {}, configure=lambda config: None,
+                               HEARTBEAT_URL=self.URL, command=hub, PR_REPOS=[], REVIEWED_REPOS=[], WORKFLOWS=[],
+                               host_health=lambda *_: [], hub_deploy_lag=lambda *_: [], betterstack=lambda _: [],
+                               testflight=lambda _: [], xcode_cloud=lambda _: []), \
+                patch.object(sync, "sentry", return_value=[bad, good]) as source:
+            self.assertFalse(sync.main())
+            ping.assert_called_once_with(self.URL, timeout=10)
+            self.assertEqual(len(hub.matching("bdh", "create", "Good")), 1)
+            create = hub.matching("bdh", "create")[-1]
+            ref = create[create.index("--external-ref") + 1]
+            self.assertEqual(ref, sync.ITEM_ERRORS)
+            description = create[create.index("-d") + 1]
+            self.assertIn(bad[0], description)
+            hub.beads["hub-error"] = dict(id="hub-error", external_ref=ref, status="open",
+                                          description=description, revision=1)
+            source.return_value = [bad]
+            self.assertFalse(sync.main())
+            self.assertEqual(ping.call_count, 2)
+            self.assertEqual(len(hub.matching("bdh", "create", create[2])), 1)
+            self.assertFalse(hub.matching("bdh", "update"))
+            source.side_effect = OSError("source offline")
+            self.assertTrue(sync.main())
+            self.assertEqual(ping.call_count, 2)
+            self.assertFalse(hub.matching("bdh", "close"))
+            source.side_effect = None
+            source.return_value = []
+            self.assertFalse(sync.main())
+            self.assertEqual(len(hub.matching("bdh", "close", "hub-error")), 1)
+
+    def test_unrecorded_item_failures_suppress_the_heartbeat(self):
+        """With hub writes refused, neither the item bead nor the incident is
+        recorded, so the heartbeat must stay off for the owner to hear of it."""
+        hub = Hub()
+        hub.reply("bdh", "list", value=lambda: list(hub.beads.values()))
+        hub.reply("bdh", "create", value=RuntimeError("write permission denied"))
+        bad = sync.observation("github:o/r:bad", "Bad", "failed", "", "", "")
+        with tempfile.TemporaryDirectory() as root, patch.dict(sync.os.environ, OPS_SYNC_LOCK=root + "/lock"), \
+                patch("sys.argv", ["sync", "--apply"]), patch("urllib.request.urlopen") as ping, \
+                patch.multiple(sync, CONFIG=Path(root), load_config=lambda: {}, configure=lambda config: None,
+                               HEARTBEAT_URL=self.URL, command=hub, PR_REPOS=[], REVIEWED_REPOS=[], WORKFLOWS=[],
+                               host_health=lambda *_: [], hub_deploy_lag=lambda *_: [], betterstack=lambda _: [],
+                               testflight=lambda _: [], xcode_cloud=lambda _: [], sentry=lambda _: [bad]):
+            self.assertTrue(sync.main())
+            ping.assert_not_called()
+            self.assertTrue(any(call[2:3] == ("Investigate ops-sync item failures",)
+                                for call in hub.matching("bdh", "create")))
+            # Two active item-failure beads: there is no one record to write to.
+            hub.reply("bdh", "create", value=[{"id": "hub-new"}])
+            hub.beads.update({name: dict(id=name, external_ref=sync.ITEM_ERRORS, status="open",
+                                         created_at="2026-01-01T00:00:00Z", revision=1)
+                              for name in ("hub-one", "hub-two")})
+            self.assertTrue(sync.main())
+            ping.assert_not_called()
 
     URL = "https://heartbeat.example/ops-sync"
 
