@@ -414,6 +414,72 @@ neither variable. When the owner rotates the CA, rerun with the new file and
 pin. If the hub moves to a publicly trusted certificate, remove `ca.pem` and
 `~/.local/share/beads-hub/client/spaces`, then rerun the installer.
 
+## Read an assigned task on a fresh machine
+
+Use this option when the platform projects a signed workload identity into each
+trusted agent. No CLI, local pairing, GitHub account or interactive login is
+needed for the agent. For platforms that inherit an approved MCP connector, use
+[the existing connector](chat.md#connect-a-workspace) instead.
+
+The hub owner approves **one work task** in
+`~/.config/beads-hub/cloud-read.json` (mode 0600). Set the issuer and public key
+URL from the identity provider's trusted configuration. Use a subject unique to
+a trusted workload and require exact workspace and tenant claims. Do not grant
+access to fork jobs or untrusted checkouts.
+
+```json
+{
+  "origin": "https://tasks.example.test",
+  "issuer": "https://issuer.example.test",
+  "jwks": "https://issuer.example.test/keys",
+  "subject": "trusted-agent",
+  "claims": { "workspace": "team-a", "tenant": "org-a" },
+  "task": "hub-example"
+}
+```
+
+On the hub, install the optional reader unit from the deployed release.
+
+```bash
+cd ~/services/beads-hub/current
+install -Dm644 hub/units/beads-hub-cloud-read.service ~/.config/systemd/user/beads-hub-cloud-read.service
+systemctl --user daemon-reload
+systemctl --user enable --now beads-hub-cloud-read.service
+```
+
+Route only `POST /v1/task` over trusted HTTPS to `127.0.0.1:18139`. For a hub
+behind NAT, one option is a dedicated locally managed Cloudflare Tunnel. The
+tunnel provider terminates TLS and can see the short-lived bearer and task
+summary. Use only a trusted provider. Create a named tunnel and point its DNS
+record at the hostname above. Install cloudflared at `/usr/bin/cloudflared`.
+Copy [the ingress example](../hub/cloud-tunnel.yml.example) to
+`~/.config/beads-hub/cloud-tunnel.yml`, fill in the hostname, tunnel ID and
+absolute path to its private credentials file, then run from the release root
+
+```bash
+cloudflared tunnel --config ~/.config/beads-hub/cloud-tunnel.yml ingress validate
+install -Dm644 hub/units/beads-hub-cloud-tunnel.service ~/.config/systemd/user/beads-hub-cloud-tunnel.service
+systemctl --user daemon-reload
+systemctl --user enable --now beads-hub-cloud-tunnel.service
+```
+
+In the cloud workspace template, set `DIBS_CLOUD_ORIGIN` to the approved HTTPS
+origin and `DIBS_IDENTITY_FILE` to a platform-managed token file. The platform
+must issue a fresh RS256 or ES256 token with the configured issuer, subject and
+claims, unique `jti`, `iat`, `exp`, a lifetime of at most 300 seconds and sole
+audience `https://tasks.example.test/v1/task`. Anyone who obtains that bearer
+can replay it during its lifetime. Never save a token in the template. An
+environment without an issuer or inherited connector needs operator
+provisioning.
+
+On a newly provisioned machine, the agent runs
+`python3 -I scripts/cloud-read.py` from the trusted checkout. Verify the task
+ID, title and status against the assigned task and match the returned actor with
+`journalctl --user -u beads-hub-cloud-read.service`. A successful startup or an
+empty list cannot establish access. Replace the policy atomically to change
+assignments. Remove it to withdraw access, then verify a repeat read fails. For
+permanent removal disable and stop both units and retire the tunnel.
+
 ## Cloud containers
 
 Use one identity per trusted environment. Every job with the secret can read

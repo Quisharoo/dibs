@@ -262,6 +262,7 @@ check 'resume after parking' bd update "$target" --status open --remove-label pa
 check 'resumed work returns to ready' target_ready true
 
 check 'two MCP sessions cannot hold or renew the same task' node "$here/workspace.mjs" "$work/config/gateway-token" "$project" "$core_port"
+check "cloud reader authenticates, refuses redirects and honors withdrawal" bash "$here/cloud-read.sh" "$work" "$project" "$core_port"
 
 if ((failures)); then
   echo "$failures contract check(s) failed. Logs:" >&2
