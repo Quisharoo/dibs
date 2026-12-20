@@ -22,6 +22,9 @@ import json, os, sys
 args = sys.argv[1:]
 with open(os.environ['TEST_CALLS'], 'a') as f: f.write(json.dumps(args)+'\\n')
 mode = os.environ['TEST_MODE']
+if mode == 'no-comments':
+    print('ListRequest.IncludeComments is not expressible on the v0 wire', file=sys.stderr)
+    sys.exit(1)
 if mode == 'native':
     print('native output'); sys.exit(0)
 if mode == 'denied' or (mode == 'fallback-denied' and '--limit=0' in args):
@@ -154,4 +157,17 @@ test('both tree views show claim timing and expired leases without changing JSON
     assert.equal(raw.calls.length, 1);
     assert.equal(JSON.parse(raw.stdout).length, 3);
   }
+});
+
+test('hub list directs callers to the thread without silently dropping replies or fetching every issue', () => {
+  const args = ['list', '--json', '--include-comments'];
+  const r = run(args, 'no-comments');
+  assert.equal(r.status, 1);
+  assert.equal(r.stdout, '');
+  assert.deepEqual(r.calls, [args]);
+  assert.match(r.stderr, /ListRequest.IncludeComments/);
+  assert.match(r.stderr, /dibs comments <id> --json/);
+  assert.match(run(['list', '--help'], 'native').stdout, /comments_omitted/);
+  assert.equal(run(args, 'native').stdout.trim(), 'native output');
+  assert.equal(run(args, 'denied').stderr.trim(), 'unauthorized');
 });

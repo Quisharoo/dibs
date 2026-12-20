@@ -142,6 +142,16 @@ def main(binary, args):
     # Native backends, invalid commands and unrelated failures keep their exact
     # output and exit status. Never interpret authentication errors as no hits.
     original = subprocess.run([binary, *args], capture_output=True)
+    if args[0] == "list":
+        hint = ("For hub replies, check comment_count and comments_omitted in dibs list --json, "
+                "then run dibs comments <id> --json for the thread.")
+        if original.returncode and b"ListRequest.IncludeComments is not expressible" in original.stderr:
+            sys.stderr.buffer.write(original.stderr)
+            sys.stdout.buffer.write(original.stdout)
+            print(hint, file=sys.stderr)
+            return original.returncode
+        if not original.returncode and args[1:] in (["--help"], ["-h"]):
+            print(hint, flush=True)
     if args[0] == "stale" and original.returncode:
         error = original.stderr.decode(errors="replace")
         try:
