@@ -362,8 +362,7 @@ test(
     await writeFile(registry, original);
     const fresh = await rpc('get_attachment', { attachment_id });
     /** @param {string} url */
-    const signed = (url) =>
-      new URL(url).searchParams.get('X-Amz-Date');
+    const signed = (url) => new URL(url).searchParams.get('X-Amz-Date');
     assert.notEqual(signed(fresh.download_url), signed(previous.download_url));
     await assert.rejects(
       cli('get_attachment', attachment_id, 'fresh file.jpg'),
