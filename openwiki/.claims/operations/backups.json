@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:6b25ef8b9a4cab88a13eb47f8b201bfda0118a7fb9cc43f3de44e25f659bad93",
+  "claims": [
+    {
+      "id": "claim_284f6765c5fe41809e562a35a1becd01",
+      "statement": "Snapshots include the main database, optional household and sibling space databases.",
+      "evidence": [
+        {
+          "resource": "repo://hub/snapshot.sh#L5-L13",
+          "version": "repo-lines-v1:sha256:e5bcf3c409d6857bea578282a38500ea53edfa90af274965bd359b2ba9f14eb4:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMDg4YzEzODg4YWYxMTZiMzZkNzkyYTRlMTBiNzg1YjE0OGI3OWU5ZGJiNzZjN2U3YzRjMTkzYjZmNDAyY2NlYyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZDExN2ZhMDA2YmE5MjA4NTAwYjI5MzBjZTY5Y2JkZTQzNmM2NDdhZmE5MTdjYjczOTZhOWJjOTExMWE0NmRkMiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiY2YyYmE5MmM1MjdlMjFkZmI2ZTcwMjk4YWNmYzNmMGI2YzdmYjRlNjc2MWVjM2UwZGMzNGQ5OGI1MzQzYmUzYSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjAsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZTNiMGM0NDI5OGZjMWMxNDlhZmJmNGM4OTk2ZmI5MjQyN2FlNDFlNDY0OWI5MzRjYTQ5NTk5MWI3ODUyYjg1NSJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_c674360dfd6344e7ba1ba37e2dba247e",
+      "statement": "Local backup stages privately, publishes by rename after success and prunes afterwards.",
+      "evidence": [
+        {
+          "resource": "repo://hub/backup.sh#L2-L9",
+          "version": "repo-lines-v1:sha256:9c4759ff3e1cf48d18815f9f2f32a48d6cd1d3aa50c499a2a7adc6371c1cb5af:eyJzZWxlY3RlZExpbmVDb3VudCI6OCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiODhmYzYzMzY2N2QwMzAwNzMxYmRkODQ0NzJkYzQyNGUxZjljNjQxNzVlYTJiYWRiNjY2NDcyZDkxYWViNGVmYyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiY2U3NzlkYzY3YzVhMjM5OTEyZjEwMDc4ZjVhNzc4ZGQwYjRkM2UzODNmMmFmN2U0MjM4ZjM0ZWM5YTViNzIxYiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjEsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMWQ5NWZjMDRhODBjOTUyZjQ5Y2U0MTg4NjI3YzUzYjBmYmU4YzQ0MDQxYjk1MmQ1OTJhY2QxZGU5OTg2MTQ2NiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjAsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZTNiMGM0NDI5OGZjMWMxNDlhZmJmNGM4OTk2ZmI5MjQyN2FlNDFlNDY0OWI5MzRjYTQ5NTk5MWI3ODUyYjg1NSJ9"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.10.1",
+    "at": "2026-12-20T10:15:26.875Z"
+  }
+}

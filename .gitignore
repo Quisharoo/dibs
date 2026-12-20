@@ -16,3 +16,7 @@ tsconfig.tsbuildinfo
 
 # Python bytecode
 __pycache__/
+
+/openwiki/.run.json
+# The scheduled Codex task runs OpenWiki. Never stage its stock second scheduler.
+/.github/workflows/openwiki-update.yml

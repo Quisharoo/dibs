@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:553066edc729f31714135d4610c81dae3c3e94dfe931f39f3fdaaa1f516aeb2d",
+  "claims": [
+    {
+      "id": "claim_c0112dc496114949889e92ffcc3b5527",
+      "statement": "The join endpoint renders the client guide with the hub host, while install serves the installer.",
+      "evidence": [
+        {
+          "resource": "repo://hub/enroll.js#L347-L352",
+          "version": "repo-lines-v1:sha256:8a8f608a26896cd10646a5340c17772edd07bb82186de96e11c9354c20155c2c:eyJzZWxlY3RlZExpbmVDb3VudCI6NiwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiOTcxMTRiZGIyMzc0ZWNjZDc0MjhhY2ZjZGMwOGRkOTM4MTYwYTkyNjE5NjkyNjE5MGYyZjYxMTkyZDgzODM3YyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNWM5MmFmZGFlMjlkNGI1MjkyNTE5ZmU2OGU5MzdhNDJkZWY1NDVmMTVlMTRlNjAxOTZiYmU1NjQ0NWU5MTJmOSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZDQyNTJjZGMyZjdlZjgzODM1ZGRjYjMwMDM1ODMwMmJjMGE3MDBhMDQwNWExYjRkMzg0ZDZlZjRhZWFjZjcwYSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYzQ4OWQwYmJhMzExOGNhM2ZmOWE4MjQwMGQ4ZWVjMGYwMzk3OGY3ZDVjMzVmNWUxZGJjN2E4OTU2MzhlZmYwMyJ9"
+        },
+        {
+          "resource": "repo://hub/enroll.js#L624-L635",
+          "version": "repo-lines-v1:sha256:6615474bd187245fbd8b9484f5ab8f1c9a02748d200859b69aa90222667fc35b:eyJzZWxlY3RlZExpbmVDb3VudCI6MTIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjIyZTRlNGQ0NDNjMzg1Y2ZmYzFmNmY3Njc2MjQ2Mjc1YmJmNmQ0MGMxNDA0MTE1MDhjNDk5MzE0ODI4MjM1ZmYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjNhM2U0NmY5NDI3NmI2ZjZmNGVkMWYwMmFmNzhiZWY2YTJlZTFjNDM5ZGQ1NTg0Yjk3Mzk0ODMxMzIxNGQyYjciLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6Ijk1MjY4MzY1ZWZkOTM4MzcyNzY1YmNiODhjZGVkY2ZlY2Q4Yjc4ODJlMmJkNzM5N2Q5NzAxMThiYjNhMjJjYzMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImE5NGNjZDc0ZTlkNjBiMmM0YThkNTBmNjU0NWY1NTUxNTkwMTExM2ViZmQ1NmNmNWI0NzllY2VmZDE1Zjc4ODgifQ"
+        },
+        {
+          "resource": "repo://hub/enroll.spec.js#L1092-L1103",
+          "version": "repo-lines-v1:sha256:90931c3b091b5176150272aef69d79c2ff394fe47dd0457b7db83ac1af18ccb0:eyJzZWxlY3RlZExpbmVDb3VudCI6MTIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY5ZjBlYWI0Nzc0ODQ4MmEwMjIwMzk4ZmNkOWYzYzU1MzBiOGYxYTJiYjBhNWRmYzAyY2E2MDY1YTQzMWFlMTMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjUzNTk1OWZmMTkwN2NlMjI4N2ZlOTRmNzhkNjU2MjAzNTNhZGUyNmVhYTZhZjgwODU0MzNhNjViYmZiN2E1ZjUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjU3NTExMzVlNWJjN2QwNjY0Y2YxMDlkODkwN2U2Mjg0YzI4ODJmNTMxODQ2ZWIxM2UwMjZmOTA1NDZhMGViNDYifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_154e4b42bc1d4cb8ba92b9560d4a04d1",
+      "statement": "Private CA rendering requires both install blocks and substitutes both example hosts.",
+      "evidence": [
+        {
+          "resource": "repo://hub/enroll.js#L352-L362",
+          "version": "repo-lines-v1:sha256:f9b862ac2aaa244d9684920827e8fd800c7bd5517d3286b9e341011084b6238a:eyJzZWxlY3RlZExpbmVDb3VudCI6MTEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjVjOTJhZmRhZTI5ZDRiNTI5MjUxOWZlNjhlOTM3YTQyZGVmNTQ1ZjE1ZTE0ZTYwMTk2YmJlNTY0NDVlOTEyZjkiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjFjODkyMDIxYTBjYjJlNTQ0ODczOWMwODc2NTc5MjhkNzJmZjdiOWE4YzVkYjY2ZmFiODZkNjVlNWE2MDMxODIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjFjOTZkMjgzMjUyODM2MTVjZWM0NTRmN2ZiNWFjYmQ1MjAyZWViODhhOTAwYjg4MTU0Yjk2ZmRhNmQ1NzIyM2IifQ"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.10.1",
+    "at": "2026-12-20T10:15:26.875Z"
+  }
+}

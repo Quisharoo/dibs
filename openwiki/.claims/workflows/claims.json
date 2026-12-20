@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:1f2df1f9b0fb86e19a98e302c0618c63a83d4e8f1a7ff064ad5d9911e46d7cb2",
+  "claims": [
+    {
+      "id": "claim_e6ff9dd4253943c1a82c600f8e7ac2fc",
+      "statement": "Release checks holder, update timestamp and task status before writing.",
+      "evidence": [
+        {
+          "resource": "repo://hub/claims.js#L163-L180",
+          "version": "repo-lines-v1:sha256:938eff3fa30b371b176c5b716dacf2d07f824fa6fcc243a9610c781bc3cac8ff:eyJzZWxlY3RlZExpbmVDb3VudCI6MTgsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjNmMTYzZjc3ODZjNDJjYTg4OTI3MGY3NTNhNzgwNjI2NDI2YzAzZjk3M2EwNWFkZWFlZGQ0ZmE0ZDI3MGYwZDUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxZjcxNjk4MjZmOWFhMTFlZjA2OGQ4NWY5N2JlNDgwMWQ4ZjJmZTNmMGIxMjc3YTMxYmE1MDQ0M2JiZGVlMzUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImEyN2FhNGViNmUyZDJlNGFjMzRmZjJmMWVkMDY2YjkzZTcwNzZhNzhhMjIwYzk4MzIyM2IwMjhjMzQ4NWJlYWIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6Ijg4ZDA1YzFhNWVjMDUyY2QxYWI4YTIyMjI5MGE1ZDJiNzBmYTQxNTUwNzQwZjY0MzJhZWVjNWRkMjQ0OTk1MWYifQ"
+        },
+        {
+          "resource": "repo://hub/claims.spec.js#L131-L151",
+          "version": "repo-lines-v1:sha256:3c1522e256b9d6cff00791d3b4bcb6e59932f0c16cc0fa05ff7e8cc3e20cb73e:eyJzZWxlY3RlZExpbmVDb3VudCI6MjEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImFjZmQyNjI5OWEwMjcxNTY2Y2RkZWQyMjI4M2U2MTZjN2ExY2I3Yzg2NzA0NWFjZDE4M2M2OTE3MDk2NDA0MDIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjgwOTRiMzIyNDEwZjRhYTdiNzJmMGZhMGFiOTFhMjZlODU1YWFlNDNmMTY4NDQ4ZjhmZDc4MDNiZGY4MTg1M2MiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImI3NzlkMTE4ZDZlM2NiZjQ1MDUzOTc0OGRlZTdhNDMwN2FjYmU2NDQ2Y2JhMjk3ZjI3NjBmYTVkMGJiYTFiYzIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjM4ZDI0Nzc3Nzg3MGRkZmE5YmYzMTIwOWMwMTc2NGUzYTJkY2ExZTRiZDIzZDM5M2IzOWFkYTQ3YWQ1OGZiOTYifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_0e44fc62db90498ba4b432156bc3772d",
+      "statement": "The release patch checks revision and holder, clears assignment, reopens and appends a reason. Conflicts report moved.",
+      "evidence": [
+        {
+          "resource": "repo://hub/claims.js#L181-L201",
+          "version": "repo-lines-v1:sha256:9a4309973e0b87353ca0743ecda8efd7632496a0c64f7d9824459bdb35f0c8f1:eyJzZWxlY3RlZExpbmVDb3VudCI6MjEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjEwNTQxMGM5OWNlNGM2NzBlNjIxYWNmMzhlNGEzNmY5MDZhOTdhZWUyM2ZjZjBkZGVjMjIyMTVlODExNmMzODgiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjRiNmQ2NzRiYmE0YjQyYWQ5ZWQ4YjRiM2FiOGQwNmY0M2Y4MjYzYjQ2ZjhjM2VlZDRlYjI3NTQ5YTJkZDM3ZWQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjVkZDE5ZGY0MTVkY2I5ZWU5NGY4MDViNGJlYzFmNWU0YWU4MDhmZWNkMzU1OWFjOWU5YWZkZmJmM2E2MTYzOTIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjoxLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEifQ"
+        },
+        {
+          "resource": "repo://hub/claims.spec.js#L97-L129",
+          "version": "repo-lines-v1:sha256:29f26711f7da7407d9a857b6a0038c930ad33ecb89643faefa33f12425276898:eyJzZWxlY3RlZExpbmVDb3VudCI6MzMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImJjYWExNjU5MDBlOTJiOGFiYzY0ODg3ODhjODlhY2UyOWZkYWQwNjc5ZWVkMmQzOGU5Nzk2M2RmZTk2ZDQ2MTUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImY2ZjViNDBiMTU4NDU3ZDE3ODY0ZjIxNzkwNzg2ZGQ1YTJlY2RiNjRiNjZhNjUxZjc4OGQ0ZTI1Y2QzMzAzZDIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjVkZDJlNWU0NzNmOThhMzhiZmM1ZGI0ODk4ZTVjMDk5NGE1MjNiMzMwNGZmNTJjZmE3YTZhMzM1Njg2MmRlNjIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjNlM2RhNWFlNTExYWY4MmMxNGUxODBmZWM2MjA4ZjFhYTNkMDk3NDQ5MWU0ODdiNjI0OWY0ZDhjNDk2OTJlMTUifQ"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.10.1",
+    "at": "2026-12-20T10:15:26.875Z"
+  }
+}

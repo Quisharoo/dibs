@@ -6,3 +6,7 @@ dev-docs
 hub/.venv
 # Copied verbatim from Quisharoo/.github.
 .github/workflows/standard.yml
+
+# OpenWiki owns page formatting and evidence versions.
+/openwiki/**
+!/openwiki/INSTRUCTIONS.md

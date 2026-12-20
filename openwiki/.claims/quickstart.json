@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:daf4eb0728a2b19217d8424b6345989d53db7c07278dc2ae8a50ddd2418b89f2",
+  "claims": [
+    {
+      "id": "claim_578a8a3dbf8c4e40814d7378e8d71302",
+      "statement": "The single-client trial has no owner page or invitations.",
+      "evidence": [
+        {
+          "resource": "repo://docs/core-setup.md#L26-L29",
+          "version": "repo-lines-v1:sha256:6d0469d78453e1e3a05b56a560f767f12a1268c55232aaadcd1bfb7f0b970de2:eyJzZWxlY3RlZExpbmVDb3VudCI6NCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZjgxNmJjMDM4M2IyMjRhMjM4ZDY1YTA4NDIzZTEyNjUzZDU4MjM0ZGYxYTNiNzdlMmJhYmM1OGMwY2IyZmUzOSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNzY2NWEzNjQzNmJjZjY0NjJjNGYyYzM0MjA2N2E5ODk1NjhkNDkyZmJkZmFjMWRhMzUxNzU5ZDJjNmYzNWU3ZiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiOTFhM2UyOGRkMzMwMTgzZTU5MjRmNjM5YzJjODYzZGQ1NTBkMTEwODFhZWFhOGUwN2RlODRhNGFhYmNlN2MxYyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYThlYTRjNGViZmU4OTJiZDdiN2JkZjA5YjA4NDE5Y2JmNWFkY2NhNjk5M2FjYTAxYzg3MTg2ZmE5MTFiMWRmMiJ9"
+        },
+        {
+          "resource": "repo://docs/core-setup.md#L83-L84",
+          "version": "repo-lines-v1:sha256:2373a067003730fca84319266ef89ef12f80a762236045979f3dd65666c27604:eyJzZWxlY3RlZExpbmVDb3VudCI6MiwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYzNjMWZjM2NmNWQ2NWNlNzMzM2I0YzNjZDMyODA2MDE2YjZlOWFjMjQ0OTJhYTVhZTE0NTllODA0OTBiMTU1ZSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNzBhZjc2YzllMGJmNmE5YjlhZDcxYmI2MWJjMDgwMWVjMGQ2OGFhNzliZjYzMDU5MzJlMzhiNjc4Y2E3ZDRlZCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYTYzN2QxMWJhZGJlNjU1ZmIyOWQ0Mjk3NTA5OWE4Yjc1NGE2ZTFlOTg4ODE0YWNlOTNmZmUxNWMxNzA3NDIwYSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYTc0NzFjODg5NDlkMGM3ZGEwY2Q4NDg3MTU1MTRmYjVmYTRlYzY1MWY2OWZlYmQ5MmI5ZjQxMmQ4YzIwZTZkMyJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_ba2a7a8a9d144a6b80af50fc249eb723",
+      "statement": "Machine invites and chat connectors use distinct setup paths supplied by the owner.",
+      "evidence": [
+        {
+          "resource": "repo://README.md#L84-L88",
+          "version": "repo-lines-v1:sha256:e75db581aee2a83c192846de21517ca9f1d6ea6f4cf18396b0bff1db88fddf74:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiM2Y3MDJkMDIyYzg3MzdjMzZiNzE3ZGE5NTMyZGMxOWJlYjMwZGRjZTAwYzg1NGVmZDQwMDVhOWY0MmY4ODhmZSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMjFiNmJlODc0OTE0ZjVkNzBmMDg5NjI0ZTU5ZTIwMWU4MTUzYmNlNjU3Zjg4NTYyYTdlOTE2NDVhMzRkYTNjOSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZTg4MjQ5ZmU1NWU5NzgwZTNjYjk5NzIwZGQ0NWU3MjAwYTdlZDdlNGRhMjg3NmZlNmVkMDRhZTMxMjEwYTYzOCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMDYwZWZhM2IwODBjYmQ0N2ZjNWNmM2EyMzViYzJlYmYyY2I0NjljZmFmMzdhMTkzMjQ4YjJhNTVlZGRiNTg1MiJ9"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.10.1",
+    "at": "2026-12-20T10:15:26.875Z"
+  }
+}
