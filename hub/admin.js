@@ -51,6 +51,7 @@ const registry = z.record(
   z.string().regex(ACTOR),
   z.object({
     kind: z.string().optional(),
+    expires_at: z.number().optional(),
     tools: z.array(z.string()),
     grants: z.record(z.string(), z.array(z.string())).optional()
   })
@@ -91,6 +92,8 @@ export function administration(
       for (const [actor, rule] of Object.entries(
         registry.parse(JSON.parse(data))
       )) {
+        if (rule.kind === 'session' && (rule.expires_at ?? 0) <= Date.now())
+          continue;
         const grants =
           kind === 'cli' && !rule.tools.length
             ? (rule.grants ?? {})

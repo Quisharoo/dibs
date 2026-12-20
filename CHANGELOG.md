@@ -13,6 +13,14 @@ what counts as the public interface.
 
 ### Added
 
+- Agents can find a configured hub, a tagged Tailscale peer or an optional
+  private GitHub directory and bring the owner an approval link. Use
+  `dibs setup --github-discovery` to create the directory. Disposable agents can
+  request 24-hour CLI access with `--pair-session` (installer `--session`,
+  enrollment kind `session`). The name prefix `session-` is reserved for new
+  enrollments. See
+  [agent pairing](docs/client.md#let-your-agent-bring-you-the-approval-link).
+
 - ops-sync can land pull requests on GitHub events: the webhook receiver now
   also accepts pull request, review, comment, check suite and push events at
   `/github` and runs a landing-only pass (`sync.py --pr-only`), so a green PR

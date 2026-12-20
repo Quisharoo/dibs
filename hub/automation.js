@@ -28,8 +28,22 @@ const RULE = z.object({
   holders: z.record(z.string(), z.string()).optional()
 });
 
-/** @typedef {z.output<typeof RULE> & {actor: string}} Identity */
+/** @typedef {z.output<typeof RULE> & {actor: string, expires_at?:number}} Identity */
 /** @typedef {{identity: Identity, digest: Buffer}} IndexedIdentity */
+
+// A session deliberately lacks the permanent key field. An older gateway
+// cannot accidentally grant it indefinite access after a rollback.
+const SESSION = RULE.omit({ sha256: true, previous_sha256: true })
+  .extend({
+    kind: z.literal('session'),
+    session_sha256: RULE.shape.sha256,
+    expires_at: z.number().int().positive()
+  })
+  .transform(({ session_sha256, ...entry }) => ({
+    ...entry,
+    sha256: session_sha256,
+    previous_sha256: undefined
+  }));
 
 const registryCache = createFileCache((text) => {
   const raw = z.record(z.string(), z.unknown()).parse(JSON.parse(text));
@@ -38,7 +52,12 @@ const registryCache = createFileCache((text) => {
   /** @type {Map<string, IndexedIdentity>} */
   const previous = new Map();
   for (const [actor, entry] of Object.entries(raw)) {
-    const rule = RULE.safeParse(entry);
+    const temporary =
+      typeof entry === 'object' &&
+      entry !== null &&
+      'kind' in entry &&
+      entry.kind === 'session';
+    const rule = temporary ? SESSION.safeParse(entry) : RULE.safeParse(entry);
     if (!ACTOR.test(actor) || !rule.success) continue;
     /** @type {Identity} */
     const identity = { actor, ...rule.data };
@@ -82,6 +101,11 @@ export async function authenticate(file, token, rotation = false) {
   if (!hit || !timingSafeEqual(hit.digest, digest)) {
     return;
   }
+  if (
+    hit.identity.expires_at !== undefined &&
+    Date.now() >= hit.identity.expires_at
+  )
+    return;
   if (rotation && !hit.identity.tools.length) return;
   return hit.identity;
 }
