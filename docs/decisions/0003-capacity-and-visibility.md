@@ -1,14 +1,17 @@
-# 0003 One worker, no budgets, no dashboards
+# 0003 No budgets, no dashboards
 
-Status: Accepted 2026-12-14 (owner, hub-segw.4, .18, .19)
+Status: Accepted 2026-12-14 (owner, hub-segw.4, .18, .19). Amended 2026-12-19:
+parallel workers and the `/admin` work page, see History.
 
 ## Decision
 
-- ops-dispatch runs one agent at a time on one provider. No cost budgets, no
-  parallel workers, no provider fallback.
-- No status page, board UI or session manager. Progress is
-  `bdh list --status in_progress`, `bdh status`, or asking the hub's MCP from
-  the Claude app. Interactive sessions are closed by whoever opened them.
+- ops-dispatch runs on one provider with no cost budgets and no provider
+  fallback. `max_workers` (default 1) may run workers in parallel, never two in
+  the same repository ([dispatch](../dispatch.md)).
+- No board UI or session manager. Progress is `dibs list --status in_progress`,
+  `dibs status`, or asking the hub's MCP from the Claude app. The one page is
+  `/admin` (0004): what needs the owner's answer and which claims are held.
+  Interactive sessions are closed by whoever opened them.
 
 ## Why
 
@@ -34,3 +37,6 @@ Status: Accepted 2026-12-14 (owner, hub-segw.4, .18, .19)
   overnight; nobody was waiting, so no change. Dispatch order changed from
   oldest-first to priority-then-oldest (onemore#3236) so P2 fixes don't sit
   behind P3 work.
+- 2026-12-19 (hub-bsxrn, beads-hub#245) Dispatch gained `max_workers`, acting on
+  the "add a second worker" revisit trigger; default stays one. The `/admin`
+  claimed-work page came from 0004. Recorded here 2026-12-20 (hub-4nchz).

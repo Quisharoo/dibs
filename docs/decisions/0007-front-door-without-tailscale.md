@@ -1,7 +1,7 @@
 # 0007 A front door without Tailscale
 
-Status: Accepted direction 2026-12-18 (hub-uqrf8). First slice: owner-key
-approval and `BEADS_FRONT_DOOR=proxy`.
+Status: Accepted 2026-12-18 (hub-uqrf8). Shipped: owner-key approval,
+`BEADS_FRONT_DOOR=proxy`, private CA and passkeys (see History).
 
 ## Decision
 

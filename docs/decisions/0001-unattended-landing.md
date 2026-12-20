@@ -16,11 +16,11 @@ Status: Accepted 2026-12-14 (owner, hub-segw.7, onemore#3210, beads-hub#61)
   including already armed PRs. GitHub blocks stale heads even if main advances
   after arming. Ops-sync refuses to arm without strict protection and handles
   one ready owner PR at a time: the most urgent bead named in a PR's `Bead:`
-  lines first (P1 before P2), then lowest PR number. It updates that branch if
-  behind main and holds its turn while checks run, even when already armed.
-  Conflicts, requested changes and failed required checks on a current head let
-  the next PR proceed. Verify that a stale PR stays blocked until checks pass
-  again on the updated head.
+  lines, title or branch first (P1 before P2), then lowest PR number. It updates
+  that branch if behind main and holds its turn while checks run, even when
+  already armed. Conflicts, requested changes and failed required checks on a
+  current head let the next PR proceed. Verify that a stale PR stays blocked
+  until checks pass again on the updated head.
 - A review carries over a rebase that leaves the PR's diff as reviewed. When the
   diff changes after a review, ops-sync requests another review once per head
   only for PRs authored by the configured owner (`auto_merge_author`). Other
@@ -39,11 +39,12 @@ Status: Accepted 2026-12-14 (owner, hub-segw.7, onemore#3210, beads-hub#61)
   fails the org standard check instead (hub-segw.23).
 - beads-hub deploys itself from `main` every 5 minutes. A failed deploy files a
   bead with the log; a deploy deferred over an hour files one too.
-- Unattended work runs headless through ops-dispatch (labels `dispatch`,
-  `ci-review`, `github-actions`), highest priority first, two tries per bead, in
-  the bead's `repo:` checkout. The [dispatcher](../dispatch.md) owns the claim.
-  It hands waits to ops-sync, which returns verification to the queue. The merge
-  closer handles only work explicitly marked complete at merge.
+- Unattended work runs headless through ops-dispatch (the dispatch labels in
+  `policy.json`), highest priority first, two tries per bead, in the bead's
+  `repo:` checkout. The [dispatcher](../dispatch.md) owns the claim. It hands
+  waits to ops-sync, which returns verification to the queue. The merge closer
+  closes any open bead named on a `Bead:` line of a PR merged in the last 7 days
+  ([dispatch](../dispatch.md)).
 - A repo can list the paths whose changes need Codex in
   `.github/codex-review.json` (`{"paths": [glob, ...]}`, read from the base
   commit, matched case-insensitively). A PR touching none of them can pass
