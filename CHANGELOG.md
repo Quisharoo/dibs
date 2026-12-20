@@ -13,6 +13,11 @@ what counts as the public interface.
 
 ### Added
 
+- The [local trial](docs/core-setup.md#local-trial-without-docker) runs on macOS
+  without Docker, Go or Homebrew. The same setup and launcher commands as on
+  Linux download a pinned macOS core, the Beads client and Dolt, and verify each
+  checksum.
+
 - Optional
   [assigned task reader](docs/client.md#read-an-assigned-task-on-a-fresh-machine)
   for cloud workloads with short-lived signed identities. The loopback service

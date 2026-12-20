@@ -96,6 +96,25 @@ jobs:
           b=$RUNNER_TEMP/contract-bin
           node scripts/contract/docs.js "$b/core/bd" "$b/bd" "$b/dolt"
 
+  # The documented local trial on a Mac: reviewed pins, the system Bash 3.2 and
+  # tools, no Docker, Go or Homebrew on PATH. Linux runners cannot cover this.
+  trial-macos:
+    name: trial (macOS)
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Use Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.x'
+      - name: Local trial with only Node.js and the system tools
+        run: |
+          PATH="$(dirname "$(command -v node)"):/usr/bin:/bin:/usr/sbin:/sbin" \
+            /bin/bash scripts/contract/local-trial.sh
+
   # The Compose quickstart on each architecture, in parallel with the contract
   # test. The image build reuses cached layers, so a core built from source is
   # built once, not on every run.

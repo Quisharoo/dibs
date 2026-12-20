@@ -18,8 +18,8 @@ git clone https://github.com/Quisharoo/dibs.git
 cd dibs
 ```
 
-On macOS, use [Docker Compose](#try-docker-compose). On Linux, you can also run
-[the local launcher](#local-trial-without-docker) without Docker.
+On macOS or Linux, run [the local launcher](#local-trial-without-docker) with
+Node.js and no Docker. [Docker Compose](#try-docker-compose) works too.
 
 Know its limits before you start:
 
@@ -104,8 +104,10 @@ binds Dolt, core and the CLI gateway to loopback ports 28130–28132 and keeps i
 state wherever you point it. No front door or systemd setup is needed. Changing
 Dibs itself? Use the
 [contributor dev hub](../README.md#dev-hub-for-contributors) instead: it runs
-your checkout's gateway with the client already on `PATH`. Use Bash 4.3+,
-Node.js 22.16+, npm, Git, Python 3, jq, OpenSSL and the pinned binaries below.
+your checkout's gateway with the client already on `PATH`. Use Bash, Node.js
+22.16+, npm, Git, Python 3, jq, OpenSSL and the pinned binaries below. On macOS
+15 or newer, Node.js and the Xcode Command Line Tools (`xcode-select --install`,
+for Git and Python 3) are enough: no Docker, Go or Homebrew.
 
 Run it as a regular user, not root: Beads refuses a root-owned workspace. In a
 fresh container, create one first (`useradd -m dibs && su - dibs`).
@@ -138,13 +140,14 @@ terminal where you run the launcher.
 
 </details>
 
-From the checkout root on Linux amd64 or arm64, run the setup script once. It
-installs npm dependencies while `fetch.sh --prebuilt` downloads the binaries and
-checks each SHA-256 against this checkout's pins. The download needs curl,
-sha256sum and tar. Rerun setup after an interruption to reuse verified binaries.
-If it reports a missing or stale `hub/core-linux-<arch>.pin`, run `git pull` and
-retry. To build the core from source instead, install Go 1.26.5+ with toolchain
-downloads enabled and Git, then run `npm ci --prefix hub --ignore-scripts` and
+From the checkout root on Linux or macOS, amd64 or arm64, run the setup script
+once. It installs npm dependencies while `fetch.sh --prebuilt` downloads the
+binaries and checks each SHA-256 against this checkout's pins. The download
+needs curl, tar and sha256sum (or shasum on older macOS). Rerun setup after an
+interruption to reuse verified binaries. If it reports a missing or stale
+`hub/core-<os>-<arch>.pin`, run `git pull` and retry. To build the core from
+source instead, install Go 1.26.5+ with toolchain downloads enabled and Git,
+then run `npm ci --prefix hub --ignore-scripts` and
 `bash scripts/contract/fetch.sh "$HOME/dibs-bin" --auto` instead of setup.
 
 ```bash
@@ -155,7 +158,8 @@ bash scripts/setup-local.sh "$bin" &&
 
 The launcher prints each startup step. Wait for `Local hub ready`, then in
 another terminal choose the [two-agent demo](#two-agents-on-one-trial-hub) or
-create a solo task below. The older `client/bdh` name still works.
+create a solo task below. Keep the state directory under your home directory:
+Beads refuses a workspace under `/tmp`. The older `client/bdh` name still works.
 
 ```bash
 dibs() { "$HOME/dibs-state/client/dibs" "$@"; }
