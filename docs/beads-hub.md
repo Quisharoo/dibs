@@ -894,6 +894,54 @@ active again if restored. The normal backup includes a separate
 `beads_space_garden` snapshot. Older releases without space support cannot serve
 or back up additional spaces.
 
+## Named approvers
+
+For a team or household, create a private `people.json` beside `enroll.json`
+(mode 0600). The owner keeps the sign-in from `enroll.json` and any existing
+passkeys. Give each member a separate sign-in. For example, on a Tailscale hub
+with a GitHub decision inbox, replace the placeholders in this file.
+
+```json
+{
+  "owner": { "name": "alex", "github": "first-login" },
+  "members": [
+    {
+      "name": "sam",
+      "tailscale": "member@example.test",
+      "github": "second-login"
+    }
+  ],
+  "approvals_required": 2
+}
+```
+
+On an owner-key hub replace each member's `tailscale` field with `key_sha256`,
+the lowercase SHA-256 hex digest of their own independently generated random
+key. Use the same key generation procedure as for the owner. Never share keys or
+passkeys. Names start with a lowercase letter and use up to 20 lowercase
+letters, digits or hyphens. Restart automation after edits to end old sessions.
+Removing a member leaves existing client grants intact. Revoke those separately.
+
+Members can review and deny pending connections on `/admin`. They can grant
+access to **any space and tool offered on that page**, so choose trusted people.
+Only the owner manages passkeys, releases claims and revokes saved access.
+Without `approvals_required`, one person can approve their own connector. With
+`2`, two different people must check the same code and select identical tools
+before the request expires. The second reviewer can open the request from
+`/admin`. New OAuth actors include the approving names. Machine and agent grants
+record `approved_by` alongside the existing client identity.
+
+For each decision channel, map the person's `github` login, `telegram` user ID
+(as a string) or full `matrix` user ID and include that account in the channel's
+approver list. Configure enough distinct people on each channel. Only the
+closer's own answer counts. With two approvals the hub posts a fresh copy for
+the next person. Pick the same option or repeat the same text. A different
+answer starts a new pair. Editing the question discards pending votes. The
+resolution names both people. The rule covers inbox answers and connection
+approvals. Direct Beads writes, including manual gate resolution, remain
+separate privileged operations. Without the file, the existing owner and channel
+rules apply.
+
 ## Human gate alerts
 
 Each open human gate goes to its approvers through a decision channel: GitHub
@@ -994,8 +1042,9 @@ GitHub App. Placeholders below: `<owner>` is your account or organisation,
 
 Close an issue to accept: a task reports done, a decision takes the recommended
 option. To choose differently, comment first as a listed approver; the last such
-comment wins. Any approver can close it, and the hub reopens issues closed by
-anyone else. Tokens are minted per run, scoped to the inbox repo and issues.
+comment wins. By default any approver can close it, and the hub reopens issues
+closed by anyone else. Tokens are minted per run, scoped to the inbox repo and
+issues.
 
 ### Telegram
 

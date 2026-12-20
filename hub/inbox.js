@@ -1,6 +1,7 @@
 // Each decision channel reports who acted. The inbox checks those identities
 // against the configured approvers and decides what the answer means.
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -31,7 +32,7 @@ import { parseGate, renderGate } from './human-gate.js';
  * @typedef {object} DecisionChannel
  * @property {string} name - Stable id, stored with each posted gate.
  * @property {{allows:(login?:string)=>boolean}} approvers - Who can answer.
- * @property {(id:string, ask:Ask|undefined, legacy:string)=>Promise<string>} open - Post a gate; return a channel ref.
+ * @property {(id:string, ask:Ask|undefined, legacy:string,prompt?:string)=>Promise<string>} open - Post a gate; return a channel ref.
  * @property {(ref:string)=>Promise<Reading>} read
  * @property {(ref:string)=>Promise<void>} reopen - Undo an unauthorized close.
  * @property {(ref:string)=>Promise<void>} retire - The gate was answered elsewhere.
@@ -344,10 +345,23 @@ export function askOf(description) {
   return (reason ? reason[1] : text).trim() || 'A decision is waiting.';
 }
 
+/** @param {unknown} value */
+function fingerprint(value) {
+  return createHash('sha256').update(JSON.stringify(value)).digest('hex');
+}
+
+const voteSchema = z.object({
+  person: z.string(),
+  sender: z.string(),
+  fingerprint: z.string(),
+  link: z.string()
+});
 const noticeAfter = 3;
 const entry = z.object({
   channel: z.string(),
   ref: z.string().nullable(), // null while posting is failing
+  question: z.string().optional(),
+  vote: voteSchema.optional(),
   retryNotified: z.boolean().optional(),
   failures: z.number().int().positive().optional()
 });
@@ -367,7 +381,7 @@ const state = z.record(
  * @param {Reading} reading
  * @param {string} id
  * @param {DecisionChannel['approvers']} approvers
- * @returns {{answer:string, outcome?:Outcome}}
+ * @returns {{answer:string, who?:string, outcome?:Outcome}}
  */
 function answerOf(ask, reading, id, approvers) {
   const latest = (reading.replies ?? [])
@@ -396,9 +410,6 @@ function answerOf(ask, reading, id, approvers) {
     ask?.kind === 'task'
       ? [fallback, comment].filter(Boolean).join(' ')
       : comment || fallback;
-  // With several approvers the record must say which one answered. The id is
-  // the channel's own identity for them (a login, user id or Matrix id).
-  const who = latest?.sender ?? reading.by;
   // Only a clean pick settles the work. A comment or a decline means the owner
   // said something the option did not, so an agent reads it.
   const chosen =
@@ -406,7 +417,10 @@ function answerOf(ask, reading, id, approvers) {
       ? (picked ?? ask.options.find((o) => o.recommended))
       : undefined;
   return {
-    answer: who ? `${answer} (answered by ${who})` : answer,
+    answer,
+    // With several approvers the record must say which one answered. The id is
+    // the channel's own identity for them (a login, user id or Matrix id).
+    who: latest?.sender ?? reading.by,
     ...(chosen?.close
       ? { outcome: { close: chosen.close, link: reading.link } }
       : {})
@@ -418,12 +432,14 @@ function answerOf(ask, reading, id, approvers) {
  * Returns [opened, answered].
  *
  * @param {object} options
+ * @param {import('./people.js').People} [options.team]
  * @param {DecisionChannel[]} options.channels - The first posts new gates.
  * @param {{id:string,description?:string}[]} options.open - Open human gates.
  * @param {string} options.stateFile - Gate id to {channel, ref}.
  * @param {(id:string, reason:string, receipt:string, outcome?:Outcome)=>Promise<void>} [options.resolve]
  */
 export async function syncInbox({
+  team,
   channels,
   open,
   stateFile,
@@ -445,9 +461,20 @@ export async function syncInbox({
     await rename(stateFile + '.next', stateFile);
   };
   const byName = new Map(channels.map((c) => [c.name, c]));
-  const asks = new Map(
-    open.map((gate) => [gate.id, parseGate(gate.description).data])
+  const questions = new Map(
+    open.map((gate) => {
+      const ask = parseGate(gate.description).data;
+      const legacy = ask ? '' : askOf(gate.description);
+      return [
+        gate.id,
+        { ask, legacy, question: team ? fingerprint([ask, legacy]) : undefined }
+      ];
+    })
   );
+  const prompt =
+    team?.approvals_required === 2
+      ? 'Two people must give the same answer.\n\n'
+      : '';
   let opened = 0;
   let answered = 0;
   const [route] = channels;
@@ -469,7 +496,7 @@ export async function syncInbox({
     if (item.failures === noticeAfter && !item.retryNotified) {
       // The owner reads this on a phone: plain words, no error text. The
       // cause stays in the journal for whoever fixes it.
-      const ask = asks.get(id);
+      const ask = questions.get(id)?.ask;
       const question = ask && 'question' in ask ? ask.question : 'a decision';
       const message =
         item.ref === null
@@ -489,11 +516,15 @@ export async function syncInbox({
   for (const gate of open) {
     const { id } = gate;
     if (posted[id]?.ref != null) continue;
-    const ask = asks.get(id);
+    const { ask, legacy, question } =
+      /** @type {NonNullable<ReturnType<typeof questions.get>>} */ (
+        questions.get(id)
+      );
     const item = (posted[id] ??= { channel: route.name, ref: null });
     item.channel = route.name;
+    item.question = question;
     try {
-      item.ref = await route.open(id, ask, ask ? '' : askOf(gate.description));
+      item.ref = await route.open(id, ask, legacy, prompt);
     } catch (error) {
       await failed(id, error);
       continue;
@@ -508,10 +539,26 @@ export async function syncInbox({
    * @param {string} ref
    */
   const settled = async (id, channel, ref) => {
-    if (!openIds.has(id)) {
+    const current = questions.get(id);
+    if (!current) {
       // Answered elsewhere: retire it so the channel only holds real asks.
       await channel.retire(ref);
     } else {
+      const { ask, legacy, question } = current;
+      const { channel: name, vote } = posted[id];
+      /**
+       * Post a fresh copy and retire this one, keeping the gate open.
+       * @param {string} text - @param {typeof vote} [next]
+       */
+      const repost = async (text, next) => {
+        const fresh = await channel.open(id, ask, legacy, text);
+        posted[id] = { channel: name, ref: fresh, question, vote: next };
+        await save();
+        await channel.retire(ref);
+        return false;
+      };
+      // Never apply a response to an earlier version of the question.
+      if (team && posted[id].question !== question) return repost(prompt);
       const reading = await channel.read(ref);
       if (!reading.closed) return false;
       if (!channel.approvers.allows(reading.by)) {
@@ -523,17 +570,71 @@ export async function syncInbox({
         await channel.reopen(ref);
         return false;
       }
-      const { answer, outcome } = answerOf(
-        asks.get(id),
+      const person = team?.lookup(name, reading.by);
+      // A closer can vote only for their own words. Comments by another
+      // account must never turn a second close into assent to its text.
+      const result = answerOf(
+        ask,
         reading,
         id,
-        channel.approvers
+        team
+          ? {
+              allows: (sender) =>
+                Boolean(person) &&
+                team.lookup(name, sender) === person &&
+                channel.approvers.allows(sender)
+            }
+          : channel.approvers
       );
+      const { answer, outcome } = result;
+      let who = person ?? result.who;
+      let evidence = '';
+      if (team) {
+        const decision = fingerprint([
+          answer,
+          outcome?.close,
+          Boolean(reading.declined)
+        ]);
+        const valid =
+          vote &&
+          vote.fingerprint === decision &&
+          channel.approvers.allows(vote.sender) &&
+          team.lookup(name, vote.sender) === vote.person;
+        if (
+          !person ||
+          !reading.by ||
+          (team.approvals_required === 2 && (!valid || vote.person === person))
+        ) {
+          const next =
+            person && reading.by
+              ? {
+                  person,
+                  sender: reading.by,
+                  fingerprint: decision,
+                  link: reading.link
+                }
+              : vote;
+          // A fresh post gives chat channels fresh buttons and keeps old
+          // comments out of the next person's answer.
+          return repost(
+            next
+              ? 'Another person must independently match the answer from ' +
+                  next.person +
+                  '.\n\n'
+              : 'A named approver must answer.\n\n',
+            next
+          );
+        }
+        if (team.approvals_required === 2 && valid) {
+          who = vote.person + ' and ' + person;
+          evidence = ' First approval: ' + vote.link + '.';
+        }
+      }
       try {
         await resolve(
           id,
-          answer,
-          `Closed ${reading.at ?? new Date().toISOString()}. Check ${reading.link} for the current decision before acting.`,
+          who ? `${answer} (answered by ${who})` : answer,
+          `Closed ${reading.at ?? new Date().toISOString()}.${team ? ' Answered by ' + who + '.' + evidence : ''} Check ${reading.link} for the current decision before acting.`,
           outcome
         );
       } catch (error) {

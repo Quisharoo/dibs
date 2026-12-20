@@ -138,7 +138,7 @@ export function githubChannel(config, send = fetch) {
   return {
     name: 'github',
     approvers: config.approvers,
-    async open(id, ask, legacy) {
+    async open(id, ask, legacy, prompt = '') {
       const { title, body } = ask
         ? renderGate(id, ask)
         : {
@@ -150,7 +150,7 @@ export function githubChannel(config, send = fetch) {
           };
       const created = await call('POST', '', {
         title,
-        body,
+        body: prompt + body,
         assignees: config.approvers.assignees
       });
       const issue = z.object({ number: z.number() }).parse(created);
