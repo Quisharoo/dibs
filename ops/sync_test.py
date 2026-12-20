@@ -688,7 +688,7 @@ class AutoMerge(unittest.TestCase):
                 sync.auto_merge("o/r", True)
         self.assertEqual(writes, [{"expected_head_sha": "new-p1"}])
 
-    def test_turn_priorities_reads_beads_once_and_falls_back(self):
+    def test_turn_priorities_batches_beads_and_retries_once(self):
         prs = [{"number": 1, "body": "Bead: hub-a"}, {"number": 2, "body": "Bead: hub-b\nBead: hub-c"},
                {"number": 3, "body": "none"},
                {"number": 4, "title": "chore: dispatch hub-c Fix it", "headRefName": "dispatch/hub-c-abc123"}]
@@ -697,8 +697,13 @@ class AutoMerge(unittest.TestCase):
             self.assertEqual(sync.turn_priorities(prs), {1: 2, 2: 1, 3: 9, 4: 1})
         self.assertEqual(command.call_count, 1)
         self.assertEqual(command.call_args.args[:2], ("bdh", "show"))
-        with patch.object(sync, "command", side_effect=RuntimeError("hub down")):
+        batch = command.call_args
+        with patch.object(sync, "command", side_effect=[RuntimeError("bdh show exited 1"), rows]) as command:
+            self.assertEqual(sync.turn_priorities(prs), {1: 2, 2: 1, 3: 9, 4: 1})
+        self.assertEqual(command.call_args_list, [batch, batch])
+        with patch.object(sync, "command", side_effect=RuntimeError("hub down")) as command:
             self.assertEqual(sync.turn_priorities(prs), {})
+        self.assertEqual(command.call_args_list, [batch, batch])
 
     @patch.object(sync, "HUB_REPOSITORY", "o/r")
     def test_hub_turn_skips_prs_needing_intervention(self):

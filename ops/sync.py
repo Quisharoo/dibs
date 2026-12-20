@@ -973,7 +973,7 @@ def auto_merge(repo, apply):
 
 def turn_priorities(prs):
     """PR number -> the most urgent priority among the beads it names.
-    Beads are read in one call; if that fails the queue stays oldest first."""
+    Retry a failed batch once before falling back to oldest first."""
     def beads(pr):
         # Dispatch PRs name their bead in the title and branch, not a Bead: line.
         ids = bead_lines(pr)
@@ -985,11 +985,16 @@ def turn_priorities(prs):
     ids = sorted(set().union(*named.values())) if named else []
     if not ids:
         return {}
-    try:
-        rows = command("bdh", "show", *ids, "--json")
-    except (RuntimeError, subprocess.TimeoutExpired, ValueError) as error:
-        print(f"Landing order falls back to oldest first: {error}", file=sys.stderr)
-        return {}
+    for attempt in range(2):
+        try:
+            rows = command("bdh", "show", *ids, "--json")
+            break
+        except (RuntimeError, subprocess.TimeoutExpired, ValueError) as error:
+            if attempt == 0:
+                print(f"Retrying landing priority read: {error}", file=sys.stderr)
+                continue
+            print(f"Landing order falls back to oldest first: {error}", file=sys.stderr)
+            return {}
     level = {row["id"]: int(row.get("priority", 9)) for row in rows if isinstance(row, dict) and "id" in row}
     return {number: min((level[i] for i in beads if i in level), default=9) for number, beads in named.items()}
 
