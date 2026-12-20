@@ -656,10 +656,15 @@ export async function createPublicApp(gateway, config) {
       let tools;
       /** @type {string|undefined} */
       let approvedActor;
+      // Why a request is refused, for the request log only (hub-d3xqb). Never
+      // the token or a provider's reply.
+      let reason = 'no_bearer';
       try {
         const token = bearerToken(request);
         if (token) {
+          reason = 'token_invalid';
           const payload = await auth.api.verifyHubToken({ body: { token } });
+          reason = 'token_claims';
           const { sub, aud, scope } = payload;
           if (
             sub &&
@@ -673,6 +678,7 @@ export async function createPublicApp(gateway, config) {
             ACTOR.test(payload.client_id) &&
             !payload.cnf
           ) {
+            reason = 'not_approved client=' + payload.client_id;
             if (approval) {
               const grant = findGrant(sub, payload.client_id, audience);
               if (grant) {
@@ -708,6 +714,7 @@ export async function createPublicApp(gateway, config) {
         // Fail closed without emitting credentials or provider response details.
       }
       if (!client_id) {
+        response.locals.reason = reason;
         response
           .set(
             'WWW-Authenticate',

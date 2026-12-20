@@ -186,6 +186,8 @@ export function refusal(policy, operation, body, machine) {
       issue.issue_type !== 'event' &&
       issue.await_type === undefined
   );
+  // Name every missing field in one refusal, so one corrected create lands.
+  const problems = [];
   if (
     policy.require_acceptance &&
     work.some(
@@ -194,7 +196,7 @@ export function refusal(policy, operation, body, machine) {
         !issue.acceptance_criteria.trim()
     )
   )
-    return ACCEPTANCE_RULE;
+    problems.push(ACCEPTANCE_RULE);
   const projects = policy.projects;
   if (
     projects &&
@@ -204,13 +206,13 @@ export function refusal(policy, operation, body, machine) {
           .length !== 1
     )
   )
-    return (
+    problems.push(
       'Principle 9. Name the project, so the owner and each queue see only their own work: ' +
-      projectLabelRule(projects) +
-      ' ' +
-      "For example dibs create ... -l app,repo:myapp, or -l personal for the owner's own tasks."
+        projectLabelRule(projects) +
+        ' ' +
+        "For example dibs create ... -l app,repo:myapp, or -l personal for the owner's own tasks."
     );
-  return undefined;
+  return problems.length ? problems.join(' ') : undefined;
 }
 
 /** What a create without a done-when is refused with, and what guidance quotes. */

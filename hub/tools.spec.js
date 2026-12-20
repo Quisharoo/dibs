@@ -14,7 +14,9 @@ import {
   TASK_ID_SHAPE,
   ToolError,
   createGateway,
-  invokeTool
+  invokeTool,
+  toolIndex,
+  toolSchemas
 } from './tools.js';
 
 const decision = {
@@ -462,4 +464,72 @@ test('the create tool states only the rules the hub policy enforces', async (t) 
   // A rule the operator removes stops being stated, with no restart.
   await writeFile(policyFile, '{}');
   await neutral();
+});
+
+test('create requires up front what the space policy refuses a create without (hub-k003g)', async (t) => {
+  const { gateway } = await core(
+    t,
+    '{"require_acceptance":true,"projects":["repo:*","personal"]}'
+  );
+  const [create] = toolIndex(['create'], {}, await toolSchemas(gateway));
+  const schema = /** @type {any} */ (create.inputSchema);
+  assert.deepEqual(
+    [...schema.required].sort(),
+    ['acceptance_criteria', 'labels', 'title'],
+    'The create schema must mark what policy.json requires, or clients learn it one refusal at a time.'
+  );
+  assert.match(schema.properties.labels.description, /repo:\*, personal/);
+  const { gateway: open } = await core(t);
+  const [plain] = toolIndex(['create'], {}, await toolSchemas(open));
+  assert.deepEqual(/** @type {any} */ (plain.inputSchema).required, ['title']);
+});
+
+test('a write returns the revision the next update needs (hub-i781l)', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'revision-'));
+  /** @type {string[]} */
+  const seen = [];
+  let current = 'a';
+  const server = createServer(async (request, response) => {
+    request.resume();
+    await once(request, 'end');
+    seen.push(request.method + ' ' + request.url);
+    response.setHeader('content-type', 'application/json');
+    response.end(
+      request.method === 'GET'
+        ? JSON.stringify({ id: 'hub-g1', revision: '7', updated_at: current })
+        : '{"id":"hub-g1","title":"t","updated_at":"a"}'
+    );
+  }).listen(0, '127.0.0.1');
+  t.after(async () => {
+    server.close();
+    await rm(directory, { force: true, recursive: true });
+  });
+  await once(server, 'listening');
+  const address = server.address();
+  assert(address && typeof address === 'object');
+  await writeFile(join(directory, 'token'), 'internal');
+  const gateway = createGateway(
+    join(directory, 'token'),
+    'workspace',
+    address.port
+  );
+  const created = await invokeTool(gateway, 'create', 'pro', { title: 't' });
+  assert.deepEqual(created, {
+    id: 'hub-g1',
+    title: 't',
+    updated_at: 'a',
+    revision: '7'
+  });
+  assert.deepEqual(seen, [
+    'POST /v0/beads/issues',
+    'GET /v0/beads/issues/hub-g1'
+  ]);
+  // Someone else edited between the write and the read: no revision, so the
+  // caller's next update cannot overwrite an edit it never saw.
+  current = 'b';
+  assert.deepEqual(await invokeTool(gateway, 'create', 'pro', { title: 't' }), {
+    id: 'hub-g1',
+    title: 't',
+    updated_at: 'a'
+  });
 });
