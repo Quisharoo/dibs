@@ -1,13 +1,17 @@
 import {
   CopyObjectCommand,
   CreateBucketCommand,
+  GetObjectCommand,
+  HeadObjectCommand,
   ListObjectsV2Command,
+  PutObjectCommand,
   S3Client
 } from '@aws-sdk/client-s3';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
+import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:https';
 import { tmpdir } from 'node:os';
@@ -15,7 +19,7 @@ import { join } from 'node:path';
 import process from 'node:process';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
-import { attachmentStore } from './attachments.js';
+import { attachmentStore, upload as transfer } from './attachments.js';
 import { createAutomationApp } from './automation.js';
 import { mountAttachmentCli } from './cli.js';
 import { LOOPBACK, createGatewayServer } from './http.js';
@@ -205,11 +209,13 @@ hub_curl(){
       { env }
     );
   }
+  // Installer preserves an existing dibs on PATH and installs only bdh then.
+  const entry = existsSync(join(directory, 'bin', 'dibs')) ? 'dibs' : 'bdh';
   /** @param {string} command
    * @param {string[]} args */
   async function cli(command, ...args) {
     const { stdout } = await run(
-      join(directory, 'bin', 'dibs'),
+      join(directory, 'bin', entry),
       [command, id, ...args],
       { cwd: directory, env }
     );
@@ -229,15 +235,105 @@ hub_curl(){
   };
 }
 
-const endpoint = 'http://127.0.0.1:19877';
+const minio = process.env.DIBS_TEST_MINIO === '1';
+const endpoint = minio ? 'http://127.0.0.1:19879' : 'http://127.0.0.1:19877';
 function client() {
   return new S3Client({
     endpoint,
     region: 'us-east-1',
     forcePathStyle: true,
-    credentials: { accessKeyId: 'fixture', secretAccessKey: 'fixture' }
+    credentials: {
+      accessKeyId: 'fixture',
+      secretAccessKey: minio
+        ? (process.env.DIBS_TEST_MINIO_SECRET ?? '')
+        : 'fixture'
+    }
   });
 }
+
+test('publish verified streams without retaining entire files across transfers', async (t) => {
+  const block = Buffer.alloc(65536, 7);
+  const size = 32 * 1024 * 1024;
+  const digest = createHash('sha256');
+  for (let i = 0; i < size; i += block.length) digest.update(block);
+  const sha256 = digest.digest('hex');
+  const staged = {
+    filename: 'large.bin',
+    media_type: 'application/octet-stream',
+    size,
+    sha256,
+    complete: true
+  };
+  const source = {
+    file: {
+      file_id: 'fixture',
+      download_url: 'https://files.example.test/large'
+    }
+  };
+  let overflow = true;
+  function* chunks() {
+    for (let i = 0; i < size; i += block.length) yield block;
+    if (overflow) yield Buffer.of(1);
+  }
+  t.mock.method(globalThis, 'fetch', () => {
+    const data = chunks();
+    return new Response(
+      new ReadableStream({
+        pull(controller) {
+          const next = data.next();
+          if (next.done) controller.close();
+          else controller.enqueue(next.value);
+        }
+      })
+    );
+  });
+  let published = 0;
+  let fail = true;
+  const backend = {
+    /** @param {unknown} command */
+    async send(command) {
+      if (command instanceof HeadObjectCommand)
+        throw { $metadata: { httpStatusCode: 404 } };
+      if (command instanceof GetObjectCommand) return { Body: chunks() };
+      if (command instanceof PutObjectCommand) {
+        const { Body, ContentLength } = command.input;
+        assert.equal(ContentLength, size);
+        assert.ok(
+          Body &&
+            Symbol.asyncIterator in Object(Body) &&
+            !Buffer.isBuffer(Body),
+          'Stream the verified file to storage instead of holding a full upload in memory'
+        );
+        const received = createHash('sha256');
+        for await (const part of /** @type {AsyncIterable<Uint8Array>} */ (
+          Body
+        )) {
+          assert.ok(part.length < size);
+          received.update(part);
+        }
+        assert.equal(received.digest('hex'), sha256);
+        if (fail) throw new Error('transfer interrupted');
+        published++;
+      }
+      return {};
+    }
+  };
+  const store = attachmentStore(
+    /** @type {S3Client} */ (/** @type {unknown} */ (backend)),
+    'test',
+    project,
+    ['files.example.test']
+  );
+  const send = (/** @type {unknown} */ args) =>
+    transfer(store, 'actor', id, args);
+  await assert.rejects(send(source), /exceeds/);
+  overflow = false;
+  await assert.rejects(send(staged), /interrupted/);
+  fail = false;
+  await send(source);
+  await send(staged);
+  assert.equal(published, 2);
+});
 
 test('storage is opt-in and ChatGPT file descriptors require a visible task and trusted host', async (t) => {
   const { rpc, gateway } = await fixture(t);
@@ -278,8 +374,8 @@ test('storage is opt-in and ChatGPT file descriptors require a visible task and 
 });
 
 test(
-  'two-client handoff, restart, cleanup and restore against loopback Moto',
-  { skip: process.env.DIBS_TEST_MOTO !== '1' },
+  'two-client handoff, restart, cleanup and restore against loopback storage',
+  { skip: !minio && process.env.DIBS_TEST_MOTO !== '1' },
   async (t) => {
     const s3 = client();
     const Bucket = 'files-' + randomBytes(8).toString('hex');
@@ -343,6 +439,11 @@ test(
       new URL(previous.download_url).searchParams.get('X-Amz-Expires'),
       '300'
     );
+    if (minio) {
+      const expired = await realFetch(previous.download_url);
+      assert.equal(expired.status, 403);
+      assert.match(await expired.text(), /expired/i);
+    }
     live = false;
     await assert.rejects(rpc('attach', { file }), /unavailable/);
     const original = await readFile(registry);
@@ -401,10 +502,12 @@ test(
     assert.deepEqual((await rpc('list_attachments')).items, [first]);
     assert.deepEqual(await rpc('show'), { id, status: 'open' });
     assert.deepEqual(await rpc('list'), [{ id, status: 'open' }]);
+    // Advance only the sweep cutoff. Storage requests must use real time.
     const clock = t.mock.method(
       Date,
       'now',
-      () => new Date().getTime() + 90000000
+      () => new Date().getTime() + 90000000,
+      { times: 1 }
     );
     assert.equal((await store.reconcile(async () => true, true)).abandoned, 1);
     clock.mock.restore();

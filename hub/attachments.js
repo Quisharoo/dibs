@@ -8,8 +8,9 @@ import {
 } from '@aws-sdk/client-s3';
 import { createPresignedPost } from '@aws-sdk/s3-presigned-post';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { open, readFile, unlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 
@@ -102,24 +103,35 @@ function hasStatus(error, status) {
   );
 }
 
-// Keep at most one upload body per gateway process. The signed form and
-// GET paths do not buffer file data at the gateway.
+// Unlink before writing any private bytes. Closing the descriptor (including
+// on process exit) releases the file even when a transfer fails mid-stream.
 let transferring = false;
-/** @param {AsyncIterable<Uint8Array>} stream
- * @param {number} [capacity] */
-async function bounded(stream, capacity = maxBytes) {
-  const buffer = Buffer.alloc(capacity);
-  let size = 0;
-  for await (const chunk of stream) {
-    if (size + chunk.length > capacity)
-      throw new AttachmentError(
-        400,
-        'Attachment exceeds the declared size or 32 MiB.'
-      );
-    buffer.set(chunk, size);
-    size += chunk.length;
+/** @typedef {{file: import('node:fs/promises').FileHandle, size:number, sha256:string}} VerifiedFile */
+/** @template T
+ * @param {AsyncIterable<Uint8Array>} stream
+ * @param {number} capacity
+ * @param {(body: VerifiedFile) => Promise<T>} consume */
+async function spool(stream, capacity, consume) {
+  const path = join(tmpdir(), 'dibs-' + randomUUID());
+  const file = await open(path, 'wx+', 0o600);
+  try {
+    await unlink(path);
+    const digest = createHash('sha256');
+    let size = 0;
+    for await (const chunk of stream) {
+      size += chunk.length;
+      if (size > capacity)
+        throw new AttachmentError(
+          400,
+          'Attachment exceeds the declared size or 32 MiB.'
+        );
+      digest.update(chunk);
+      await file.writeFile(chunk);
+    }
+    return await consume({ file, size, sha256: digest.digest('hex') });
+  } finally {
+    await file.close();
   }
-  return buffer.subarray(0, size);
 }
 
 /** @param {string|undefined} value */
@@ -159,7 +171,7 @@ export function attachmentStore(client, Bucket, project, fileHosts = []) {
    * @param {string} actor
    * @param {z.infer<typeof details>} info
    * @param {boolean} complete
-   * @param {Buffer} [bytes] */
+   * @param {VerifiedFile} [bytes] */
   async function attach(id, actor, info, complete, bytes) {
     const attachment_id = hash(
       JSON.stringify([
@@ -189,9 +201,10 @@ export function attachmentStore(client, Bucket, project, fileHosts = []) {
           new GetObjectCommand({ Bucket, Key: stage })
         );
         if (!Body) throw new Error();
-        bytes = await bounded(
+        return await spool(
           /** @type {AsyncIterable<Uint8Array>} */ (Body),
-          info.size
+          info.size,
+          publish
         );
       } catch (error) {
         if (hasStatus(error, 404))
@@ -199,46 +212,51 @@ export function attachmentStore(client, Bucket, project, fileHosts = []) {
         throw error;
       }
     }
-    if (bytes.length !== info.size || hash(bytes) !== info.sha256)
-      throw new AttachmentError(400, 'Size or SHA-256 mismatch.');
-    const data = {
-      ...info,
-      id,
-      attachment_id,
-      uploader: actor,
-      created_at: new Date().toISOString()
-    };
-    // Publish metadata and the verified bytes in one conditional write. A
-    // concurrent repeat reads the winner's timestamp. No copy from a mutable key.
-    try {
-      await client.send(
-        new PutObjectCommand({
-          Bucket,
-          Key,
-          Body: bytes,
-          IfNoneMatch: '*',
-          ContentType: 'application/octet-stream',
-          ContentDisposition: 'attachment',
-          CacheControl: 'private, no-store',
-          ChecksumSHA256: Buffer.from(info.sha256, 'hex').toString('base64'),
-          Metadata: {
-            record: Buffer.from(JSON.stringify(data)).toString('base64url')
-          }
-        })
-      );
-    } catch (error) {
-      if (!hasStatus(error, 412)) throw error;
-      const winner = await head(id, attachment_id);
-      if (!winner) throw error;
-      return winner;
+    return publish(bytes);
+    /** @param {VerifiedFile} body */
+    async function publish(body) {
+      if (body.size !== info.size || body.sha256 !== info.sha256)
+        throw new AttachmentError(400, 'Size or SHA-256 mismatch.');
+      const data = {
+        ...info,
+        id,
+        attachment_id,
+        uploader: actor,
+        created_at: new Date().toISOString()
+      };
+      // Publish metadata and the verified bytes in one conditional write. A
+      // concurrent repeat reads the winner's timestamp. No copy from a mutable key.
+      try {
+        await client.send(
+          new PutObjectCommand({
+            Bucket,
+            Key,
+            Body: body.file.createReadStream({ start: 0, autoClose: false }),
+            ContentLength: body.size,
+            IfNoneMatch: '*',
+            ContentType: 'application/octet-stream',
+            ContentDisposition: 'attachment',
+            CacheControl: 'private, no-store',
+            ChecksumSHA256: Buffer.from(info.sha256, 'hex').toString('base64'),
+            Metadata: {
+              record: Buffer.from(JSON.stringify(data)).toString('base64url')
+            }
+          })
+        );
+      } catch (error) {
+        if (!hasStatus(error, 412)) throw error;
+        const winner = await head(id, attachment_id);
+        if (!winner) throw error;
+        return winner;
+      }
+      if (complete)
+        await client
+          .send(new DeleteObjectCommand({ Bucket, Key: stage }))
+          .catch(() => {
+            /* Lifecycle expires abandoned staging objects. */
+          });
+      return data;
     }
-    if (complete)
-      await client
-        .send(new DeleteObjectCommand({ Bucket, Key: stage }))
-        .catch(() => {
-          /* Lifecycle expires abandoned staging objects. */
-        });
-    return data;
   }
   return {
     attach,
@@ -248,6 +266,7 @@ export function attachmentStore(client, Bucket, project, fileHosts = []) {
     /** @param {(id:string)=>Promise<boolean>} exists
      * @param {boolean} [clean] */
     async reconcile(exists, clean = false) {
+      const cutoff = Date.now() - 86400000;
       const orphans = [];
       let abandoned = 0;
       for (const staging of [false, true]) {
@@ -265,11 +284,7 @@ export function attachmentStore(client, Bucket, project, fileHosts = []) {
             )
               continue;
             if (staging) {
-              if (
-                !LastModified ||
-                Date.now() - LastModified.getTime() < 86400000
-              )
-                continue;
+              if (!LastModified || LastModified.getTime() > cutoff) continue;
               abandoned++;
               if (clean)
                 await client.send(new DeleteObjectCommand({ Bucket, Key }));
@@ -425,20 +440,22 @@ export async function upload(store, actor, id, args) {
           'Encoded download refused. Use dibs attach.'
         );
       }
-      const bytes = await bounded(
-        /** @type {AsyncIterable<Uint8Array>} */ (response.body)
-      );
-      return await store.attach(
-        id,
-        actor,
-        details.parse({
-          filename: name,
-          media_type: type,
-          size: bytes.length,
-          sha256: hash(bytes)
-        }),
-        false,
-        bytes
+      return await spool(
+        /** @type {AsyncIterable<Uint8Array>} */ (response.body),
+        maxBytes,
+        (bytes) =>
+          store.attach(
+            id,
+            actor,
+            details.parse({
+              filename: name,
+              media_type: type,
+              size: bytes.size,
+              sha256: bytes.sha256
+            }),
+            false,
+            bytes
+          )
       );
     }
     return await store.attach(id, actor, details.parse(info), true);

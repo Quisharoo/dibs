@@ -125,11 +125,20 @@ download, revokes the source credential and retrieves it via the CLI. The
 reverse path covers JPEG, PDF, WAV, MP4, log and CSV. It compares SHA-256,
 backdates a signed link, checks a fresh signature, sweeps abandoned staging and
 restores a copy to a second bucket. Moto does not prove provider enforcement of
-expiry or bucket policy. Live ChatGPT file selection and provider access still
-need an approved test deployment. Check the actual file host and grant before
-enabling import.
+expiry or bucket policy. For a second drill with expiry enforcement, start an
+isolated MinIO instance on loopback port 19879 with a disposable data directory,
+browser disabled, user `fixture` and a random test-only password. Set
+`DIBS_TEST_MINIO_SECRET` to that password in the test shell and run
+`DIBS_TEST_MINIO=1 node --test hub/attachments.spec.js`. The test requires a 403
+expiry response for the backdated URL and verifies a fresh download. Never use
+production credentials or data. Live ChatGPT file selection and provider access
+still need an approved test deployment. Check the actual file host and grant
+before enabling import.
 
-The gateway buffers one upload at a time per process. Retry HTTP 429 with
-backoff. Allow headroom above the service baseline for up to 32 MiB plus SDK and
-networking buffers. Check gateway and slice memory limits under load before
-enabling attachments on a constrained host.
+The gateway processes one upload at a time. Retry HTTP 429 with backoff. Provide
+32 MiB of private temporary disk space per gateway on a filesystem that supports
+unlinking open files. The gateway unlinks the file before writing bytes,
+verifies the size and checksum, then streams from the same descriptor to
+storage. Closing the descriptor releases the space, including on process exit.
+Check service and slice memory limits under load, including filesystem cache,
+SDK and network buffers.
