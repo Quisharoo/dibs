@@ -707,6 +707,10 @@ def review_blockers(repo, number, head, base="main", apply=False):
     # this head, or a failed review of the proposed source itself.
     same_review = receipt and reviewed.startswith(receipt)
     if review.get("status") != "completed" and (not receipt or same_review or reviewed == head):
+        if review.get("status") == "failed" and reviewed:
+            if reviewed != head:
+                return [STALE_REVIEW], None
+            return ["Codex could not complete the review"], None
         return ["Codex review has not finished. Auto-merge waits for review."], None
     if reviewed == head:
         return thread_blockers(repo, number), None
@@ -941,7 +945,11 @@ def auto_merge(repo, apply):
             continue
         if hub and (pr["mergeStateStatus"] == "DIRTY" or pr["reviewDecision"] == "CHANGES_REQUESTED"):
             continue
+        checks = check_results(pr, required) if hub else {}
         if hub and pr["mergeStateStatus"] == "BEHIND":
+            # Updating main must not give a failed review another landing turn.
+            if checks.get(REVIEW_CHECK) in PR_FAILED:
+                continue
             # Already armed PRs also need a fresh head to trigger checks again.
             number = pr["number"]
             if apply:
@@ -953,7 +961,7 @@ def auto_merge(repo, apply):
                     continue
             print(f"{repo}#{number}: branch update {'requested' if apply else 'needed'}")
             break
-        if hub and any(result in PR_FAILED for result in check_results(pr, required).values()):
+        if any(result in PR_FAILED for result in checks.values()):
             continue
         if pr.get("autoMergeRequest"):
             if hub:
