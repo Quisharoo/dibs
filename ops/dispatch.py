@@ -443,7 +443,9 @@ def repository(row, default, hub_slug="beads-hub"):
     name = names[0] if names else default.split("/")[1]
     if name == "beads-hub":
         name = hub_slug
-    if len(names) > 1 or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", name):
+    # GitHub's rule (so .github resolves), minus "." and ".." and a leading
+    # hyphen, which would read as a path or an option.
+    if len(names) > 1 or not re.fullmatch(r"(?!\.{1,2}$)(?!-)[A-Za-z0-9_.-]{1,100}", name):
         raise ValueError("Invalid repository label")
     return default.split("/")[0] + "/" + name
 

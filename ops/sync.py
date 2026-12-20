@@ -85,8 +85,7 @@ def configure(config):
     # Scheduled Xcode Cloud workflows to watch: {workflow id: name}. GitHub never
     # sees these runs, so without this a failed nightly reaches nobody.
     XCODE_CLOUD = config.get("xcode_cloud", {})
-    # Better Stack heartbeat pinged after a clean --apply run. A run that keeps
-    # failing, or a timer that stops, then raises one incident (hub-eyt26).
+    # The timer heartbeat tracks completed passes. Item failures have their own bead.
     HEARTBEAT_URL = config.get("heartbeat_url")
     # Project labels for the incidents ops-sync files (hub-wide policy.json projects).
     APP_REPO = REPO.rsplit("/", 1)[-1]
@@ -96,7 +95,8 @@ def configure(config):
     SENTRY_SEARCHES = tuple(config["sentry"]["searches"])
 
 
-SOURCES = ("vps-health:", "sentry:", "betterstack:", "github:", "testflight:", "xcodecloud:", "beads-hub:deploy-lag:")
+ITEM_ERRORS = "beads-hub:ops-sync:error:items"
+SOURCES = (ITEM_ERRORS, "vps-health:", "sentry:", "betterstack:", "github:", "testflight:", "xcodecloud:", "beads-hub:deploy-lag:")
 FAILURES = {"failure", "timed_out", "startup_failure", "action_required"}
 # A PR nobody has touched for this long is stuck, not still being worked on.
 PR_QUIET = timedelta(minutes=20)
@@ -591,7 +591,7 @@ def close_merged_claim(repo, pr, ident, by_id, apply):
     print(f"close {ident}: {reason}")
 
 
-def close_merged_claims(repo, prs, by_id, apply):
+def close_merged_claims(repo, prs, by_id, apply, failures=None):
     errors = 0
     seen = set()
     for pr in prs:  # newest first
@@ -603,6 +603,8 @@ def close_merged_claims(repo, prs, by_id, apply):
                 close_merged_claim(repo, pr, ident, by_id, apply)
             except Exception as error:
                 errors += 1
+                if failures is not None:
+                    failures.append(f"merged claim {ident}: {type(error).__name__}")
                 print(f"{repo} merged claim {ident}: {error}", file=sys.stderr)
     return errors
 
@@ -1192,7 +1194,7 @@ def reconcile(item, existing, apply):
     matches = re.findall(r"\[ops-sync ([a-f0-9]{16}) (\w+)\]",
                          (bead or {}).get("description", "") + "\n" + ((bead or {}).get("notes") or ""))
     noted = bool(matches) and (matches[-1][0] == marker or state in CLEARED and matches[-1][1] in CLEARED)
-    monitor = ref.startswith(("betterstack:", "vps-health:"))
+    monitor = ref == ITEM_ERRORS or ref.startswith(("betterstack:", "vps-health:"))
     if bead and monitor:
         # A manual close during an outage must not suppress the next poll.
         if state == "recovered":
@@ -1451,18 +1453,50 @@ def resume_wait(row, repos, apply):
                 parse=False)
 
 
-def collect_sources(sources, existing, conflicts, apply):
+def report_items(failures, existing, conflicts, apply, complete):
+    """Record item failures in their own bead. Returns 1 when failures went
+    unrecorded, so the run counts as incomplete and the heartbeat stays off:
+    with neither alert path working, the owner must still hear of it."""
+    if ITEM_ERRORS in conflicts:
+        if failures:
+            print(f"Multiple active records for {ITEM_ERRORS}; item failures unrecorded", file=sys.stderr)
+        return int(bool(failures))
+    if failures:
+        state = "failed"
+        details = quoted("ops-sync", limit=1500, failures=" | ".join(sorted(failures)))
+    elif complete and ITEM_ERRORS in existing:
+        state, details = "recovered", "All items processed successfully."
+    else:
+        return 0
+    item = observation(ITEM_ERRORS, "Investigate ops-sync item failures", state,
+                       "Check the ops-sync logs for the affected items.", details,
+                       "A complete ops-sync pass processes every item successfully.")
+    try:
+        reconcile(item, existing, apply)
+    except Exception as error:
+        print(f"Reporting ops-sync item failures: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def collect_sources(sources, existing, conflicts, apply, failures):
     errors = 0
     for name, collect in sources:
         try:
             records = list(collect())
-            for item in records:
-                if item[0] not in conflicts:
-                    reconcile(item, existing, apply)
-            print(f"{name}: checked {len(records)} actionable or tracked observations")
         except Exception as error:
             errors += 1
             print(f"{name}: {type(error).__name__}: {error}", file=sys.stderr)
+            continue
+        for item in records:
+            if item[0] in conflicts:
+                continue
+            try:
+                reconcile(item, existing, apply)
+            except Exception as error:
+                failures.append(f"reconcile {item[0]}: {type(error).__name__}")
+                print(f"{name} {item[0]}: {error}", file=sys.stderr)
+        print(f"{name}: checked {len(records)} actionable or tracked observations")
     return errors
 
 
@@ -1519,35 +1553,36 @@ def main():
         existing, conflicts = source_index(rows)
         ci_sources = [(workflow, lambda workflow=workflow: github(workflow, existing))
                       for workflow in WORKFLOWS]
+        failures = []
         if args.ci_only:
             # No PR automation or full-sync heartbeat on webhook deliveries.
-            return bool(collect_sources(ci_sources, existing, conflicts, args.apply))
+            return bool(collect_sources(ci_sources, existing, conflicts, args.apply, failures) or failures)
         if config.get("workflow_webhook") is True:
             ci_sources = []
-        errors = len(conflicts)
+        failures.extend(f"duplicate records for {key}" for key in conflicts)
         for row in rows:
             try:
                 resume_wait(row, PR_REPOS, args.apply)
             except Exception as error:
-                errors += 1
+                failures.append(f"Dispatch {row['id']}: {type(error).__name__}")
                 print(f"Dispatch {row['id']}: {error}", file=sys.stderr)
         by_id = {row["id"]: row for row in rows}
         for row in rows:
             try:
                 close_orphan_recovery(row, by_id, args.apply)
             except Exception as error:
-                errors += 1
+                failures.append(f"Recovery {row['id']}: {type(error).__name__}")
                 print(f"Recovery {row['id']}: {error}", file=sys.stderr)
         # After resume_wait, from a fresh listing, so its writes count.
         for row in command("bdh", "list", "--all", "--limit", "0", "--json"):
             try:
                 park_label(row, args.apply)
             except Exception as error:
-                errors += 1
+                failures.append(f"Park label {row['id']}: {type(error).__name__}")
                 print(f"Park label {row['id']}: {error}", file=sys.stderr)
         for key in sorted(conflicts):
             print(f"Multiple active records for {key}, skipping only this condition", file=sys.stderr)
-        errors += collect_sources([("Host health", lambda: host_health(config.get("host_health"), existing, datetime.now(timezone.utc))),
+        errors = collect_sources([("Host health", lambda: host_health(config.get("host_health"), existing, datetime.now(timezone.utc))),
                               ("Hub deploy", lambda: hub_deploy_lag(existing, datetime.now(timezone.utc))),
                               ("Sentry", lambda: sentry(existing)),
                               ("Better Stack", lambda: betterstack(existing)),
@@ -1555,7 +1590,7 @@ def main():
                               ("TestFlight", lambda: testflight(existing)),
                               ("Xcode Cloud", lambda: xcode_cloud(existing)),
                               *((f"{repo} PRs", lambda repo=repo: pulls(repo, existing, by_id))
-                                for repo in PR_REPOS)], existing, conflicts, args.apply)
+                                for repo in PR_REPOS)], existing, conflicts, args.apply, failures)
         for repo in PR_REPOS:
             try:
                 prs = merged_prs(repo)
@@ -1563,10 +1598,11 @@ def main():
                 errors += 1
                 print(f"{repo} merged PRs: {error}", file=sys.stderr)
                 continue
-            errors += close_merged_claims(repo, prs, by_id, args.apply)
+            close_merged_claims(repo, prs, by_id, args.apply, failures)
             errors += collect_sources([(f"{repo} late pushes", lambda: late_pushes(repo, existing, prs))],
-                                      existing, conflicts, args.apply)
+                                      existing, conflicts, args.apply, failures)
         errors += landing_pass(args.apply)
+        errors += report_items(failures, existing, conflicts, args.apply, complete=not errors)
         return finish(errors, args.apply)
 
 
@@ -1589,9 +1625,7 @@ def landing_pass(apply):
 
 
 def finish(errors, apply):
-    """Exit status for the run. Only a clean applied run pings the heartbeat, so
-    failures reach the owner once, through Better Stack, not as a failed unit
-    every 10 minutes that nobody reads."""
+    """Only incomplete passes suppress the timer heartbeat."""
     if not errors and apply and HEARTBEAT_URL:
         try:
             urllib.request.urlopen(HEARTBEAT_URL, timeout=10).close()
