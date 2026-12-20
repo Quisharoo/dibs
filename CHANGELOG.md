@@ -13,6 +13,12 @@ what counts as the public interface.
 
 ### Added
 
+- ops-sync can land pull requests on GitHub events: the webhook receiver now
+  also accepts pull request, review, comment, check suite and push events at
+  `/github` and runs a landing-only pass (`sync.py --pr-only`), so a green PR
+  gets `codex-review` and auto-merge within a minute instead of at the next
+  ten-minute run. The timer still runs as the safety net.
+
 - New local trials and newly approved work clients can run `dibs blocked` with
   the `blocked.list` read permission. Existing grants are unchanged.
 

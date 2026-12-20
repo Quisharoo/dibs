@@ -1,5 +1,5 @@
 [Unit]
-Description=Receive GitHub workflow completions for ops-sync
+Description=Receive GitHub pull request and workflow events for ops-sync
 ConditionPathExists=%h/.config/beads-hub/workflow-webhook.secret
 
 [Service]
