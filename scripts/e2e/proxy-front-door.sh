@@ -75,7 +75,8 @@ for tool in node npm jq curl flock patch go git openssl; do
 done
 # "Point a public DNS name at the host": here the host's own LAN address, so
 # Caddy sees a client address other than loopback.
-address=$(hostname -I | awk '{print $1}')
+address=$(hostname -I | awk '{for (i = 1; i <= NF; i++) if ($i ~ /^[0-9.]+$/) {print $i; exit}}')
+[[ -n $address ]] || fail 'the runner needs a LAN IPv4 address'
 printf '%s %s\n' "$address" "$host" | sudo tee -a /etc/hosts >/dev/null
 # Caddy's own instructions for Debian and Ubuntu (caddyserver.com/docs/install).
 curl -1sLf https://dl.cloudsmith.io/public/caddy/stable/gpg.key |
@@ -139,6 +140,7 @@ pass 'deploy with BEADS_FRONT_DOOR=proxy and no Tailscale'
 step 'Step 6: Caddy routes (docs/beads-hub.md, Without Tailscale)'
 block caddy-ca docs/beads-hub.md '## Without Tailscale' caddyfile local_certs
 block caddy-profile docs/beads-hub.md '## Without Tailscale' caddyfile reverse_proxy
+fill caddy-profile '<owner-cidr>' "$address/32"
 # Some GitHub runners have their own proxy listening on 443 on a second loopback address, which
 # Caddy's wildcard bind on 443 collides with (hub-1eixv). Apply the doc's check
 # and its default_bind remedy, as a host owner with another listener would.
@@ -202,6 +204,10 @@ jar=$work/owner.cookies
 # Caddy sends: the client's own authority with the port, replacing any
 # X-Forwarded-Host the client sent.
 [[ $(status "$owner/admin/login") == 200 ]] || fail 'X-Forwarded-Host is not host:10000'
+# Keep the LAN destination even with default_bind, changing only the client source.
+[[ $(status --interface 127.0.0.1 "$owner/admin/login") == 404 ]] ||
+  fail '10000 did not hide owner sign-in from outside the owner CIDR'
+pass 'only the owner address can reach sign-in'
 [[ $(status -H 'X-Forwarded-Host: evil.example.test:10000' "$owner/admin/login") == 200 ]] ||
   fail 'Caddy passed a client X-Forwarded-Host through'
 pass 'Caddy sends X-Forwarded-Host with :10000 and replaces a forged one'
