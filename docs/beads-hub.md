@@ -451,6 +451,9 @@ Each connection:
 
 ## Revocation and recovery
 
+See [Off-host recovery and access incidents](recovery.md) for encrypted push and
+restore, a lost owner key, a stolen laptop or a leaked agent token.
+
 Replace `automation.json` atomically with the revoked entry removed. The gateway
 reads both registries for every request. Revoke a CLI machine with
 `scripts/disconnect-machine.sh <name>` or atomically remove its entire
@@ -471,10 +474,10 @@ check the affected issue and dependencies.
 
 Snapshots under `~/.local/share/beads-hub/backups` are pruned after each backup
 to the newest 3 plus the newest of each of the last 7 UTC days
-(`hub/prune-backups.sh` owns the rule). Every deploy takes one, so keep the
-longer history off-host: copy them off-host for host-loss recovery. Back up
-workspace metadata separately to preserve the project ID and keep secrets in
-your secret store. Rehearse in a temporary directory with
+(`hub/prune-backups.sh` owns the rule). Every deploy takes one. For host loss,
+[push an encrypted copy with config and workspaces](recovery.md). For a local
+snapshot alone, keep config and workspace metadata separately. Rehearse in a
+temporary directory with
 `dolt backup restore file:///absolute/path/to/snapshot beads_hub`. Verify
 history and issue counts. For production restore, pause as above, move the old
 database aside, put the verified `beads_hub` directory in its place and retain
