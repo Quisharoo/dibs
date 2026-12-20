@@ -84,8 +84,10 @@ For a CLI claim with one `repo:<name>` label, run
 before editing. This fetches the default branch from origin and prints the path
 of a separate branch and worktree under `~/.local/share/dibs/worktrees`. Run it
 again from the same CLI session to resume with your edits intact. A new claim
-gets a separate checkout. Closing the task leaves your files in place. Remove a
-finished clean checkout with `git worktree remove "$tree"`.
+gets a separate checkout. A new worktree has no dependencies installed: run
+`npm run setup` in it before `npm run all`, tests, lint or `tsc`. Closing the
+task leaves your files in place. Remove a finished clean checkout with
+`git worktree remove "$tree"`.
 
 This command checks the CLI holder and lease. It cannot adopt an MCP claim or
 move an already running editor. Normal claims and non-repository tasks need no
