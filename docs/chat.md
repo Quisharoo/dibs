@@ -7,6 +7,10 @@ fresh session can use the existing connection whenever the platform makes those
 tools available. Each app controls who can use its connections. Keep write
 access out of untrusted projects and fork jobs.
 
+If this workspace has no Dibs tools, start at step 1 below. The repo URL is not
+an address for your private hub. If the app can't add a custom OAuth connector,
+stop and use a compatible workspace; a local trial will not connect your list.
+
 1. On the owner page, choose **Connect a workspace → Copy MCP address**. If the
    card is missing, [enable OAuth on the hub](beads-hub.md#chatgpt-and-claude).
 2. In your app's connector or plugin settings, add **Dibs** as a remote MCP
