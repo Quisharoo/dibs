@@ -461,11 +461,18 @@ export async function syncInbox({
     const line = (error instanceof Error ? error.message : String(error)).split(
       /[\r\n]/
     )[0];
-    const message = `inbox ${id}: ${line}`;
-    console.error(message);
+    console.error(`inbox ${id}: ${line}`);
     const item = posted[id];
     item.failures = (item.failures ?? 0) + 1;
     if (item.failures === noticeAfter) {
+      // The owner reads this on a phone: plain words, no error text. The
+      // cause stays in the journal for whoever fixes it.
+      const ask = asks.get(id);
+      const question = ask && 'question' in ask ? ask.question : 'a decision';
+      const message =
+        item.ref === null
+          ? `A decision for you (${id}) couldn't be posted yet. Dibs keeps retrying; nothing for you to do.`
+          : `Your answer to "${question}" is saved but not applied yet. Dibs keeps retrying; nothing for you to do. (${id})`;
       const channel = byName.get(item.channel);
       const target = channel?.notify ? channel : channels.find((c) => c.notify);
       try {
