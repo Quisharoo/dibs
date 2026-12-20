@@ -1084,9 +1084,19 @@ only secrets):
 }
 ```
 
-If the receiver needs a key, add `"bearer": "<key>"` to the target. The hub then
-sends `Authorization: Bearer <key>`. Like the URL, the key stays in this file
-only.
+<!-- generated:handoff-wake-config -->
+
+`targets`: One entry per agent to wake.
+
+| Target         | Field     | Required | Meaning                                                                                     |
+| -------------- | --------- | -------- | ------------------------------------------------------------------------------------------- |
+| Webhook target | `label`   | Yes      | Wake for open, unclaimed beads with this label, such as `handoff-example`.                  |
+| Webhook target | `url`     | Yes      | HTTPS webhook the hub POSTs `{"label", "ids"}` to. Secret.                                  |
+| Webhook target | `bearer`  | No       | Key sent as `Authorization: Bearer <bearer>`, for receivers that need one. Secret.          |
+| Channel target | `label`   | Yes      | Wake for open, unclaimed beads with this label, such as `handoff-example`.                  |
+| Channel target | `channel` | Yes      | Decision channel that messages you instead, such as `telegram`, configured by its own file. |
+
+<!-- /generated:handoff-wake-config -->
 
 An agent without a webhook, such as one on a laptop, can name a decision channel
 instead of a URL. The hub then messages you through that channel with each

@@ -153,8 +153,38 @@ async function spaceRefused(root) {
   return `These commands are for the work queue only, and \`dibs --space\` refuses them: ${names.join(', ')}.`;
 }
 
+/**
+ * The fields of a target in `handoff-wake.json`, from its zod schema.
+ * The schema is code this checkout owns, so it is read from here, not `root`.
+ */
+async function handoffWakeConfig() {
+  const { configSchema } = await import('../hub/handoff-wake.js');
+  const schema = /** @type {any} */ (configSchema());
+  const rows = [];
+  for (const variant of schema.properties.targets.items.anyOf) {
+    const required = new Set(variant.required ?? []);
+    for (const [name, field] of Object.entries(variant.properties)) {
+      if (!field.description)
+        throw new Error(
+          `hub/handoff-wake.js: config field \`${name}\` has no .describe(). Every fact has one owner: the docs show each field from its description, so add one.`
+        );
+      rows.push(
+        `| ${variant.description} | \`${name}\` | ${required.has(name) ? 'Yes' : 'No'} | ${field.description} |`
+      );
+    }
+  }
+  return [
+    `\`targets\`: ${schema.properties.targets.description}`,
+    '',
+    '| Target | Field | Required | Meaning |',
+    '| ------ | ----- | -------- | ------- |',
+    ...rows
+  ].join('\n');
+}
+
 /** @type {Record<string, (root: string) => Promise<string>>} */
 export const GENERATORS = {
+  'handoff-wake-config': handoffWakeConfig,
   'unit-resources': unitResources,
   timers,
   'space-refused': spaceRefused

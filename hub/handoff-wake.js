@@ -13,26 +13,58 @@ import { decisionChannels } from './channels.js';
 // Re-send a handoff nobody has claimed, so one lost webhook cannot lose it.
 export const RESEND_MS = 60 * 60 * 1000;
 
-const label = z.string().regex(/^handoff-[a-z0-9-]+$/);
-const config = z.object({
+const label = z
+  .string()
+  .regex(/^handoff-[a-z0-9-]+$/)
+  .describe(
+    'Wake for open, unclaimed beads with this label, such as `handoff-example`.'
+  );
+// The one definition of handoff-wake.json. docs/beads-hub.md shows its fields
+// from these descriptions (scripts/docs-gen.js), so describe a new field here.
+export const config = z.object({
   targets: z
     .array(
       z.union([
-        z.object({
-          label,
-          url: z.string().url().startsWith('https://'),
-          // Sent as `Authorization: Bearer <bearer>` for receivers that need a key.
-          bearer: z.string().min(1).optional()
-        }),
-        // A channel from channels.js, configured by its own file.
-        z.strictObject({
-          label,
-          channel: z.string().regex(/^[a-z][a-z0-9-]*$/)
-        })
+        z
+          .object({
+            label,
+            url: z
+              .string()
+              .url()
+              .startsWith('https://')
+              .describe(
+                'HTTPS webhook the hub POSTs `{"label", "ids"}` to. Secret.'
+              ),
+            bearer: z
+              .string()
+              .min(1)
+              .optional()
+              .describe(
+                'Key sent as `Authorization: Bearer <bearer>`, for receivers that need one. Secret.'
+              )
+          })
+          .describe('Webhook target'),
+        z
+          .strictObject({
+            label,
+            channel: z
+              .string()
+              .regex(/^[a-z][a-z0-9-]*$/)
+              .describe(
+                'Decision channel that messages you instead, such as `telegram`, configured by its own file.'
+              )
+          })
+          .describe('Channel target')
       ])
     )
     .min(1)
+    .describe('One entry per agent to wake.')
 });
+
+/** handoff-wake.json as JSON Schema, for the docs (zod lives in hub/ only). */
+export function configSchema() {
+  return z.toJSONSchema(config, { io: 'input' });
+}
 
 const issues = z.object({
   has_more: z.boolean(),
