@@ -84,14 +84,16 @@ One run starts at most 12 beads. Optional `dispatch.json` settings:
 
 - For work requiring a host, private media or measurements, add `needs:host`,
   `needs:media` or `needs:metrics` at intake. These labels restrict execution
-  and never grant access. The checkout worker skips unknown needs too. If a
-  worker discovers missing access, it reports `blocked` with `needs` set to
-  `host`, `media` or `metrics`. An authorized operator can find the original
-  item with `dibs ready --label needs:host` (or its equivalent), claim it and
-  remove the need only after resolving it. No extra task or owner gate is
-  needed. A CI bead (GitHub, TestFlight, Xcode Cloud) is the exception: a fresh
-  failure on it, unassigned, removes `needs:host`, since the new run carries new
-  evidence. Attempts stay counted, so a second miss opens recovery.
+  and never grant access. The checkout worker skips unknown needs too, except
+  `needs:repo`, which it can meet. It also leaves host-health and deploy-lag
+  tasks to the operator. If a worker discovers missing access, it reports
+  `blocked` with `needs` set to `host`, `media` or `metrics`. An authorized
+  operator can find the original item with `dibs ready --label needs:host` (or
+  its equivalent), claim it and remove the need only after resolving it. No
+  extra task or owner gate is needed. A CI bead (GitHub, TestFlight, Xcode
+  Cloud) is the exception: a fresh failure on it, unassigned, removes
+  `needs:host`, since the new run carries new evidence. Attempts stay counted,
+  so a second miss opens recovery.
 - Host health and stalled deployment observations go directly to ops. A held
   release already has its own incident or decision. The health monitor checks
   disk, health and backup freshness together. It leaves assigned, blocked and
@@ -136,9 +138,9 @@ One run starts at most 12 beads. Optional `dispatch.json` settings:
   the retry count but leave dispatch_cycles intact. Two unsuccessful attempts,
   six total cycles without completion or an explicit blocker produce a linked
   ops task, at the failed bead's priority (P2 at most), and the needs-recovery
-  label. A P1 also gets an inbox gate, since nothing dispatches recovery tasks.
-  Inspect the preserved changes and logs before resuming. After resolving the
-  blocker, clear recovery and dispatch_attempts with dibs update
+  label. A P0 or P1 also gets an inbox gate, since nothing dispatches recovery
+  tasks. Inspect the preserved changes and logs before resuming. After resolving
+  the blocker, clear recovery and dispatch_attempts with dibs update
   --unset-metadata. If the cycle cap was reached, also clear dispatch_cycles to
   authorize another six cycles. Remove needs-recovery and close the recovery
   task. Do not retry an uncertain remote write blindly.
