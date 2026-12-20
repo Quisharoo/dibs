@@ -101,3 +101,21 @@ test('handoff-wake.json fields come from the schema, each with a description', a
       assert.ok(docs.includes(`| \`${name}\``), `${name} missing from docs`);
     }
 });
+
+test('every handoff-wake.json example in the docs parses with the schema', async () => {
+  const { config } = await import('../hub/handoff-wake.js');
+  const docs = await readFile(join(repo, 'docs/beads-hub.md'), 'utf8');
+  const start = docs.indexOf('## Wake an agent for its handoffs');
+  const section = docs.slice(start, docs.indexOf('\n## ', start + 1));
+  const examples = [...section.matchAll(/```json\n([\s\S]*?)```/g)].map(
+    (m) => m[1]
+  );
+  assert.ok(examples.length > 0, 'the wake section lost its examples');
+  for (const example of examples) {
+    const parsed = config.safeParse(JSON.parse(example));
+    assert.ok(
+      parsed.success,
+      `docs/beads-hub.md has a handoff-wake.json example the schema in hub/handoff-wake.js rejects. Every fact has one owner: fix the example to match the schema.\n${example}\n${parsed.error?.message}`
+    );
+  }
+});
