@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 import { readTokenFile } from './cache.js';
 import { ClaimConflict, guardClaim } from './claim-guard.js';
@@ -10,22 +11,35 @@ import { createRules, loadPolicy, refusal } from './policy.js';
 export const ACTOR = /^[a-z\d][a-z\d_.-]{0,79}$/i;
 const SESSION_ID = z.string().regex(/^[a-f0-9]{32}$/);
 const ID = z.string().regex(/^[a-z\d][a-z\d_.-]{0,254}$/i);
-/**
- * What a task id looks like to a reader, in words. ID above is what the tools
- * accept; this is the one description of the shape. The prefix is set per
- * space when its database is created and no gateway is told it, so the example
- * names none of them. The generated agent guidance (HUB_GUIDANCE in
- * scripts/beads-agent-setup.js) repeats it; its spec keeps the two in step.
- */
-export const TASK_ID_SHAPE =
-  'a short prefix, a hyphen and a short code of letters and digits, such as abc-x1y2z, or abc-x1y2z.3 for a child task';
-/** What a message holding only a task id asks for, for agents with show. */
-const BARE_ID = `A task id is ${TASK_ID_SHAPE}. A message that is only a task id means: read that task with the show tool before searching anywhere else.`;
-/**
- * MCP server instructions for a connection that can carry task tools, so an
- * agent handed only an id knows it is a Dibs task (hub-39zd9.9).
- */
-export const TASK_INSTRUCTIONS = 'Dibs is a shared task list. ' + BARE_ID;
+// Work uses the prefix passed to bd init by deploy.sh. create-space.js
+// passes the space name for every custom task database.
+const workPrefix = readFileSync(
+  new URL('./work-prefix', import.meta.url),
+  'utf8'
+).trim();
+
+/** @param {string} space */
+export function taskIdShape(space = 'work') {
+  const prefix = space === 'work' ? workPrefix : space;
+  return `the prefix ${prefix}-, followed by a short code of letters and digits, such as ${prefix}-x1y2z, or ${prefix}-x1y2z.3 for a child task`;
+}
+
+/** @param {string} space
+ * @param {string} tool */
+function bareId(space, tool) {
+  return `A task id is ${taskIdShape(space)}. A message that is only a task id means: read that task with the ${tool} tool before searching anywhere else.`;
+}
+
+/** @param {string[]} spaces
+ * @param {boolean} [qualified] */
+export function taskInstructions(spaces, qualified = false) {
+  return [
+    'Dibs is a shared task list.',
+    ...spaces.map((space) =>
+      bareId(space, qualified ? space + '__show' : 'show')
+    )
+  ].join(' ');
+}
 const LIMIT = z.number().int().min(1).max(100).default(25);
 const TITLE = z.string().min(1).max(255);
 const DESCRIPTION = z.string().max(16000);
@@ -283,7 +297,7 @@ const TOOLS = Object.freeze({
     })
   ),
   show: tool(
-    'Read an issue, its revision, and its comments. ' + BARE_ID,
+    'Read an issue, its revision, and its comments.',
     { id: ID },
     ({ id }) => ({
       method: 'GET',
@@ -482,11 +496,16 @@ export function isTool(name) {
  * policy adds nothing here; the write itself is refused with the reason.
  *
  * @param {Gateway} gateway
+ * @param {string} [space]
+ * @param {string} [show]
  * @returns {Promise<Record<string, string>>}
  */
-export async function toolGuidance(gateway) {
+export async function toolGuidance(gateway, space = 'work', show = 'show') {
   const rules = (await gateway.createRules?.().catch(() => [])) ?? [];
-  return rules.length ? { create: ' ' + rules.join(' ') } : {};
+  return {
+    show: ' ' + bareId(space, show),
+    ...(rules.length ? { create: ' ' + rules.join(' ') } : {})
+  };
 }
 
 /**
@@ -557,6 +576,7 @@ export function invokeTool(gateway, name, actor, input) {
  * @param {string[]} [allowed]
  * @param {string} [prefix]
  * @param {ReturnType<typeof import('./workspace.js').workspaceSessions>} [sessions]
+ * @param {string} [space]
  */
 export async function registerTools(
   server,
@@ -565,9 +585,10 @@ export async function registerTools(
   // The standalone legacy listener has no owner tool picker. Preserve its grants.
   allowed = workTools.filter((name) => name !== 'heartbeat'),
   prefix = '',
-  sessions
+  sessions,
+  space = 'work'
 ) {
-  const guidance = await toolGuidance(gateway);
+  const guidance = await toolGuidance(gateway, space, prefix + 'show');
   const schemas = await toolSchemas(gateway);
   const start = prefix + 'start_session';
   if (sessions && allowed.some((name) => !workReadTools.includes(name))) {

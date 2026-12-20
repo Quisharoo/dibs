@@ -7,14 +7,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createAutomationApp, mountTasks } from './automation.js';
+import { spaceInstructions } from './connector.js';
 import { LOOPBACK, createGatewayServer } from './http.js';
 import { parseGate } from './human-gate.js';
 import { projectLabelRule, refusal } from './policy.js';
 import {
-  TASK_ID_SHAPE,
   ToolError,
   createGateway,
   invokeTool,
+  taskIdShape,
   toolIndex,
   toolSchemas
 } from './tools.js';
@@ -311,6 +312,22 @@ test('a grant without gate or label gets neither, over HTTP or MCP', async (t) =
   assert.deepEqual(calls, ['gate:writer', 'label:writer']);
 });
 
+test('bare ids point to the granted show tool for each task prefix', () => {
+  const spaces = ['work', 'garden', 'private'].map((name) => ({
+    name,
+    tools: ['show', 'list'],
+    gateway: async () => assert.fail()
+  }));
+  const instructions = spaceInstructions(spaces, {
+    work: ['show'],
+    garden: ['show'],
+    private: ['list']
+  });
+  assert.match(instructions, /hub-x1y2z.*work__show/);
+  assert.match(instructions, /garden-x1y2z.*garden__show/);
+  assert.doesNotMatch(instructions, /private/);
+});
+
 test('an agent handed only a task id is told to show it', async (t) => {
   // hub-39zd9.9: an agent given a bare id searched GitHub and Linear instead.
   const dir = await mkdtemp(join(tmpdir(), 'bare-id-'));
@@ -370,24 +387,26 @@ test('an agent handed only a task id is told to show it', async (t) => {
   /** @param {{tools: {name: string, description: string}[]}} listed */
   const show = (listed) =>
     listed.tools.find((tool) => tool.name === 'show')?.description ?? '';
+  const shape = taskIdShape('garden');
+  assert.ok(shape.includes('garden-x1y2z'));
   for (const text of [
     instructions,
     show(await rpc('tools/list')),
     show(await (await fetch(base + '/tools', { headers })).json())
   ]) {
     assert.ok(
-      text.includes(TASK_ID_SHAPE),
-      'Describe a task id with TASK_ID_SHAPE from hub/tools.js, its one definition.'
+      text.includes(shape),
+      'Describe a task id with taskIdShape from hub/tools.js, its one definition.'
     );
     assert.match(text, /only a task id means: read that task with the show/);
   }
   // The shape it names is one the show tool accepts, child ids included.
-  for (const id of TASK_ID_SHAPE.match(/abc-[a-z\d.]*[a-z\d]/g) ?? [])
+  for (const id of shape.match(/garden-[a-z\d.]*[a-z\d]/g) ?? [])
     assert.deepEqual(
       await invokeTool(async () => id, 'show', 'reader', { id }),
       id
     );
-  assert.equal(TASK_ID_SHAPE.match(/abc-[a-z\d.]*[a-z\d]/g)?.length, 2);
+  assert.equal(shape.match(/garden-[a-z\d.]*[a-z\d]/g)?.length, 2);
 });
 
 test('the create tool states only the rules the hub policy enforces', async (t) => {
