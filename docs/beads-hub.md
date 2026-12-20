@@ -999,7 +999,8 @@ from the link and press Start, then press Check. The link carries a one-time
 code, so only the account that opens it becomes the approver. The hub writes
 `telegram.env`, then lists `telegram` first in `channels.json` (keeping any
 channel already listed, or GitHub if it was in use) and sends a test message.
-The page connects one bot; to change it, remove `telegram.env` first.
+The page connects one bot; to change it, remove `telegram.env` first. Answers
+start arriving within seconds of pairing, with no deploy or restart.
 
 By hand:
 

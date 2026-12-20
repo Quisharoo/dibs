@@ -29,7 +29,9 @@ export function botApi(token, send = fetch) {
       signal: AbortSignal.timeout(method === 'getUpdates' ? 60000 : 10000)
     });
     if (!result.ok)
-      throw new Error(`Telegram refused ${method}: ${result.status}`);
+      throw new Error(`Telegram refused ${method}: ${result.status}`, {
+        cause: result.status
+      });
     const json = z
       .object({ ok: z.boolean(), result: z.unknown() })
       .parse(await result.json());

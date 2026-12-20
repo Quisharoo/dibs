@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
+import { EventEmitter, once } from 'node:events';
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { configuredChannels } from './channels.js';
-import { telegramConfig } from './inbox-telegram.js';
+import { listenOnce, telegramConfig } from './inbox-telegram.js';
+import { listen } from './telegram-listener.js';
 import {
   PAIRING_MS,
   telegramPairing,
@@ -16,8 +18,24 @@ const owner = 1001;
 
 /** Telegram's Bot API for pairing, in memory, behind fetch. */
 function fakeTelegram({ webhook = '' } = {}) {
+  /** Emits `idle` when a long poll finds every update confirmed. */
+  const polls = new EventEmitter();
   /** @type {{update_id:number, message:Record<string, unknown>}[]} */
   let updates = [];
+  let last = 0;
+  /** Ends the long poll that is waiting, if any. */
+  /** @type {(how:'conflict'|'updates') => void} */
+  let end = () => {};
+  let waiting = false;
+  const conflict = () =>
+    Response.json(
+      {
+        ok: false,
+        error_code: 409,
+        description: 'Conflict: terminated by other getUpdates request'
+      },
+      { status: 409 }
+    );
   /** @type {{chat_id:string, text:string}[]} */
   const sent = [];
   /** @type {typeof fetch} */
@@ -31,8 +49,23 @@ function fakeTelegram({ webhook = '' } = {}) {
     if (method === 'getMe') return ok({ username: 'HubBot' });
     if (method === 'getWebhookInfo') return ok({ url: webhook });
     if (method === 'getUpdates') {
+      // Two readers at once: the open long poll ends and the newcomer is
+      // refused. Telegram allows one getUpdates per bot.
+      if (waiting) {
+        end('conflict');
+        return conflict();
+      }
       if (body.offset)
         updates = updates.filter((u) => u.update_id >= body.offset);
+      if (body.timeout && !updates.length) {
+        waiting = true;
+        /** @type {Promise<'conflict'|'updates'>} */
+        const how = new Promise((resolve) => (end = resolve));
+        polls.emit('idle');
+        const ended = await how;
+        waiting = false;
+        if (ended === 'conflict') return conflict();
+      }
       return ok(updates);
     }
     if (method === 'sendMessage') {
@@ -44,16 +77,22 @@ function fakeTelegram({ webhook = '' } = {}) {
   return {
     send,
     sent,
-    /** @param {number} from - @param {string} text */
-    message(from, text) {
+    /** Resolves once the listener has stored and confirmed all it was sent. */
+    idle: () => once(polls, 'idle'),
+    /** Lets a waiting long poll return, as Telegram does when one times out. */
+    hangUp: () => end('updates'),
+    /** @param {number} from - @param {string} text - @param {number} replyTo */
+    message(from, text, replyTo = 0) {
       updates.push({
-        update_id: updates.length + 1,
+        update_id: ++last,
         message: {
           from: { id: from },
           chat: { id: from, type: 'private' },
+          ...(replyTo && { reply_to_message: { message_id: replyTo } }),
           text
         }
       });
+      end('updates');
     },
     pending: () => updates.length
   };
@@ -106,10 +145,35 @@ async function setup(options = {}) {
     send: telegram.send,
     now: () => clock
   });
+  const stop = new AbortController();
   return {
     directory,
     telegram,
     pairing,
+    /** The listener as its unit runs it, until `stop`. */
+    listener() {
+      const running = listen({
+        directory,
+        stateDir: join(directory, 'state/telegram'),
+        send: telegram.send,
+        idle: 5,
+        signal: stop.signal
+      });
+      return async () => {
+        stop.abort();
+        telegram.hangUp();
+        await running;
+      };
+    },
+    /** A gate-alerts run: fresh channels, as the timer builds them. */
+    channel: async () =>
+      (
+        await configuredChannels({
+          directory,
+          stateDir: join(directory, 'state'),
+          send: telegram.send
+        })
+      )[0],
     /** @param {number} ms */ advance(ms) {
       clock += ms;
     },
@@ -118,7 +182,10 @@ async function setup(options = {}) {
 }
 
 test('pairs the bot with whoever sends the one-time code, then connects it', async () => {
-  const { directory, telegram, pairing, done } = await setup();
+  const { directory, telegram, pairing, listener, channel, done } =
+    await setup();
+  // Running since the last deploy, before Telegram was ever connected.
+  const stop = listener();
   try {
     assert.match((await call(pairing, 'GET')).body, /BotFather/);
     const started = await call(pairing, 'POST', {
@@ -166,9 +233,87 @@ test('pairs the bot with whoever sends the one-time code, then connects it', asy
     assert.deepEqual(telegram.sent, [
       { chat_id: String(owner), text: testMessage }
     ]);
-    assert.equal(telegram.pending(), 0, 'read updates are confirmed');
     assert.match((await call(pairing, 'GET')).body, /Connected/);
+
+    // No deploy or restart since pairing: the listener is already reading.
+    const ref = await (await channel()).open('gate-1', undefined, 'Proceed?');
+    const stored = telegram.idle();
+    telegram.message(owner, 'yes', Number(ref));
+    await stored;
+    assert.equal(
+      (await (await channel()).read(ref)).replies?.[0].text,
+      'yes',
+      'An answer after first pairing must arrive without a deploy: the listener waits for channels.json to list Telegram instead of exiting'
+    );
+    assert.equal(
+      telegram.pending(),
+      0,
+      'the listener confirms what pairing read'
+    );
   } finally {
+    await stop();
+    await done();
+  }
+});
+
+test('re-pairing survives the listener that is still reading, and keeps an answer sent meanwhile', async () => {
+  const { directory, telegram, pairing, listener, channel, done } =
+    await setup();
+  /** @type {() => Promise<void>} */
+  let stop = async () => {};
+  try {
+    const path = join(directory, 'telegram.env');
+    await writeFile(
+      path,
+      `TELEGRAM_BOT_TOKEN=${token}\nTELEGRAM_CHAT_ID=${owner}\n`
+    );
+    await writeFile(
+      join(directory, 'channels.json'),
+      JSON.stringify({ decisions: ['telegram'] })
+    );
+    const config = await telegramConfig(directory);
+    assert.ok(config);
+    const ref = await (await channel()).open('gate-1', undefined, 'Proceed?');
+
+    // The listener's long poll is open when the owner removes telegram.env.
+    const open = telegram.idle();
+    const previous = listenOnce(
+      config,
+      join(directory, 'state/telegram'),
+      telegram.send
+    );
+    await open;
+    await rm(path);
+    await call(pairing, 'POST', { action: 'start', token });
+    const early = await call(pairing, 'POST', { action: 'check' });
+    await assert.rejects(previous, /409/, 'the old long poll ends');
+    assert.match(
+      early.body,
+      /not had the code yet/,
+      'A 409 from the overlapping long poll must not fail pairing: read once more'
+    );
+
+    telegram.message(owner, 'yes', Number(ref));
+    telegram.message(
+      owner,
+      '/start ' + codeIn((await call(pairing, 'GET')).body)
+    );
+    const checked = await call(pairing, 'POST', { action: 'check' });
+    assert.equal(checked.status, 303);
+    assert.equal(
+      telegram.pending(),
+      2,
+      'Pairing must not confirm updates: only the listener advances the offset, or an answer beside the code is lost'
+    );
+
+    // systemd restarts the listener once telegram.env is back.
+    const stored = telegram.idle();
+    stop = listener();
+    await stored;
+    assert.equal((await (await channel()).read(ref)).replies?.[0].text, 'yes');
+    assert.equal(telegram.pending(), 0);
+  } finally {
+    await stop();
     await done();
   }
 });
