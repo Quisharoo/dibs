@@ -36,7 +36,9 @@ export async function releaseStale(
       },
       undefined,
       undefined,
-      'hub reclaim'
+      'hub reclaim',
+      // Not the owner's actor: owner attention counts owner/admin writes.
+      'hub-reaper'
     );
     if (result === 'released') released.push(c.id);
   }

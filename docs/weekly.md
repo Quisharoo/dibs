@@ -40,3 +40,21 @@ to be claimed is at least an hour and at least twice its median work, weighted
 by volume. It files one `flow:bottleneck:<label>` task, and no other while that
 one is open. Nothing is sent to the owner. Thresholds are the constants above
 `flow()` in `ops/weekly.py`.
+
+## Owner attention, for agents
+
+The owner's time is the cost Dibs exists to reduce, so it is measured like any
+other stage. On each machine the owner works from, `ops/attention.py` (launchd,
+through `beads-run-latest`) counts the prompts the owner typed per UTC day into
+Claude Code and Codex sessions, and active hours: the gaps between prompts, each
+capped at 15 minutes, plus 15 minutes. Tool results, injected context, subagent
+turns and messages from other sessions don't count. Only counts and times leave
+the machine, appended to `attention.jsonl` beside `weekly.jsonl` on the
+`log_archive` host from `dispatch.json`. Quiet days are sent as zeros.
+
+The daily run adds the owner's hub acts: releases on the owner page and gates
+answered in Telegram. Machines overlap, so a day's hours are its busiest
+machine's. When this week's mean rises to 1.25 times the four weeks before and
+by at least an hour, it files one P2 `dispatch` task (`attention:owner`) for an
+agent to find what pulled the owner in and fix the most frequent cause. Jobs
+that act for the hub write as their own actors, never `owner/admin`.
