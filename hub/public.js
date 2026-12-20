@@ -13,7 +13,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import { decodeGrant, registerSpaces } from './connector.js';
 import { bearerToken, clientAddress, createGatewayApp } from './http.js';
-import { registerItems, usesItems } from './items.js';
+import { usesItems } from './item-tools.js';
 import { serveMcp } from './mcp.js';
 import { html, layout, matchCode, styleHash } from './page.js';
 import { ACTOR, TASK_INSTRUCTIONS, registerTools, workTools } from './tools.js';
@@ -239,9 +239,8 @@ export async function createPublicApp(gateway, config) {
   const names = new Map([[resource, 'work']]);
   const direct = [];
   for (const space of config.custom ?? []) {
-    if (!approval && !space.legacyRegistry)
-      throw new Error('Custom spaces require approval');
-    if (usesItems(space.tools) && !space.legacyRegistry) continue;
+    if (!approval) throw new Error('Custom spaces require approval');
+    if (usesItems(space.tools)) continue;
     direct.push(space);
     const url = origin + '/' + space.name + '/mcp';
     resources.push(url);
@@ -630,10 +629,9 @@ export async function createPublicApp(gateway, config) {
   /**
    * @param {string} path
    * @param {Gateway} board
-   * @param {typeof registerItems | typeof registerTools} register
    * @param {string[]} [ceiling]
    */
-  function mount(path, board, register, ceiling) {
+  function mount(path, board, ceiling) {
     const audience = origin + path;
     const discovery = metadata_path + path;
     app.get(
@@ -753,29 +751,20 @@ export async function createPublicApp(gateway, config) {
         request,
         response,
         (server) =>
-          register(
+          registerTools(
             server,
             board,
             approvedActor ?? actor,
             ceiling ? ceiling.filter((t) => tools?.includes(t)) : tools
           ),
         undefined,
-        // Only task spaces use task IDs.
-        register === registerTools ? TASK_INSTRUCTIONS : undefined
+        TASK_INSTRUCTIONS
       );
     });
   }
-  mount('/mcp', gateway, registerTools);
+  mount('/mcp', gateway);
   for (const space of direct)
-    if (usesItems(space.tools))
-      mount('/' + space.name + '/mcp', space.gateway, registerItems);
-    else
-      mount(
-        '/' + space.name + '/mcp',
-        space.gateway,
-        registerTools,
-        space.tools
-      );
+    mount('/' + space.name + '/mcp', space.gateway, space.tools);
   /** @type {import('./admin.js').OAuthAdmin} */
   const grants = {
     list: () =>

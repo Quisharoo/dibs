@@ -93,7 +93,7 @@ export function administration(
 ) {
   /** @type {OAuthAdmin|undefined} */
   let oauth;
-  const files = ['cli', 'automation', 'household'];
+  const files = ['cli', 'automation'];
   /** @returns {Promise<Access[]>} */
   async function access() {
     const rows = oauth?.list() ?? [];
@@ -110,11 +110,7 @@ export function administration(
           kind === 'cli' && !rule.tools.length
             ? (rule.grants ?? {})
             : {
-                [kind === 'cli'
-                  ? 'work CLI'
-                  : kind === 'automation'
-                    ? 'work'
-                    : kind]: rule.tools
+                [kind === 'cli' ? 'work CLI' : 'work']: rule.tools
               };
         rows.push({
           kind,

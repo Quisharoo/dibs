@@ -27,12 +27,15 @@ stop and use a compatible workspace; a local trial will not connect your list.
 
 ### Parallel agents
 
-Before its first write, each agent calls `work__start_session` once and keeps
-the returned `session_id` for `work__claim`, `work__heartbeat`, comments and
-closing. In another task space use its prefix instead of `work__`. The hub
-checks the connection's permissions each time. The ID distinguishes runs sharing
-that connection. Anyone using the same grant who knows the ID can reuse it. It
-cannot authenticate a request on its own.
+Check `list_spaces` for the deployed commit (null outside a versioned release).
+If creating a task first, pass `session_id: "new"` to `work__create` when
+offered. This starts the session in the same call. For other first writes, call
+`work__start_session` once. In both cases keep the returned `session_id` for
+`work__claim`, `work__heartbeat`, comments and closing. In another task space
+use its prefix instead of `work__`. The hub checks the connection's permissions
+each time. The ID distinguishes runs sharing that connection. Anyone using the
+same grant who knows the ID can reuse it. It cannot authenticate a request on
+its own.
 
 A session lasts 24 hours. An issue claim has its own shorter lease. While
 working, renew about once a minute with the same ID. If renewal fails or the

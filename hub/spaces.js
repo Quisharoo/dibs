@@ -2,11 +2,11 @@ import { existsSync } from 'node:fs';
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { itemTools, usesItems } from './items.js';
+import { itemTools, usesItems } from './item-tools.js';
 import { PORTS } from './ports.js';
 import { createGateway, workTools } from './tools.js';
 
-/** @typedef {{name:string, gateway:import('./tools.js').Gateway, tools:string[], legacyRegistry?:string}} Space */
+/** @typedef {{name:string, gateway:import('./tools.js').Gateway, tools:string[]}} Space */
 /** @typedef {Space & {project_id:string, port:number, token:string}} LoadedSpace */
 export const spaceName = z
   .string()
@@ -52,10 +52,9 @@ async function json(path) {
 /**
  * @param {string} state
  * @param {string} directory
- * @param {boolean} legacy
  * @param {boolean} custom
  */
-export async function loadSpaces(state, directory, legacy, custom) {
+export async function loadSpaces(state, directory, custom) {
   const projects = new Set();
   const ports = new Set();
   /** @type {LoadedSpace[]} */
@@ -67,7 +66,7 @@ export async function loadSpaces(state, directory, legacy, custom) {
    * @param {number} port
    * @param {string} token
    * @param {string[]} tools
-   * @param {string} [legacyRegistry]
+   * @param {string} [itemPrefix]
    */
   async function add(
     name,
@@ -76,7 +75,7 @@ export async function loadSpaces(state, directory, legacy, custom) {
     port,
     token,
     tools,
-    legacyRegistry
+    itemPrefix = name
   ) {
     const { project_id } = z
       .object({
@@ -92,7 +91,6 @@ export async function loadSpaces(state, directory, legacy, custom) {
     ports.add(port);
     spaces.push({
       name,
-      legacyRegistry,
       tools,
       project_id,
       port,
@@ -106,7 +104,7 @@ export async function loadSpaces(state, directory, legacy, custom) {
         ),
         usesItems(tools)
           ? {
-              itemPrefix: legacyRegistry ? 'home' : name,
+              itemPrefix,
               itemLock: join(state, name + '.lock')
             }
           : {}
@@ -122,9 +120,9 @@ export async function loadSpaces(state, directory, legacy, custom) {
     join(directory, 'gateway-token'),
     workTools
   );
-  // Pre-spaces installs retain their original project, credentials and URLs.
+  // Pre-spaces installs retain their original project, prefix and storage.
   const registry = join(directory, 'household.json');
-  if (legacy && existsSync(registry))
+  if (custom && existsSync(registry))
     await add(
       'household',
       join(state, 'household'),
@@ -132,7 +130,7 @@ export async function loadSpaces(state, directory, legacy, custom) {
       PORTS.legacyItems,
       join(directory, 'household-token'),
       itemTools,
-      registry
+      'home'
     );
   const root = join(state, 'spaces');
   if (custom && existsSync(root)) {

@@ -575,7 +575,10 @@ export async function registerTools(
       start,
       {
         description:
-          'Start once per agent run before writing tasks. Reuse the returned session_id for all writes in this run. No extra permissions. Expires after 24 hours.',
+          'Start once per run before writing. Reuse the returned session_id for all writes in this run. No extra permissions. Expires after 24 hours.' +
+          (allowed.includes('create')
+            ? ' Skip this call when starting with create and session_id "new".'
+            : ''),
         inputSchema: {}
       },
       async () => {
@@ -613,6 +616,7 @@ export async function registerTools(
     async function handle(input) {
       try {
         let holder = actor;
+        let started;
         if (
           scoped &&
           input &&
@@ -621,11 +625,18 @@ export async function registerTools(
         ) {
           const { session_id, ...args } = input;
           input = args;
-          if (session_id !== undefined)
+          if (name === 'create' && session_id === 'new') {
+            started = scoped.start();
+            holder = scoped.holder(started.session_id);
+          } else if (session_id !== undefined)
             holder = scoped.holder(SESSION_ID.parse(session_id));
         }
         const result = await tool.execute(gateway, name, actor, input, holder);
-        return { content: [{ type: 'text', text: JSON.stringify(result) }] };
+        const reply =
+          started && typeof result === 'object'
+            ? { ...result, session_id: started.session_id }
+            : result;
+        return { content: [{ type: 'text', text: JSON.stringify(reply) }] };
       } catch (error) {
         const text =
           error instanceof ToolError
@@ -640,11 +651,14 @@ export async function registerTools(
         ? {
             description:
               description +
-              ' For parallel agents, pass the session_id from ' +
-              start +
-              '.',
+              (name === 'create'
+                ? ' For the first write, pass session_id "new" to start and create in one call. Reuse the returned session_id for subsequent writes. Otherwise pass your existing session_id.'
+                : ' Pass your session_id from ' + start + ' or create.'),
             inputSchema: schema.extend({
-              session_id: SESSION_ID.optional()
+              session_id: (name === 'create'
+                ? SESSION_ID.or(z.literal('new'))
+                : SESSION_ID
+              ).optional()
             })
           }
         : { description, inputSchema: schema },

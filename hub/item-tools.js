@@ -2,9 +2,6 @@ import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
-import { spaceIdentity } from './automation.js';
-import { bearerToken } from './http.js';
-import { serveMcp } from './mcp.js';
 import { ToolError } from './tools.js';
 
 /** @import {Gateway, CoreRequest} from './tools.js' */
@@ -588,7 +585,11 @@ async function create(call, actor, args, prefix = 'home') {
  * @param {unknown} input
  * @param {string[]} grants
  */
-async function invoke(gateway, actor, name, input, grants) {
+export async function invokeItem(gateway, actor, name, input, grants) {
+  if (!permitted(grants).includes(name))
+    throw new ToolError('Permission required', 403);
+  if (!tools[name][1].safeParse(input).success)
+    throw new ToolError('Invalid input', 400);
   /** @type {Call} */
   const call = (req) => {
     if (
@@ -688,45 +689,6 @@ function failure(error) {
   );
 }
 /**
- * @param {import('express').Express} app
- * @param {Gateway & {itemLock?:string,itemPrefix?:string}} gateway
- * @param {string} file
- * @param {string} space
- */
-export function mountItems(app, gateway, file, space) {
-  const base = '/' + space;
-  app.all([base + '/tools/:tool', base + '/mcp'], async (req, res) => {
-    const identity = await spaceIdentity(file, bearerToken(req), space, true);
-    if (!identity) return res.set('WWW-Authenticate', 'Bearer').sendStatus(401);
-    const { actor } = identity;
-    const allowed = permitted(identity.tools);
-    if (req.params.tool !== undefined) {
-      if (req.method !== 'POST')
-        return res.set('Allow', 'POST').sendStatus(405);
-      const name = allowed.find((n) => n === req.params.tool);
-      if (!name) return res.sendStatus(403);
-      try {
-        const input = JSON.parse(res.locals.raw_body.toString('utf8'));
-        if (!tools[name][1].safeParse(input).success)
-          throw new ToolError('Invalid input', 400);
-        res.json(await invoke(gateway, actor, name, input, identity.tools));
-      } catch (error) {
-        const problem = failure(
-          error instanceof SyntaxError
-            ? new ToolError('Invalid JSON', 400)
-            : error
-        );
-        res.status(problem.status).json({ error: problem.message });
-      }
-      return;
-    }
-    await serveMcp(req, res, (server) =>
-      registerItems(server, gateway, actor, identity.tools)
-    );
-  });
-}
-
-/**
  * @param {import('@modelcontextprotocol/sdk/server/mcp.js').McpServer} server
  * @param {Gateway & {itemLock?:string,itemPrefix?:string}} gateway
  * @param {string} actor
@@ -769,7 +731,7 @@ export function registerItems(
        */
       async (input) => {
         try {
-          const result = await invoke(gateway, actor, name, input, allowed);
+          const result = await invokeItem(gateway, actor, name, input, allowed);
           return {
             structuredContent: result,
             content: [
