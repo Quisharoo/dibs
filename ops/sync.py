@@ -937,12 +937,18 @@ def auto_merge(repo, apply):
         urgency = turn_priorities(prs)
         prs.sort(key=lambda pr: (urgency.get(pr["number"], 9), pr["number"]))
     enabled = []
+    turn_taken = False
     for pr in prs:
         if pr["isDraft"] or (hub and pr["baseRefName"] != "main"):
             continue
         if hub and (pr["mergeStateStatus"] == "DIRTY" or pr["reviewDecision"] == "CHANGES_REQUESTED"):
             continue
         checks = check_results(pr, required) if hub else {}
+        # Once the update turn is taken, keep scanning for PRs that can land as-is.
+        if turn_taken and not (pr["mergeStateStatus"] == "CLEAN"
+                               and pr["reviewDecision"] in ("", None, "APPROVED")
+                               and required_checks_pass(pr, required)):
+            continue
         if hub and pr["mergeStateStatus"] == "BEHIND":
             # Updating main must not give a failed review another landing turn.
             if checks.get(REVIEW_CHECK) in PR_FAILED:
@@ -957,12 +963,12 @@ def auto_merge(repo, apply):
                     print(f"{repo}#{number}: branch update failed: {error}", file=sys.stderr)
                     continue
             print(f"{repo}#{number}: branch update {'requested' if apply else 'needed'}")
-            break
+            turn_taken = True
+            continue
         if any(result in PR_FAILED for result in checks.values()):
             continue
         if pr.get("autoMergeRequest"):
-            if hub:
-                break
+            turn_taken = hub
             continue
         # One PR that cannot be armed (closed meanwhile, conflicts) must not stop the rest.
         error = arm(repo, pr["number"]) if apply else None
@@ -971,8 +977,7 @@ def auto_merge(repo, apply):
             continue
         print(f"{repo}#{pr['number']}: auto-merge {'enabled' if apply else 'would be enabled'}")
         enabled.append(pr["number"])
-        if hub:
-            break
+        turn_taken = hub
     return enabled
 
 
