@@ -357,8 +357,9 @@ generates its own key, and nothing sends it to a hub that did not issue it.
 Before you start: run every step as a dedicated non-root user (for example
 `adduser beads`), logged in directly rather than through `su` or `sudo`.
 `bd serve` refuses to run from `/root`. `deploy.sh` checks the user, the systemd
-user bus, lingering, tools, ports and config files first, and lists every
-problem with its fix before it changes anything.
+user bus, lingering, tools, ports and its token files first, and lists every
+problem with its fix before it changes anything. Other config files are read
+later; a missing one fails the deploy then.
 
 1. **Prepare the host.**
    - Enable lingering: `loginctl enable-linger "$USER"`.
@@ -368,11 +369,13 @@ problem with its fix before it changes anything.
    - **Proxy:** point a public DNS name at the host, open 443 and 10000 in its
      firewall, and install Caddy.
    - Install the tools in the table above.
-   - Download the Beads and Dolt release archives and the patched hub core named
-     in [Binaries and checksums](#binaries-and-checksums), verify each SHA-256,
-     and put `bd` and `dolt` at `~/services/beads-hub/bin/bd` and
-     `~/services/beads-hub/bin/dolt`.
-   - Clone this repository and switch to `main`.
+   - Download the Beads and Dolt release archives named in
+     [Binaries and checksums](#binaries-and-checksums), verify each SHA-256, and
+     put `bd` and `dolt` at `~/services/beads-hub/bin/bd` and
+     `~/services/beads-hub/bin/dolt`. Deploy fetches and verifies the patched
+     hub core itself.
+   - Clone this repository to `~/code/beads-hub` and switch to `main`.
+     Auto-deploy only looks there.
 
 2. **Write `deploy.env`.** Create the directory
    (`install -d -m 700 ~/.config/beads-hub`), copy
@@ -436,13 +439,13 @@ problem with its fix before it changes anything.
    [runbook, step 3](beads-hub.md#private-first-release). In short:
 
    ```sh
-   cd <your checkout>
+   cd ~/code/beads-hub
    git switch main && git fetch origin main
    release_sha=$(git rev-parse origin/main)
    git show "$release_sha:hub/deploy.sh" | bash -s -- deploy "$release_sha"
    ```
 
-   The deploy installs dependencies, runs the gateway tests, builds the core,
+   The deploy installs dependencies, runs the gateway tests, fetches the core,
    starts the services, takes a backup and health-checks everything. It rolls
    back on a failed check. If it stops with exit 3, a Beads schema migration
    needs your consent; read the runbook before rerunning with `--migrate`.
@@ -469,17 +472,15 @@ problem with its fix before it changes anything.
    from the [client guide](client.md) with `BEADS_HUB_HOST` set to your hub's
    DNS name. It exits 75 and prints an approval line. Open the link: with
    **Tailscale**, on a Tailscale device signed in as the `owner` in
-   `enroll.json`; with a **proxy**, in any browser, signing in with your owner
-   key. Match the 12-character code within ten minutes and approve the work
-   scopes. Run the same block again. On a private CA, use the
-   [Private CA](client.md#private-ca) block with `BEADS_HUB_CA` and
-   `BEADS_HUB_CA_SHA256` instead.
+   `enroll.json`; with a **proxy**, from the owner network allowed in your Caddy
+   profile, signing in with your owner key. Match the 12-character code within
+   ten minutes and approve the work scopes. Run the same block again. On a
+   private CA, use the [Private CA](client.md#private-ca) block with
+   `BEADS_HUB_CA` and `BEADS_HUB_CA_SHA256` instead.
 
-   Then enroll the hub host itself the same way, as the hub user. Decision
-   answers from GitHub, Telegram or Matrix are applied through the hub host's
-   own `dibs`; without it they never close the gate
-   ([why](beads-hub.md#enroll-the-hub-hosts-own-dibs)). Approve it with write
-   access and check `dibs health` there too.
+   Then enroll the hub host itself the same way, as the hub user. Auto-deploy
+   files its failure beads through the hub host's own `dibs`. Approve it with
+   write access and check `dibs health` there too.
 
 8. **Check it.** On the client, run `dibs health`. Look for `connected=true` and
    `read=ok`. Then run `dibs setup` in a project, create a task with
@@ -533,14 +534,14 @@ tools you install, are out of scope.
 A default deploy enables more timers than the core needs. Each one exits 0 when
 its config is absent, but they still run. Disable what you do not use.
 
-| Timer                           | Without its config                                                                                   |
-| ------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `beads-hub-gate-alerts.timer`   | Logs the files it needs and sends nothing.                                                           |
-| `beads-hub-handoff-wake.timer`  | Logs that `handoff-wake.json` is missing and exits 0.                                                |
-| `beads-hub-activity-feed.timer` | Logs that `activity-feed.json` is missing and exits 0.                                               |
-| `beads-hub-ops-sync.timer`      | Prints "ops-sync is not configured" and exits 0. It runs `/usr/bin/python3`.                         |
-| `beads-hub-weekly.timer`        | Skipped unless `ops.json` exists.                                                                    |
-| `beads-hub-autodeploy.timer`    | Checks `origin/main` every five minutes. Refuses to deploy until you name signers, and files a bead. |
+| Timer                           | Without its config                                                                                                                                       |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `beads-hub-gate-alerts.timer`   | Logs the files it needs and sends nothing.                                                                                                               |
+| `beads-hub-handoff-wake.timer`  | Logs that `handoff-wake.json` is missing and exits 0.                                                                                                    |
+| `beads-hub-activity-feed.timer` | Logs that `activity-feed.json` is missing and exits 0.                                                                                                   |
+| `beads-hub-ops-sync.timer`      | Prints "ops-sync is not configured" and exits 0. It runs `/usr/bin/python3`.                                                                             |
+| `beads-hub-weekly.timer`        | Skipped unless `ops.json` exists.                                                                                                                        |
+| `beads-hub-autodeploy.timer`    | Checks `origin/main` in `~/code/beads-hub` every five minutes. Refuses to deploy until you name signers, and files a bead through the hub host's `dibs`. |
 
 Each deploy re-enables the timers its release ships, so a disable lasts only
 until the next deploy. For auto-deploy and its signing keys, see
