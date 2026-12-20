@@ -331,6 +331,26 @@ Every install adds `beads-task-hook`, and `dibs` handles merge-only acceptance:
   repository. Omitted repos use the workflow repository. Use `verify_pr` instead
   if a follow-up check must run after merge.
 
+## Bot handoffs
+
+- **Separate shells in one job.** Set `BEADS_CALLER` to the bot name and
+  `BEADS_CALLER_SESSION` to the same unique, non-secret run ID in every
+  invocation, starting with the claim. Without a session, two shells can get
+  different holders and the second cannot close the first claim. Never share a
+  run ID across jobs. Keep the claiming process alive for automatic renewal or
+  run `dibs heartbeat <id>` once a minute with the same identity. If renewal
+  fails, stop and check the holder before continuing.
+- **Replies.** Check `comment_count` and `comments_omitted` in
+  `dibs list --json`. The hub list cannot return comment bodies. Read the
+  relevant thread with `dibs comments <id> --json` or
+  `dibs show <id> --json --include-comments`.
+- **Owner input.** Use `dibs gate create --blocks <id>` with the decision or
+  task flags in `dibs gate create --help`. A human gate puts the request in the
+  inbox and blocks the work until resolved. A label does neither.
+- **Files.** Store files privately where the recipient already has access. Add a
+  description and a restricted link with `dibs comments add <id> "<note>"`. Keep
+  credentials and signed download URLs out of the thread.
+
 ## Caller attribution
 
 For ordinary `dibs create` and `dibs new` commands, the client stores the

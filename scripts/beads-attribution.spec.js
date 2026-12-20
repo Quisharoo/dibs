@@ -1225,3 +1225,16 @@ for close in (True, False):
             launcher.assert_called_with(99, 0)
 `);
 });
+
+test('one bot job keeps its holder across shells while independent jobs stay isolated', () => {
+  python(`
+from types import SimpleNamespace
+def holder(pid, **env):
+    process = SimpleNamespace(pid=pid, started="today")
+    return m["identity"]("desk", {"BEADS_CALLER":"bot", **env}, process, None)[0]
+assert holder(1) != holder(2)
+claim = holder(1, BEADS_CALLER_SESSION="run-1")
+assert claim == holder(2, BEADS_CALLER_SESSION="run-1")
+assert claim != holder(2, BEADS_CALLER_SESSION="run-2")
+`);
+});
