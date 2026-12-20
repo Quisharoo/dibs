@@ -291,18 +291,20 @@ budgets each bearer token instead.
 1. Keep the source commit, archive checksum, toolchain and build flags in
    `hub/prepare-core.sh`. The release tag hashes this recipe and
    `hub/core-memory-author.patch`. When changing either, remove the old
-   `hub/core-linux-*.pin` files in the same PR. Deploys of this interim revision
-   require Go.
-2. Run **Release hub core** on main. The workflow builds Linux amd64 and arm64
-   from scratch, each on its own runner, checks the hub version and runs the
-   real gateway contract, including authenticated memory authorship, before
-   creating a GitHub release. The asset must be publicly readable for anonymous
-   installs.
-3. Review the run summary and submit each arch's SHA-256 and URL line as
-   `hub/core-linux-amd64.pin` and `hub/core-linux-arm64.pin`. The contract job
-   downloads through the deploy installer and compares the bytes to the source
-   build before running the gateway tests. Verify release preparation on Linux
-   without Go after the pins land.
+   `hub/core-*.pin` files in the same PR. Deploys of this interim revision
+   require Go, and the local trial stops until the new pins land.
+2. Run **Release hub core** on main. The workflow builds Linux and macOS, amd64
+   and arm64, from scratch, each on its own runner, checks the hub version and
+   runs the real gateway contract, including authenticated memory authorship,
+   before creating a GitHub release. The macOS assets serve the local trial
+   only. A platform already in the release is skipped, so a rerun after one
+   platform fails publishes only what is missing. The asset must be publicly
+   readable for anonymous installs.
+3. Review the run summary and submit each platform's SHA-256 and URL line as
+   `hub/core-<os>-<arch>.pin`. The contract job downloads the Linux asset
+   through the deploy installer and compares the bytes to the source build
+   before running the gateway tests. Verify release preparation on Linux without
+   Go after the pins land.
 
 ## Upgrading an existing hub
 

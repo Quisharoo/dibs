@@ -15,10 +15,16 @@ import { test } from 'node:test';
 
 /**
  * @param {import('node:test').TestContext} t
- * @param {'x86_64' | 'aarch64'} machine - host `uname -m`
- * @param {'amd64' | 'arm64'} arch - the pin and asset to write
+ * @param {'x86_64' | 'aarch64' | 'arm64'} machine - host `uname -m`
+ * @param {string} platform - the pin and asset to write, as os-arch
+ * @param {'Linux' | 'Darwin'} system - host `uname -s`
  */
-function fixture(t, machine = 'x86_64', arch = 'amd64') {
+function fixture(
+  t,
+  machine = 'x86_64',
+  platform = 'linux-amd64',
+  system = 'Linux'
+) {
   const dir = mkdtempSync(join(tmpdir(), 'core-release-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   for (const name of ['prepare-core.sh', 'core-memory-author.patch']) {
@@ -40,7 +46,9 @@ function fixture(t, machine = 'x86_64', arch = 'amd64') {
   }
   writeFileSync(
     join(dir, 'uname'),
-    '#!/bin/sh\ncase "$1" in -s) echo Linux;; -m) echo ' +
+    '#!/bin/sh\ncase "$1" in -s) echo ' +
+      system +
+      ';; -m) echo ' +
       machine +
       ';; esac\n',
     { mode: 0o755 }
@@ -65,14 +73,14 @@ cp payload "$2"
   const url =
     'https://github.com/example/dibs/releases/download/core-' +
     inputs +
-    '/bd-linux-' +
-    arch;
+    '/bd-' +
+    platform;
   const payload = join(dir, 'payload');
   function pin(version = 'bd version 1.4.0 (hub)') {
     const body = '#!/bin/sh\necho ran > invoked\necho "' + version + '"\n';
     writeFileSync(payload, body);
     writeFileSync(
-      join(dir, 'core-linux-' + arch + '.pin'),
+      join(dir, 'core-' + platform + '.pin'),
       createHash('sha256').update(body).digest('hex') + ' ' + url + '\n'
     );
   }
@@ -133,7 +141,7 @@ test('a changed patch invalidates the pin and explicit source mode still selects
 });
 
 test('Linux arm64 prepares its own pinned hub core without Go', (t) => {
-  const f = fixture(t, 'aarch64', 'arm64');
+  const f = fixture(t, 'aarch64', 'linux-arm64');
   const result = f.run();
   assert.equal(result.status, 0, result.stderr);
   assert.equal(
@@ -146,10 +154,65 @@ test('Linux arm64 prepares its own pinned hub core without Go', (t) => {
 });
 
 test('an arm64 host never installs the amd64 core', (t) => {
-  const f = fixture(t, 'aarch64', 'amd64');
+  const f = fixture(t, 'aarch64', 'linux-amd64');
   const result = f.run();
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /requires Go/);
+  assert.ok(!existsSync(join(f.dir, 'invoked')));
+  assert.ok(!existsSync(f.installed));
+});
+
+for (const [machine, platform] of [
+  ['arm64', 'darwin-arm64'],
+  ['x86_64', 'darwin-amd64']
+]) {
+  test(`macOS ${machine} prepares its own pinned core without Go`, (t) => {
+    const f = fixture(
+      t,
+      /** @type {'arm64' | 'x86_64'} */ (machine),
+      platform,
+      'Darwin'
+    );
+    const result = f.run();
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(
+      execFileSync(f.installed, ['--version'], {
+        cwd: f.dir,
+        encoding: 'utf8'
+      }).trim(),
+      'bd version 1.4.0 (hub)'
+    );
+  });
+}
+
+test('a Mac never installs a Linux core, nor Linux a macOS one', (t) => {
+  for (const [machine, platform, system] of [
+    ['arm64', 'linux-arm64', 'Darwin'],
+    ['aarch64', 'darwin-arm64', 'Linux']
+  ]) {
+    const f = fixture(
+      t,
+      /** @type {'arm64' | 'aarch64'} */ (machine),
+      platform,
+      /** @type {'Darwin' | 'Linux'} */ (system)
+    );
+    const result = f.run();
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /requires Go/);
+    assert.ok(!existsSync(join(f.dir, 'invoked')));
+    assert.ok(!existsSync(f.installed));
+  }
+});
+
+test('tampering with a macOS core fails before execution or installation', (t) => {
+  const f = fixture(t, 'arm64', 'darwin-arm64', 'Darwin');
+  writeFileSync(
+    f.payload,
+    '#!/bin/sh\necho ran > invoked\necho "bd version 1.4.0 (hub)"\n# altered\n'
+  );
+  const result = f.run();
+  assert.notEqual(result.status, 0);
+  assert.match(result.stdout + result.stderr, /FAILED|did NOT match/i);
   assert.ok(!existsSync(join(f.dir, 'invoked')));
   assert.ok(!existsSync(f.installed));
 });

@@ -9,7 +9,9 @@
 # naming the step and its log.
 set -euo pipefail
 umask 077
-hub=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# Physical path: Node resolves symlinks (macOS /tmp is one) before local-client.js
+# compares its own path with the one it was started as.
+hub=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 dolt_port=28130 core_port=28131 gateway_port=28132
 pids=()
 stage='not started'
@@ -62,8 +64,9 @@ stop_proxies() {
 
 stop_local() {
   local pid
-  for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
-  for pid in "${pids[@]}"; do wait "$pid" 2>/dev/null || true; done
+  # The + form: Bash before 4.4 (macOS ships 3.2) treats an empty array as unset.
+  for pid in ${pids[@]+"${pids[@]}"}; do kill "$pid" 2>/dev/null || true; done
+  for pid in ${pids[@]+"${pids[@]}"}; do wait "$pid" 2>/dev/null || true; done
   pids=()
   stop_proxies
   [[ -z ${work:-} || ! -f $work/startup ]] || set_status stopped
@@ -224,7 +227,11 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
   trap 'exit 1' INT TERM
   start_local
   printf 'Local hub ready. In another terminal run: %q ready\n' "$work/client/dibs"
-  wait -n || true
+  # Poll rather than wait -n, which macOS's Bash 3.2 lacks.
+  while true; do
+    for pid in "${pids[@]}"; do kill -0 "$pid" 2>/dev/null || break 2; done
+    sleep 0.5
+  done
   echo "Local hub: a service exited. Logs: $work/*.log" >&2
   exit 1
 fi
