@@ -2,6 +2,7 @@
 # Install independent local trial dependencies together. Always reap both jobs.
 set -eu
 cd "$(dirname "$0")/.."
+bash scripts/contract/fetch.sh --check-platform
 echo 'Installing hub dependencies with npm' >&2
 npm ci --prefix hub --ignore-scripts &
 packages=$!
