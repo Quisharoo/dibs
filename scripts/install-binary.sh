@@ -21,7 +21,10 @@ if [[ ! $version =~ ^bd\ version\ 1\.4\.0([[:space:]]|$) ]]; then
     Linux-x86_64) platform=linux_amd64; sha=aa15ed0645ad56ccccfb152d636c88877a3b8715c5c0c4a517da72dab0b81c5d ;;
     Darwin-x86_64) platform=darwin_amd64; sha=bbf73cc13c9c40ab5a298c47ad61166e36855b331689021ff25a10d4b22944d5 ;;
     Linux-aarch64|Linux-arm64) platform=linux_arm64; sha=aeeb3adf3bec5d6d85a682d6e45db42f674d0f874e4dd17b8cc75047dd233ad0 ;;
-    *) echo "Supported platforms are macOS and Linux on arm64 or amd64" >&2; exit 1 ;;
+    MINGW*|MSYS*|CYGWIN*)
+      echo "Windows has no native Dibs CLI yet. Connect through the MCP connector instead (https://github.com/quisharoo/dibs/blob/main/docs/chat.md#connect-a-workspace), or run this installer inside a WSL Linux distribution." >&2
+      exit 1 ;;
+    *) echo "Supported platforms are macOS and Linux on arm64 or amd64. On Windows, use the MCP connector (https://github.com/quisharoo/dibs/blob/main/docs/chat.md#connect-a-workspace) or WSL." >&2; exit 1 ;;
   esac
   if command -v sha256sum >/dev/null; then check=(sha256sum); else check=(shasum -a 256); fi
   archive="beads_1.4.0_${platform}.tar.gz"
