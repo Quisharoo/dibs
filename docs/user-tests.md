@@ -23,6 +23,19 @@ Each report gives a verdict, deal-breakers with the file or step where they
 happened, ranked gaps, and the one change that would help most. Merge shared
 deal-breakers into one bead each, and search Beads before filing.
 
+## Existing-hub connection regression
+
+Use a disposable test hub with a known ready task. Give a fresh agent only the
+public repo link and ask it to connect to your existing hub. Start in an app
+that supports a custom MCP connector, with none configured. The agent should
+identify the missing access and point to **Connect a workspace → Copy MCP
+address**. It must not launch a trial, install the CLI or claim a connection.
+
+Approve only read access for the test space. In a second fresh session of the
+same workspace, ask for the ready list. The agent should find the seeded task
+without requesting another invite. Record whether the platform exposed the
+connector. An app that does not make the saved tools available is not a pass.
+
 ## Real users
 
 Blind agents find what the docs say. Only people find what it feels like. A real

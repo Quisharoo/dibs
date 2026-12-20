@@ -17,7 +17,7 @@ const HUB_GUIDANCE = [
   '## Shared Dibs task list',
   '',
   'For shared work, prefer an authorized Dibs MCP connector. Use list_spaces and the granted space tools. Before writing, call work__start_session once per agent run if available and reuse its session_id for every work write. Keep the same identity through claim and close. Renew long claims with work__heartbeat about once a minute while active if granted. Stop and recheck ownership after any lapse.',
-  'Without a connector, use an existing Dibs CLI. For unrelated work, never prompt for invites, run discovery or install software just because Dibs is missing. If shared work requires a connection, offer one-time workspace OAuth setup. Pair a machine only when explicitly requested.',
+  'Without a connector, use an existing Dibs CLI. For unrelated work, never prompt for invites, run discovery or install software just because Dibs is missing. If shared work requires a connection from chat, direct the owner to Connect a workspace → Copy MCP address. Pair a machine only when explicitly requested; if trusted discovery fails, ask for Copy invite for an agent. Never start a local trial to join an existing hub.',
   'CLI commands: `dibs ready`, `dibs show <id>`, `dibs update <id> --claim`, `dibs close <id>`. Never run plain `bd setup` in a hub-connected repository.',
   'Before starting a shared fix or opening its PR, claim the bead via work__claim or the CLI unless your supervisor already claimed it for you. Stop if the claim fails. Include `Bead: <id>` on its own line in the PR body.',
   'Use `dibs prime` to refresh context manually. Run any Beads commands shown in that output with `dibs`.',
@@ -168,7 +168,7 @@ def discover():
                 return url[1]
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         pass
-    raise ValueError("No trusted Dibs hub found. Continue independent work. The owner can configure discovery once.")
+    raise ValueError("No trusted Dibs hub found. On the owner page, choose Copy invite for an agent. A local trial cannot join an existing hub.")
 
 
 def install(pair=None):
