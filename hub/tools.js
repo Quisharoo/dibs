@@ -7,6 +7,7 @@ import { loadPolicy, refusal } from './policy.js';
 /** @import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js' */
 
 export const ACTOR = /^[a-z\d][a-z\d_.-]{0,79}$/i;
+const SESSION_ID = z.string().regex(/^[a-f0-9]{32}$/);
 const ID = z.string().regex(/^[a-z\d][a-z\d_.-]{0,254}$/i);
 const LIMIT = z.number().int().min(1).max(100).default(25);
 const TITLE = z.string().min(1).max(255);
@@ -143,12 +144,13 @@ function tool(description, shape, buildRequest) {
      * @param {string} name
      * @param {string} actor
      * @param {unknown} input
+     * @param {string} [holder] - Session attribution in core. Policy checks the approved connection.
      */
-    async execute(gateway, name, actor, input) {
+    async execute(gateway, name, actor, input, holder = actor) {
       return gateway(
         name,
         actor,
-        await buildRequest(schema.parse(input), actor, gateway)
+        await buildRequest(schema.parse(input), holder, gateway)
       );
     }
   };
@@ -242,6 +244,15 @@ const TOOLS = Object.freeze({
     ({ id }, actor) => ({
       method: 'POST',
       path: `/issues/${id}:claim`,
+      body: { actor }
+    })
+  ),
+  heartbeat: tool(
+    'Renew your own active claim while working. Reuse the session_id from the claim. Stop and recheck ownership if renewal fails.',
+    { id: ID },
+    ({ id }, actor) => ({
+      method: 'POST',
+      path: `/issues/${id}:heartbeat`,
       body: { actor }
     })
   ),
@@ -379,23 +390,70 @@ export function invokeTool(gateway, name, actor, input) {
  * @param {string} actor
  * @param {string[]} [allowed]
  * @param {string} [prefix]
+ * @param {ReturnType<typeof import('./workspace.js').workspaceSessions>} [sessions]
  */
 export function registerTools(
   server,
   gateway,
   actor,
-  allowed = workTools,
-  prefix = ''
+  // The standalone legacy listener has no owner tool picker. Preserve its grants.
+  allowed = workTools.filter((name) => name !== 'heartbeat'),
+  prefix = '',
+  sessions
 ) {
+  const start = prefix + 'start_session';
+  if (sessions && allowed.some((name) => !workReadTools.includes(name))) {
+    server.registerTool(
+      start,
+      {
+        description:
+          'Start once per agent run before writing tasks. Reuse the returned session_id for all writes in this run. No extra permissions. Expires after 24 hours.',
+        inputSchema: {}
+      },
+      async () => {
+        try {
+          return {
+            content: [{ type: 'text', text: JSON.stringify(sessions.start()) }]
+          };
+        } catch (error) {
+          return {
+            isError: true,
+            content: [
+              {
+                type: 'text',
+                text:
+                  error instanceof ToolError
+                    ? error.message
+                    : 'Could not start a Dibs session.'
+              }
+            ]
+          };
+        }
+      }
+    );
+  }
   for (const [name, tool] of Object.entries(TOOLS)) {
     if (!allowed.includes(name)) continue;
+    const scoped = !workReadTools.includes(name) ? sessions : undefined;
     /**
      * @param {unknown} input
      * @returns {Promise<CallToolResult>}
      */
     async function handle(input) {
       try {
-        const result = await tool.execute(gateway, name, actor, input);
+        let holder = actor;
+        if (
+          scoped &&
+          input &&
+          typeof input === 'object' &&
+          'session_id' in input
+        ) {
+          const { session_id, ...args } = input;
+          input = args;
+          if (session_id !== undefined)
+            holder = scoped.holder(SESSION_ID.parse(session_id));
+        }
+        const result = await tool.execute(gateway, name, actor, input, holder);
         return { content: [{ type: 'text', text: JSON.stringify(result) }] };
       } catch (error) {
         const text =
@@ -407,7 +465,18 @@ export function registerTools(
     }
     server.registerTool(
       prefix + name,
-      { description: tool.description, inputSchema: tool.schema },
+      scoped
+        ? {
+            description:
+              tool.description +
+              ' For parallel agents, pass the session_id from ' +
+              start +
+              '.',
+            inputSchema: tool.schema.extend({
+              session_id: SESSION_ID.optional()
+            })
+          }
+        : { description: tool.description, inputSchema: tool.schema },
       handle
     );
   }

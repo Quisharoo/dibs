@@ -34,7 +34,18 @@ export function agentInvite(host, privateCa = false) {
  * Copies the invite. Served inline on /admin and allowed by its CSP hash; it
  * makes no requests. Without it the invite is still selectable text.
  */
-export const inviteScript = `const text=document.getElementById('invite');const statusLine=document.getElementById('invite-status');document.getElementById('invite-copy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(text.textContent);statusLine.textContent='Copied. Paste it to the agent.';}catch{getSelection().selectAllChildren(text);statusLine.textContent='Copying was blocked. The invite is selected: copy it by hand.';}});`;
+export const inviteScript = `function copy(id,done){
+  const button=document.getElementById(id+'-copy');
+  if(!button)return;
+  const text=document.getElementById(id);
+  const statusLine=document.getElementById(id+'-status');
+  button.addEventListener('click',async()=>{
+    try{await navigator.clipboard.writeText(text.textContent);statusLine.textContent=done;}
+    catch{getSelection().selectAllChildren(text);statusLine.textContent='Copying was blocked. The text is selected. Copy it by hand.';}
+  });
+}
+copy('invite','Copied. Paste it to the agent.');
+copy('connector','Copied. Paste it in the app’s MCP settings.');`;
 export const inviteScriptHash = createHash('sha256')
   .update(inviteScript)
   .digest('base64');
@@ -113,7 +124,7 @@ export function administration(
    * @param {import('express').Request} req
    * @param {import('express').Response} res
    * @param {(res:import('express').Response)=>void} [signOutAll] - Owner-key hubs only.
-   * @param {{text:string,note?:string}} [invite] - The agent invite, from
+   * @param {{text:string,note?:string,connector?:string}} [invite] - The agent invite, from
    * agentInvite. The page then needs inviteScriptHash in its CSP.
    */
   async function handle(req, res, signOutAll, invite) {
@@ -240,15 +251,19 @@ export function administration(
         return `<details class="row"><summary><span class="t"><span class="dot" aria-hidden="true"></span>${html(actor)}</span><span class="s">${html(label ?? kind)} · ${count(total, 'tool')}</span><span class="more" aria-hidden="true">•••</span></summary><div class="body">${scopes}<form method="post"><input type="hidden" name="kind" value="${html(kind)}"><input type="hidden" name="actor" value="${html(actor)}"><input type="hidden" name="version" value="${html(version)}"><label class="confirm"><input type="checkbox" required name="confirm" value="yes">Remove all access for ${html(actor)}</label><button class="textbtn small" name="action" value="revoke">Revoke access</button></form></div></details>`;
       })
       .join('');
+    const connection =
+      oauth && invite?.connector
+        ? `<details class="card"${waiting.length ? '' : ' open'}><summary><h2>Connect a workspace</h2></summary><p>Add Dibs once in your app’s MCP settings. Choose OAuth with automatic registration.</p><p class="ask" id="connector">${html(invite.connector)}</p><button id="connector-copy" type="button">Copy MCP address</button><p id="connector-status" role="status"></p><p>Match the code here and approve only the tools your agents need. New sessions can reuse that connection. Revoke it under Saved access.</p></details>`
+        : '';
     const inviting = invite
-      ? `<details class="card"${waiting.length ? '' : ' open'}><summary><h2>Invite an agent</h2></summary><p>Paste this to a new agent. It holds no key or token: you still match its code and approve it here.${invite.note ? ' ' + html(invite.note) : ''}</p><p class="ask" id="invite">${html(invite.text)}</p><button id="invite-copy" type="button">Copy invite for an agent</button><p id="invite-status" role="status"></p></details>`
+      ? `<details class="card"${waiting.length || connection ? '' : ' open'}><summary><h2>Invite an agent</h2></summary><p>Paste this to a new agent. It holds no key or token: you still match its code and approve it here.${invite.note ? ' ' + html(invite.note) : ''}</p><p class="ask" id="invite">${html(invite.text)}</p><button id="invite-copy" type="button">Copy invite for an agent</button><p id="invite-status" role="status"></p></details>`
       : '';
     return res.type('html').send(
       layout({
         title: 'Requests',
         nav: { current: 'admin', passkeys },
         script: invite ? inviteScript : undefined,
-        body: `<h1>Requests</h1><h2>Waiting to connect <span class="pill gray">${waiting.length}</span></h2><p class="meta">Check the code on the requesting device before you approve.</p><ul class="rows">${requests || empty('None pending')}</ul><p><a class="back" href="/admin">Refresh</a></p>${inviting}<h2>Reminder inbox</h2><ul class="rows">${reminders.map((r) => '<li>' + html(r) + '</li>').join('') || empty('No reminders')}</ul><h2>Needs your answer</h2>${phone}<ul class="rows">${gateRows}</ul><h2>Claimed work</h2><p class="meta">Stalest first. A claim also lapses by itself once its holder stops naming it for 12 hours. Release one to put it back in the queue.</p><div class="rows">${claimRows}</div><h2>Machines behind</h2><p class="meta">Each updates itself at its next bdh command.</p><ul class="rows">${lagging}</ul><h2>Spaces</h2><ul class="rows">${boards || empty('None')}</ul><h2>Saved access <span class="pill gray">${saved.length}</span></h2><p class="meta">A space also limits which tools a grant can use.</p><div class="rows">${rows || '<p class="meta">None</p>'}</div>${signOutAll ? '<h2>Owner sessions</h2><form method="post"><button class="textbtn small" name="action" value="sign-out-all">Sign out all devices</button></form>' : ''}`
+        body: `<h1>Requests</h1><h2>Waiting to connect <span class="pill gray">${waiting.length}</span></h2><p class="meta">Check the code on the requesting device before you approve.</p><ul class="rows">${requests || empty('None pending')}</ul><p><a class="back" href="/admin">Refresh</a></p>${connection}${inviting}<h2>Reminder inbox</h2><ul class="rows">${reminders.map((r) => '<li>' + html(r) + '</li>').join('') || empty('No reminders')}</ul><h2>Needs your answer</h2>${phone}<ul class="rows">${gateRows}</ul><h2>Claimed work</h2><p class="meta">Stalest first. A claim also lapses by itself once its holder stops naming it for 12 hours. Release one to put it back in the queue.</p><div class="rows">${claimRows}</div><h2>Machines behind</h2><p class="meta">Each updates itself at its next bdh command.</p><ul class="rows">${lagging}</ul><h2>Spaces</h2><ul class="rows">${boards || empty('None')}</ul><h2>Saved access <span class="pill gray">${saved.length}</span></h2><p class="meta">A space also limits which tools a grant can use.</p><div class="rows">${rows || '<p class="meta">None</p>'}</div>${signOutAll ? '<h2>Owner sessions</h2><form method="post"><button class="textbtn small" name="action" value="sign-out-all">Sign out all devices</button></form>' : ''}`
       })
     );
   }

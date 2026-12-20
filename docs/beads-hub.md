@@ -405,7 +405,12 @@ to endpoints listed in `B9S_TRUSTED_DOLT_ENDPOINTS`, so set that to
 
 ## ChatGPT and Claude
 
-For a walkthrough from the chat side, see [Connect a chat app](chat.md).
+For workspace and chat setup, see
+[Connect a workspace](chat.md#connect-a-workspace). The owner page shows the MCP
+address when OAuth is enabled. Keep the connection scoped to the intended
+projects and tools. Each connection supports up to 256 active attribution
+sessions. Expired records are removed on the next session start. Revoking the
+grant removes its sessions immediately.
 
 Chat apps connect over MCP with OAuth on the installer listener. The owner
 approves each connection with a 12-character code. No GitHub login is needed.
@@ -436,8 +441,9 @@ Each connection:
 2. Keep the connection tab open and open the owner page
    `https://<host>:10000/admin`: **Tailscale**, on the owner's device with
    Tailscale on; **proxy**, in any browser, signed in with the owner key or a
-   passkey. Nothing alerts you to a pending connection, so open it yourself.
-   Match the 12-character code. Select only the tools needed in each space.
+   passkey. You can also follow the approval link on the connection screen from
+   an authorized device. Match the 12-character code. Select only the tools
+   needed in each space.
 3. Return to the connection tab, wait for consent and select **Allow**. The
    server assigns the actor and checks the grant on every call; the subject,
    client and audience must all match. ChatGPT caches the connector’s tool list

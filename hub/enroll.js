@@ -612,6 +612,7 @@ export function enrollment(
   // public CLI install; a proxy hub always serves it on 443.
   const invite = {
     text: agentInvite(host, parsed.private_ca === true),
+    connector: 'https://' + host + '/mcp',
     note:
       mode === 'tailscale'
         ? 'Agents off your tailnet can open the link only while port 443 serves the public CLI install (runbook: Optional public CLI installation).'
