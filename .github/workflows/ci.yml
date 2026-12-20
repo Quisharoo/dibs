@@ -121,9 +121,29 @@ jobs:
           cache-to: type=gha,mode=max,scope=compose-${{ matrix.arch }}
       - name: Compose quickstart survives container replacement
         run: scripts/contract/compose-quickstart.sh ${{ matrix.machine }}
+      # The slow-start test below sleeps 120s. What it proves (the health
+      # budget allows a slow first start) depends only on these files; the
+      # quickstart above covers hub code on every PR. main always runs it
+      # (hub-39zd9.4).
+      - name: Did the start budget change?
+        id: budget
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [ -z "$BASE" ]; then echo "changed=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          git fetch --quiet --depth=1 origin "$BASE"
+          if git diff --name-only "$BASE" HEAD -- compose.yaml Dockerfile .dockerignore \
+              hub/local.sh 'scripts/contract/compose-*' .github/workflows/ci.yml | grep -q .; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Start budget files unchanged; the slow-start test runs on main."
+          fi
       # hub-0fyi.21: a first start slower than the old health budget (about
       # 90s in CI) must pass the first `up --wait`, with no retry.
       - name: Compose first start survives slow initialization
+        if: steps.budget.outputs.changed == 'true'
         run: |
           set -euo pipefail
           docker compose down --volumes
