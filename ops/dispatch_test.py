@@ -821,6 +821,37 @@ class LogArchive(unittest.TestCase):
                         self.assertEqual(archived.read_bytes(), log.read_bytes())
                         self.assertEqual(archived.stat().st_mode & 0o777, 0o600)
 
+    def test_long_verified_report_goes_to_notes_and_close_reason_fits(self):
+        # hub-uxrvi: a 280-character reason was refused and the bead stayed open.
+        with (
+            patch.object(d, "log_ref", return_value="hel:/srv/logs/hub-43.log"),
+            patch.object(d, "changes", return_value=""),
+            patch.object(d, "board", return_value=[]),
+            patch.object(d, "call") as command,
+        ):
+            row = dict(task(), issue_type="bug")
+            d.finish(row, "org/app", Path("/tmp"), "a" * 40, dict(action="verified", summary="x" * 300))
+        notes, close = (c.args for c in command.call_args_list[-2:])
+        self.assertEqual(notes[:4], ("bdh", "update", row["id"], "--append-notes"))
+        self.assertIn("x" * 300, notes[4])
+        self.assertEqual(close[:3], ("bdh", "close", row["id"]))
+        reason = close[close.index("--reason") + 1]
+        self.assertLessEqual(len(reason), 255)
+        self.assertIn("hel:/srv/logs/hub-43.log", reason)
+
+    def test_task_not_reproduced_closes_with_evidence(self):
+        with (
+            patch.object(d, "log_ref", return_value="hel:/srv/logs/hub-43.log"),
+            patch.object(d, "changes", return_value=""),
+            patch.object(d, "board", return_value=[]),
+            patch.object(d, "call") as command,
+        ):
+            row = dict(task(), issue_type="task")
+            d.finish(row, "org/app", Path("/tmp"), "abc", dict(action="not_reproduced", summary="already on main"))
+        args = command.call_args.args
+        self.assertEqual(args[:3], ("bdh", "close", row["id"]))
+        self.assertIn("already on main", args[args.index("--reason") + 1])
+
     def test_note_names_archived_copy_or_falls_back_to_local(self):
         with tempfile.TemporaryDirectory() as temp:
             (Path(temp) / "hub-43.log").write_text("worker output\n")

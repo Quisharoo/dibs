@@ -8,6 +8,7 @@
 set -euo pipefail
 core_bin=$1 client_bin=$2 dolt_bin=$3
 here=$(cd "$(dirname "$0")" && pwd)
+bash "$here/offsite.sh" "$dolt_bin"
 source "$here/../../hub/local.sh"
 name=ct
 # Core refuses workspaces under macOS /private/var/folders.

@@ -18,6 +18,11 @@ what counts as the public interface.
   `/github` and runs a landing-only pass (`sync.py --pr-only`), so a green PR
   gets `codex-review` and auto-merge within a minute instead of at the next
   ten-minute run. The timer still runs as the safety net.
+- Connect Telegram from the owner page at `/admin/telegram`, with no SSH. Paste
+  a bot token, open the bot from the link and press Start: the link's one-time
+  code makes you the approver, so nobody who messaged the bot first can. The hub
+  writes `telegram.env`, puts `telegram` first in `channels.json` (keeping any
+  channel already in use) and sends a test message.
 
 - New local trials and newly approved work clients can run `dibs blocked` with
   the `blocked.list` read permission. Existing grants are unchanged.
