@@ -272,7 +272,17 @@ test('a failed resolution rejects after other answers land and alerts once per s
   assert.deepEqual(notices, []);
   await assert.rejects(sync(), AggregateError);
   await assert.rejects(sync(), AggregateError);
-  assert.deepEqual(notices, ['inbox g1: core unavailable']);
+  assert.equal(notices.length, 1);
+  assert.match(
+    notices[0],
+    /^Your answer to "a decision" is saved but not applied yet\./
+  );
+  assert.match(notices[0], /\(g1\)$/);
+  assert.doesNotMatch(
+    notices[0],
+    /core unavailable/,
+    'error text stays in the journal'
+  );
   broken = false;
   assert.deepEqual(await sync(), [0, 1]);
   assert.deepEqual(resolved, ['g2', 'g1']);
