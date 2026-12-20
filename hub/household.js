@@ -20,7 +20,7 @@ const schedule = {
   remind_at: timestamp
     .optional()
     .describe(
-      'Schedule a Dibs inbox reminder with UTC offset. Check list_items with inbox=true for delivery. No external push.'
+      'Schedule a Dibs inbox reminder with UTC offset. Check list_items with inbox=true for delivery. The hub may also alert its configured decision chat.'
     )
 };
 const item = z.object({
