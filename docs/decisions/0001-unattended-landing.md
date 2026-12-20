@@ -14,9 +14,12 @@ Status: Accepted 2026-12-14 (owner, hub-segw.7, onemore#3210, beads-hub#61)
 - For Dibs, enable “Require branches to be up to date before merging” on main's
   required checks before rolling out ops-sync. Apply it to all merge paths,
   including already armed PRs. GitHub blocks stale heads even if main advances
-  after arming. Ops-sync refuses to arm without strict protection and requests a
-  branch update for each ready owner PR behind main, including armed PRs. Verify
-  that a stale PR stays blocked until checks pass again on the updated head.
+  after arming. Ops-sync refuses to arm without strict protection and handles
+  one ready owner PR at a time, lowest PR number first. It updates that branch
+  if behind main and holds its turn while checks run, even when already armed.
+  Conflicts, requested changes and failed required checks on a current head let
+  the next PR proceed. Verify that a stale PR stays blocked until checks pass
+  again on the updated head.
 - A review carries over a rebase that leaves the PR's diff as reviewed. When the
   diff changes after a review, ops-sync requests another review once per head
   only for PRs authored by the configured owner (`auto_merge_author`). Other

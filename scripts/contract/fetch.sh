@@ -12,6 +12,12 @@
 set -euo pipefail
 usage='Usage: fetch.sh <out dir> [--prebuilt|--auto]'
 [[ $# -ge 1 && $# -le 2 && -n $1 ]] || { echo "$usage" >&2; exit 2; }
+if [[ $(uname -s) != Linux ]]; then
+  echo "Local trial: Linux or Docker only. On macOS, install Docker Desktop and follow docs/core-setup.md#try-docker-compose." >&2
+  exit 1
+fi
+# Let setup-local.sh check compatibility before starting npm.
+if [[ $# == 1 && $1 == --check-platform ]]; then exit 0; fi
 mode=${2:-}
 case $mode in '' | --prebuilt | --auto) ;; *) echo "$usage" >&2; exit 2 ;; esac
 repo=$(cd "$(dirname "$0")/../.." && pwd)

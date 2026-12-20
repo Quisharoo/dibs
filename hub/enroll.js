@@ -31,6 +31,7 @@ import {
 } from './http.js';
 import { html, layout, styleHash } from './page.js';
 import { passkeyScript, passkeyScriptHash, passkeys } from './passkey.js';
+import { telegramPairing } from './telegram-pairing.js';
 import { ACTOR, workReadTools, workTools } from './tools.js';
 
 /** @import { Express } from 'express' */
@@ -419,7 +420,10 @@ export function ownerKey(config, now, directory) {
   }
   /** @param {string|null|undefined} next */
   function destination(next) {
-    return next && /^\/(admin|admin\/passkey|approve\/[a-f0-9]{32})$/.test(next)
+    return next &&
+      /^\/(admin|admin\/passkey|admin\/telegram|approve\/[a-f0-9]{32})$/.test(
+        next
+      )
       ? next
       : '/admin';
   }
@@ -669,6 +673,7 @@ export function enrollment(
     (choice) => releaseClaim(directory, project, choice),
     inbox
   );
+  const telegram = telegramPairing({ directory, now });
   /** @param {string} from */
   function waitingFrom(from) {
     return [...pending.values()].filter((e) => network(e.source) === from)
@@ -867,164 +872,171 @@ export function enrollment(
         return handler(req, res, req.params.step);
       });
   }
-  privateApp.all(['/admin', '/approve/:id'], async (req, res) => {
-    if (signIn) {
-      // The owner key, not the transport, proves the owner here, so the
-      // proxy may reach the TCP listener. The Tailscale header is ignored.
-      ownerHeaders(res, req.path === '/admin' ? 'invite' : undefined);
-      if (!rightHost(req))
-        return res
-          .status(403)
-          .send('Wrong approval host. Open the original approval link.');
-      if (!signIn.signedIn(req)) {
-        if (req.method !== 'GET') return res.sendStatus(403);
-        return res.redirect(
-          303,
-          '/admin/login?next=' + encodeURIComponent(req.path)
-        );
+  privateApp.all(
+    ['/admin', '/admin/telegram', '/approve/:id'],
+    async (req, res) => {
+      if (signIn) {
+        // The owner key, not the transport, proves the owner here, so the
+        // proxy may reach the TCP listener. The Tailscale header is ignored.
+        ownerHeaders(res, req.path === '/admin' ? 'invite' : undefined);
+        if (!rightHost(req))
+          return res
+            .status(403)
+            .send('Wrong approval host. Open the original approval link.');
+        if (!signIn.signedIn(req)) {
+          if (req.method !== 'GET') return res.sendStatus(403);
+          return res.redirect(
+            303,
+            '/admin/login?next=' + encodeURIComponent(req.path)
+          );
+        }
+      } else {
+        // The TCP listener is still used for bearer-authorized automation.
+        if (!privateSockets.has(req.socket)) return res.sendStatus(403);
+        ownerHeaders(res, req.path === '/admin' ? 'invite' : undefined);
+        // Serve rewrites Host on Unix backends and sets the original authority
+        // itself. Only trust this header on the private socket checked above.
+        if (!rightHost(req))
+          return res
+            .status(403)
+            .send(
+              'Wrong approval host. Open the original private link on Tailscale.'
+            );
+        if (
+          req.get('tailscale-user-login') !==
+          /** @type {{owner:string}} */ (parsed).owner
+        )
+          return res
+            .status(403)
+            .send(
+              'Owner identity required. Open this link on the owner’s signed-in Tailscale device.'
+            );
       }
-    } else {
-      // The TCP listener is still used for bearer-authorized automation.
-      if (!privateSockets.has(req.socket)) return res.sendStatus(403);
-      ownerHeaders(res, req.path === '/admin' ? 'invite' : undefined);
-      // Serve rewrites Host on Unix backends and sets the original authority
-      // itself. Only trust this header on the private socket checked above.
-      if (!rightHost(req))
-        return res
-          .status(403)
-          .send(
-            'Wrong approval host. Open the original private link on Tailscale.'
-          );
+      if (req.path === '/admin' || req.path === '/admin/telegram') {
+        if (
+          req.method !== 'GET' &&
+          (req.method !== 'POST' || req.get('origin') !== origin)
+        )
+          return res.sendStatus(403);
+        if (req.path === '/admin/telegram')
+          return telegram.handle(req, res, Boolean(signIn));
+        return admin.handle(req, res, signIn?.signOutAll, invite);
+      }
+      const id = req.params.id;
+      const entry = pending.get(id);
+      const nav = { passkeys: Boolean(signIn) };
       if (
-        req.get('tailscale-user-login') !==
-        /** @type {{owner:string}} */ (parsed).owner
+        !entry ||
+        entry.approved ||
+        entry.failure ||
+        entry.busy ||
+        entry.expires <= now()
       )
         return res
-          .status(403)
+          .status(410)
+          .type('html')
           .send(
-            'Owner identity required. Open this link on the owner’s signed-in Tailscale device.'
+            stoppedPage({
+              heading: 'This link has ended',
+              text: 'It expired, was used, or a newer request replaced it. Run the install again on the machine: it prints a fresh link and code.',
+              nav
+            })
           );
-    }
-    if (req.path === '/admin') {
-      if (
-        req.method !== 'GET' &&
-        (req.method !== 'POST' || req.get('origin') !== origin)
-      )
-        return res.sendStatus(403);
-      return admin.handle(req, res, signIn?.signOutAll, invite);
-    }
-    const id = req.params.id;
-    const entry = pending.get(id);
-    const nav = { passkeys: Boolean(signIn) };
-    if (
-      !entry ||
-      entry.approved ||
-      entry.failure ||
-      entry.busy ||
-      entry.expires <= now()
-    )
-      return res
-        .status(410)
-        .type('html')
-        .send(
-          stoppedPage({
-            heading: 'This link has ended',
-            text: 'It expired, was used, or a newer request replaced it. Run the install again on the machine: it prints a fresh link and code.',
-            nav
+      const { actor, digest } = entry;
+      const cli = entry.kind === 'machine' || entry.kind === 'cloud';
+      const unified = entry.space === 'work';
+      const choices =
+        entry.space && !unified
+          ? { [entry.space]: spaces[entry.space] }
+          : cli
+            ? { work: cliTools }
+            : spaces;
+      const read = (/** @type {string} */ tool) =>
+        cli
+          ? cliReadTools.includes(tool)
+          : workReadTools.includes(tool) || householdReadTools.includes(tool);
+      if (req.method === 'GET')
+        return res.type('html').send(
+          approvePage({
+            id,
+            entry,
+            choices,
+            checked: cli || (!unified && Boolean(entry.space)),
+            cli,
+            read,
+            nav,
+            others: waitingFrom(network(entry.source)) - 1
           })
         );
-    const { actor, digest } = entry;
-    const cli = entry.kind === 'machine' || entry.kind === 'cloud';
-    const unified = entry.space === 'work';
-    const choices =
-      entry.space && !unified
-        ? { [entry.space]: spaces[entry.space] }
-        : cli
-          ? { work: cliTools }
-          : spaces;
-    const read = (/** @type {string} */ tool) =>
-      cli
-        ? cliReadTools.includes(tool)
-        : workReadTools.includes(tool) || householdReadTools.includes(tool);
-    if (req.method === 'GET')
-      return res.type('html').send(
-        approvePage({
-          id,
-          entry,
-          choices,
-          checked: cli || (!unified && Boolean(entry.space)),
-          cli,
-          read,
-          nav,
-          others: waitingFrom(network(entry.source)) - 1
-        })
+      if (req.method !== 'POST' || req.get('origin') !== origin)
+        return res
+          .status(403)
+          .send(
+            'Invalid form origin or method. Reopen the original link and submit in the same browser.'
+          );
+      const form = new URLSearchParams(res.locals.raw_body.toString('utf8'));
+      const grants = Object.fromEntries(
+        Object.entries(choices).map(([name, tools]) => [
+          name,
+          tools.filter((tool) => form.getAll(name).includes(tool))
+        ])
       );
-    if (req.method !== 'POST' || req.get('origin') !== origin)
-      return res
-        .status(403)
-        .send(
-          'Invalid form origin or method. Reopen the original link and submit in the same browser.'
+      if (!Object.values(grants).some((tools) => tools.length))
+        return res
+          .status(400)
+          .type('html')
+          .send(
+            stoppedPage({
+              heading: 'Nothing selected',
+              text: 'Select at least one tool.',
+              back: '/approve/' + id,
+              nav
+            })
+          );
+      if (entry.space) {
+        entry.approved = unified
+          ? Object.entries(grants).flatMap(([name, tools]) =>
+              tools.map((t) => name + '/' + t)
+            )
+          : grants[entry.space];
+        return res
+          .type('html')
+          .send(approvedPage({ entry, grants, read, nav }));
+      }
+      entry.busy = true;
+      try {
+        await promisify(execFile)(
+          'bash',
+          [
+            new URL('register.sh', import.meta.url).pathname,
+            directory,
+            actor,
+            digest,
+            JSON.stringify({
+              kind: entry.kind,
+              tools: cli ? grants.work : [],
+              grants: cli ? {} : grants
+            })
+          ],
+          { timeout: 10000 }
         );
-    const form = new URLSearchParams(res.locals.raw_body.toString('utf8'));
-    const grants = Object.fromEntries(
-      Object.entries(choices).map(([name, tools]) => [
-        name,
-        tools.filter((tool) => form.getAll(name).includes(tool))
-      ])
-    );
-    if (!Object.values(grants).some((tools) => tools.length))
-      return res
-        .status(400)
-        .type('html')
-        .send(
-          stoppedPage({
-            heading: 'Nothing selected',
-            text: 'Select at least one tool.',
-            back: '/approve/' + id,
-            nav
-          })
-        );
-    if (entry.space) {
-      entry.approved = unified
-        ? Object.entries(grants).flatMap(([name, tools]) =>
-            tools.map((t) => name + '/' + t)
-          )
-        : grants[entry.space];
+      } catch (error) {
+        const duplicate =
+          error instanceof Error && error.message.includes('duplicate client');
+        entry.busy = false;
+        entry.failure = duplicate
+          ? 'Name or key already registered. Rerun with a unique BEADS_CLIENT_NAME. Existing access is unchanged.'
+          : 'Could not save approval. Ask the operator to check the registry and retry installation.';
+        return res
+          .status(duplicate ? 409 : 503)
+          .type('html')
+          .send(
+            stoppedPage({ heading: 'Not approved', text: entry.failure, nav })
+          );
+      }
+      pending.delete(id);
       return res.type('html').send(approvedPage({ entry, grants, read, nav }));
     }
-    entry.busy = true;
-    try {
-      await promisify(execFile)(
-        'bash',
-        [
-          new URL('register.sh', import.meta.url).pathname,
-          directory,
-          actor,
-          digest,
-          JSON.stringify({
-            kind: entry.kind,
-            tools: cli ? grants.work : [],
-            grants: cli ? {} : grants
-          })
-        ],
-        { timeout: 10000 }
-      );
-    } catch (error) {
-      const duplicate =
-        error instanceof Error && error.message.includes('duplicate client');
-      entry.busy = false;
-      entry.failure = duplicate
-        ? 'Name or key already registered. Rerun with a unique BEADS_CLIENT_NAME. Existing access is unchanged.'
-        : 'Could not save approval. Ask the operator to check the registry and retry installation.';
-      return res
-        .status(duplicate ? 409 : 503)
-        .type('html')
-        .send(
-          stoppedPage({ heading: 'Not approved', text: entry.failure, nav })
-        );
-    }
-    pending.delete(id);
-    return res.type('html').send(approvedPage({ entry, grants, read, nav }));
-  });
+  );
   return Object.assign(app, { approval, admin });
 }

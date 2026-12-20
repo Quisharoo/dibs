@@ -48,7 +48,7 @@ Pick one way in:
 
 | You want to                         | Path                                                             | You need                                                                                                    |
 | ----------------------------------- | ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| **Try it on one machine**           | [Local trial](docs/core-setup.md#try-it-on-one-machine), minutes | Docker, or a Linux computer with Node.js. No invitation, domain or public server.                           |
+| **Try it on one machine**           | [Local trial](docs/core-setup.md#try-it-on-one-machine), minutes | macOS requires Docker. On Linux, use Docker or Node.js. No invitation, domain or public server.             |
 | **Join someone's hub**              | [Quickstart](docs/quickstart.md), about five minutes             | A join link from the hub's owner.                                                                           |
 | **Share a hub with other machines** | [Core setup](docs/core-setup.md#what-you-need), a few hours      | An always-on Linux computer, Tailscale or a domain with a reverse proxy, and you approve each machine once. |
 

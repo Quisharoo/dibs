@@ -83,6 +83,28 @@ them as `spaces=garden:yes,shop:no`. Run any native command in a space with
 owner to run `hub/grant-space.sh <machine> <space>` on the hub. `health`,
 `conventions`, `setup` and updates are for the work queue only.
 
+### Import open GitHub issues
+
+From a Dibs checkout on a paired machine, use Node.js 22.16+ and a signed-in
+GitHub CLI with `gh api --paginate --slurp` support. Check that everyone with
+access to the destination may read the issue text. Replace `example/project` and
+`garden` with your repository and a space marked `yes` by `dibs health`.
+
+```bash
+node scripts/import-github.js example/project garden
+```
+
+Omit the space to import into the main work queue with a `repo:project` label.
+The command reads all open issues, skips pull requests and creates one task per
+issue. It copies the title and body, appends the GitHub link and stores that
+link as the external reference. Labels get a `github:` prefix to keep them
+separate from automation labels. Special characters are URL-encoded, so
+`needs review` becomes `github:needs%20review`.
+
+Run one import at a time. Rerun after an interruption or to pick up new issues.
+Existing references in the destination, including closed tasks, are skipped.
+Later edits and closures do not sync in either direction.
+
 ### Diagnose an installation
 
 Run `dibs doctor` (or `bdh doctor`) without `--space`. It skips automatic
