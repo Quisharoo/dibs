@@ -651,6 +651,44 @@ class AutoMerge(unittest.TestCase):
             sync.auto_merge("o/r", True)
         self.assertEqual(armed, [7])
 
+    @patch.object(sync, "HUB_REPOSITORY", "o/r")
+    def test_strict_queue_spends_one_ci_cycle_per_armed_pr(self):
+        queue = [pr(number=n, baseRefName="main", mergeStateStatus="BEHIND",
+                    autoMergeRequest={"mergeMethod": "SQUASH"}, headRefOid=f"head-{n}")
+                 for n in range(10, 4, -1)]
+
+        def tick():
+            _, writes, armed, arm = self.gh(list(queue), strict=True)
+            with arm:
+                sync.auto_merge("o/r", True)
+            self.assertEqual(armed, [])
+            return writes
+
+        for n in range(5, 11):
+            self.assertEqual(tick(), [{"expected_head_sha": f"head-{n}"}])
+            oldest = queue[-1]
+            oldest.update(headRefOid=f"updated-{n}", mergeStateStatus="BLOCKED",
+                          statusCheckRollup=[check("validation", None, "IN_PROGRESS")])
+            self.assertEqual(tick(), [])
+            oldest.update(mergeStateStatus="CLEAN", statusCheckRollup=[check("validation", "SUCCESS")])
+            self.assertEqual(tick(), [])
+            queue.pop()  # GitHub merges the green head, leaving the rest behind.
+
+    @patch.object(sync, "HUB_REPOSITORY", "o/r")
+    def test_hub_turn_skips_prs_needing_intervention(self):
+        stale = pr(baseRefName="main", mergeStateStatus="BEHIND", headRefOid="next",
+                   autoMergeRequest={"mergeMethod": "SQUASH"})
+        prs = [dict(stale, number=1, headRefOid="dirty", mergeStateStatus="DIRTY"),
+               dict(stale, number=2, headRefOid="review", reviewDecision="CHANGES_REQUESTED"),
+               dict(stale, number=3, mergeStateStatus="BLOCKED",
+                    statusCheckRollup=[check("validation", "FAILURE")]),
+               dict(stale, number=4, headRefOid="other", baseRefName="other"), stale]
+        _, writes, armed, arm = self.gh(prs, strict=True)
+        with arm:
+            sync.auto_merge("o/r", True)
+        self.assertEqual(writes, [{"expected_head_sha": "next"}])
+        self.assertEqual(armed, [])
+
     def test_only_the_owner_account_is_listed(self):
         seen, writes, armed, arm = self.gh([])
         with arm:
