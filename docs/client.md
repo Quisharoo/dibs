@@ -39,7 +39,10 @@ Website field to disable discovery. This does not revoke clients.
 Discovery cannot open a firewall or supply a private CA. The hub must be
 reachable, and private CA users still need the trusted file and pin below. If
 discovery fails, independent work can continue. For manual pairing, use the
-guide below. A release mismatch needs a refreshed hook from your hub.
+guide below. An exact-pin hook needs a refresh when the installer changes. On a
+signing-enabled hub, the same hook accepts fresh proofs for different client
+releases. If verification fails, check the deployed release and repository hook
+with the operator before retrying.
 
 ## Manual connection
 

@@ -3,22 +3,28 @@
 // scripts/dev.sh, whose default policy requires acceptance criteria and a
 // project label. Fails when a documented command is refused or does not do what
 // the doc says, so a doc can't tell agents to run what the hub refuses.
+// `dibs` is the wrapper scripts/install-wrapper.sh installs, reaching the hub
+// over a temporary loopback HTTPS listener with the installed client's routes,
+// so `dibs conventions` and `dibs health` run as an agent's would (hub-2h3aa).
 //
 // Usage: node scripts/contract/docs.js <core bd> <client bd> <dolt>
 // Linux or macOS. Needs node, git, jq, openssl, python3 and free loopback
 // ports 28160-28162.
-import { spawn, spawnSync } from 'node:child_process';
-import {
-  chmodSync,
-  mkdirSync,
-  mkdtempSync,
-  rmSync,
-  writeFileSync
-} from 'node:fs';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:https';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
+import { mountCli } from '../../hub/cli.js';
+import {
+  clientRelease,
+  conventionsRoute,
+  identityRoute
+} from '../../hub/enroll.js';
+import { LOOPBACK, createGatewayApp } from '../../hub/http.js';
 import { repoDocBlocks } from '../doc-commands.js';
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -30,16 +36,9 @@ if (!core || !client || !dolt) {
   process.exit(2);
 }
 
-// The installed dibs wrapper serves these itself over HTTPS; the loopback
-// hub's client has no wrapper, so they cannot run here. Named, never silent.
-const WRAPPER_ONLY = new Set([
-  'conventions',
-  'health',
-  'setup',
-  'doctor',
-  'self-update',
-  'self-check'
-]);
+// These install, pair or replace the wrapper itself, which a throwaway
+// install cannot exercise. Named, never silent.
+const WRAPPER_ONLY = new Set(['setup', 'doctor', 'self-update', 'self-check']);
 const VALUES = {
   '<repo>': 'doctest',
   '<outcome>': 'doc test',
@@ -49,12 +48,16 @@ const VALUES = {
 const blocks = await repoDocBlocks(repo);
 // Core refuses workspaces under macOS /private/var/folders.
 const work = mkdtempSync(join(homedir(), 'beads-doc-test.'));
-const bin = join(work, 'path');
+const port = 28160;
+// Where scripts/install-wrapper.sh puts `dibs` for HOME=work.
+const bin = join(work, 'bin');
+/** @type {import('node:https').Server | undefined} */
+let https;
 const dev = spawn('bash', [join(repo, 'scripts', 'dev.sh')], {
   env: {
     ...process.env,
     BEADS_DEV_DIR: work,
-    BEADS_DEV_PORT: '28160',
+    BEADS_DEV_PORT: String(port),
     BEADS_DEV_CORE: core,
     BEADS_DEV_CLIENT: client,
     BEADS_DEV_DOLT: dolt
@@ -68,13 +71,7 @@ const exited = new Promise((resolve) => dev.on('exit', resolve));
 let failures = 0;
 try {
   await ready();
-  // `dibs` is the dev hub's client, as a fresh install names it.
-  mkdirSync(bin);
-  writeFileSync(
-    join(bin, 'dibs'),
-    `#!/usr/bin/env bash\nexec ${JSON.stringify(join(work, 'bdh'))} "$@"\n`
-  );
-  chmodSync(join(bin, 'dibs'), 0o700);
+  https = await installWrapper();
   /** @type {string | undefined} */
   let id;
   let file = '';
@@ -129,10 +126,14 @@ try {
         );
         continue;
       }
-      const run = spawnSync('bash', ['-c', command], {
+      const run = await bash(['-c', command], {
         cwd: work,
-        encoding: 'utf8',
-        env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }
+        env: {
+          ...process.env,
+          HOME: work,
+          BEADS_HUB_NO_AUTO_UPDATE: '1',
+          PATH: `${bin}:${process.env.PATH}`
+        }
       });
       const out = `${run.stdout}${run.stderr}`;
       if (run.status !== 0) {
@@ -150,6 +151,7 @@ try {
   console.error(devOut.split('\n').slice(-15).join('\n'));
   failures++;
 } finally {
+  https?.close();
   dev.kill('SIGTERM');
   await exited;
   for (let n = 0; n < 5; n++) {
@@ -177,6 +179,111 @@ async function ready() {
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
   throw new Error('dev.sh never reported the hub ready');
+}
+
+/**
+ * Serve the installed client's routes (identity, conventions, the CLI gateway)
+ * over loopback HTTPS for the dev core, and install the dibs wrapper against
+ * it in the throwaway home, as scripts/install.sh would.
+ */
+async function installWrapper() {
+  const config = join(work, 'config');
+  const { project_id: project } = JSON.parse(
+    readFileSync(join(work, 'workspace/.beads/metadata.json'), 'utf8')
+  );
+  const app = createGatewayApp();
+  app.locals.coreVersion = execFileSync(core, ['--version'], {
+    encoding: 'utf8'
+  })
+    .trim()
+    .split(/\s+/)[2];
+  identityRoute(app, config, project);
+  conventionsRoute(app, config);
+  mountCli(app, config, project, fetch, `http://${LOOPBACK}:${port + 1}`);
+  const cert = join(work, 'docs.pem');
+  const key = join(work, 'docs.key');
+  execFileSync(
+    'openssl',
+    [
+      'req',
+      '-x509',
+      '-newkey',
+      'ec',
+      '-pkeyopt',
+      'ec_paramgen_curve:P-256',
+      '-nodes',
+      '-keyout',
+      key,
+      '-out',
+      cert,
+      '-days',
+      '1',
+      '-subj',
+      '/CN=localhost',
+      '-addext',
+      `subjectAltName=IP:${LOOPBACK}`
+    ],
+    { stdio: 'ignore' }
+  );
+  const server = createServer(
+    { cert: readFileSync(cert), key: readFileSync(key) },
+    app
+  );
+  server.listen(0, LOOPBACK);
+  await once(server, 'listening');
+  const address = server.address();
+  if (!address || typeof address !== 'object')
+    throw new Error('the HTTPS listener has no address');
+  const scripts = join(repo, 'scripts');
+  writeFileSync(
+    join(work, 'install-wrapper.sh'),
+    readFileSync(join(scripts, 'install-wrapper.sh'), 'utf8').replace(
+      'CLIENT_RELEASE_PLACEHOLDER',
+      await clientRelease()
+    )
+  );
+  const install = await bash(
+    [
+      join(scripts, 'contract', 'docs.sh'),
+      scripts,
+      project,
+      `${LOOPBACK}:${address.port}`
+    ],
+    {
+      env: {
+        ...process.env,
+        HOME: work,
+        BEADS_DEV_CLIENT: client,
+        BEADS_HUB_NO_AUTO_UPDATE: '1'
+      }
+    }
+  );
+  if (install.status !== 0) {
+    server.close();
+    throw new Error(
+      `installing the dibs wrapper failed:\n${install.stdout}${install.stderr}`
+    );
+  }
+  return server;
+}
+
+/**
+ * Run bash without blocking the event loop, which serves the wrapper's HTTPS.
+ *
+ * @param {string[]} args
+ * @param {{ cwd?: string, env: NodeJS.ProcessEnv }} options
+ */
+async function bash(args, options) {
+  const child = spawn('bash', args, {
+    ...options,
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+  let stdout = '';
+  let stderr = '';
+  child.stdout.on('data', (chunk) => (stdout += chunk));
+  child.stderr.on('data', (chunk) => (stderr += chunk));
+  const [status] = await once(child, 'close');
+  return { status, stdout, stderr };
 }
 
 /** @param {string[]} args */
@@ -228,6 +335,16 @@ function check(command, stdout, id) {
       };
     return { id: created };
   }
+  if (verb === 'conventions' && !stdout.includes('## Needing the owner'))
+    return { error: 'dibs conventions did not serve the gate syntax' };
+  if (
+    verb === 'health' &&
+    !/^connected=true .*\bread=ok .*\bwrapper=current\b/m.test(stdout)
+  )
+    return {
+      error:
+        'dibs health should report connected=true, read=ok and wrapper=current'
+    };
   if (!id) return {};
   const issue = show(id);
   if (
