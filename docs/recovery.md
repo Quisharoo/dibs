@@ -71,13 +71,13 @@ Use a trusted device and the host console. Config files below live in
 `~/.config/beads-hub`. Pause enrollment during edits, preserve evidence, and
 replace files atomically with mode 0600. Keep core and Dolt private.
 
-- **Lost owner key.** The hub stores only a digest. From the host, follow
-  [Without Tailscale](beads-hub.md#without-tailscale) step 2 to generate and
-  save a replacement. Change only `owner_key_sha256` in `enroll.json`. Restart
-  `beads-hub-automation.service` with `systemctl --user restart` to reload it
-  and invalidate sessions. Sign in with the new key and review passkeys,
-  machines and saved grants. Without host access, recover the host through your
-  provider first.
+- **Lost owner key, or a planned rotation.** The hub stores only a digest. From
+  the host, generate and save a replacement as in
+  [core setup, step 4](core-setup.md#steps) (**Proxy**). Change only
+  `owner_key_sha256` in `enroll.json`. Restart `beads-hub-automation.service`
+  with `systemctl --user restart` to reload it and invalidate sessions. Sign in
+  with the new key and review passkeys, machines and saved grants. Without host
+  access, recover the host through your provider first.
 - **Stolen laptop.** Disable the device in Tailscale if applicable. Remove its
   entire `cli.json` entry, revoke its saved grants and remove its passkeys at
   `/admin/passkey` using an owner-key login. Restart the automation service to

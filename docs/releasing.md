@@ -22,16 +22,7 @@ it.
 
 The hub deploys itself from `main`, and `deploy.sh deploy` accepts only the
 current `origin/main`, so a release tags a commit that hubs already ran. To go
-back to a release, roll back to its commit (see [the runbook](beads-hub.md) on
-migrations first):
-
-```bash
-cd ~/code/beads-hub && git switch main && git fetch origin main --tags
-bash ~/services/beads-hub/current/hub/deploy.sh rollback "$(git rev-parse 'v0.1.0^{commit}')"
-```
-
-Add `--enable-public` if the hub serves the public listener; without it the
-rollback stops it.
+back to a release, [roll back](beads-hub.md#roll-back) to its commit.
 
 ## Cutting a release
 

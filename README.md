@@ -49,10 +49,9 @@ Pick one way in:
 | You want to                         | Path                                                             | You need                                                                                                    |
 | ----------------------------------- | ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | **Try it on one machine**           | [Local trial](docs/core-setup.md#try-it-on-one-machine), minutes | macOS requires Docker. On Linux, use Docker or Node.js. No invitation, domain or public server.             |
-| **Join someone's hub**              | [Quickstart](docs/quickstart.md), about five minutes             | A join link from the hub's owner.                                                                           |
+| **Join someone's hub**              | [Quickstart](docs/quickstart.md), about five minutes             | A join link from the hub's owner. Without one, ask them to press **Copy invite for an agent**.              |
+| **Use a chat assistant**            | [Connect a chat app](docs/chat.md), once per app                 | An app with custom MCP connectors and the address the hub's owner gives you.                                |
 | **Share a hub with other machines** | [Core setup](docs/core-setup.md#what-you-need), a few hours      | An always-on Linux computer, Tailscale or a domain with a reverse proxy, and you approve each machine once. |
-
-The local trial is one client on one machine: no owner page, no invites and no way to add another machine. Several agents on that machine can still compete for tasks ([two-agent demo](docs/core-setup.md#two-agents-on-one-trial-hub)). Its tasks stay in the trial; a shared hub starts empty.
 
 ## Details
 
@@ -79,15 +78,7 @@ Dibs is less useful if you work with a single agent, or want a to-do app with a 
 
 ## Get started
 
-**You want to look before committing:** run the [local trial](docs/core-setup.md#try-it-on-one-machine). It needs no invitation, domain or public server, and it is single-client: one machine, no owner page and no invites.
-
-**You have a join link or an invite** from the owner: follow the [quickstart](docs/quickstart.md). With neither, ask the owner to press **Copy invite for an agent** on their owner page; don't guess the link. If the owner also gave you a CA file and its SHA-256, the hub uses a private CA; the quickstart covers that. It's a set of prompts you paste into your agent. Each one asks before it changes anything, and the page says how to undo every step. About five minutes.
-
-**You use a chat assistant with custom connectors:** follow [connect a chat app](docs/chat.md): add **Dibs** once in each compatible app with the address the hub's owner gives you, then approve it.
-
-**You want your own hub:** start with [core setup](docs/core-setup.md), the minimum path to a hub and one client. The [runbook](docs/beads-hub.md) covers the rest. Then open your owner page (`https://<hub>:10000/admin`), press **Copy invite for an agent** and paste the invite to the agent. It holds your hub's real `/join` link and no credentials.
-
-Existing installs can run `bdh self-update` to get `dibs`. The `bdh` command keeps working.
+Pick a row in the table under [How it works](#how-it-works). Running your own hub: [core setup](docs/core-setup.md) is the minimum path to a hub and one client, and the [runbook](docs/beads-hub.md) covers the rest. Existing installs can run `bdh self-update` to get `dibs`. The `bdh` command keeps working.
 
 ---
 
@@ -101,9 +92,9 @@ Node.js 22.16 or newer.
 npm run setup && npm run all
 ```
 
-### Run a local hub
+### Dev hub for contributors
 
-`npm run dev` starts Dolt, the core and the gateway on loopback, with no systemd or Tailscale. It needs Dolt and the Beads 1.4.0 client (`bd-hub`, from the installer) on `PATH`, or `BEADS_DEV_DOLT`, `BEADS_DEV_CLIENT` and `BEADS_DEV_CORE` pointing at them. Data lives in `.dev/` (git-ignored, separate from the contract tests), so a restart keeps your tasks. Ctrl-C stops every server and frees ports 28140-28142 (`BEADS_DEV_PORT` moves them).
+For changing Dibs itself. To try Dibs instead, use the [local trial](docs/core-setup.md#try-it-on-one-machine), which runs pinned release binaries. `npm run dev` starts Dolt, the core and the gateway on loopback, with no systemd or Tailscale. It needs Dolt and the Beads 1.4.0 client (`bd-hub`, from the installer) on `PATH`, or `BEADS_DEV_DOLT`, `BEADS_DEV_CLIENT` and `BEADS_DEV_CORE` pointing at them. Data lives in `.dev/` (git-ignored, separate from the contract tests), so a restart keeps your tasks. Ctrl-C stops every server and frees ports 28140-28142 (`BEADS_DEV_PORT` moves them).
 
 In a second shell, `.dev/bdh` is the hub client wired to it:
 

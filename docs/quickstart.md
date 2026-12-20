@@ -23,23 +23,11 @@ says how to reverse every step.
 - A join link from the hub's owner, in the form `https://<hub>/join`. The owner
   copies it with **Copy invite for an agent** on their owner page.
 - Only for a hub on a private CA: the CA file and its SHA-256, from the owner
-  through a channel you already trust. Without them the link fails with a
-  certificate error (curl exit 60).
-- A Mac or Linux shell with curl, Python 3, Node.js, tar and sha256sum (or
-  shasum) for the installer. In a chat app, use the
-  [connector](beads-hub.md#chatgpt-and-claude) if the hub is publicly reachable.
-  For a one-off cloud shell with current hooks, prefer `--pair-session`. Allow
-  HTTPS to that host, github.com and release-assets.githubusercontent.com. The
-  shell needs a public hub address or a reachable `BEADS_HUB_PROXY`. Ask the
-  owner to disconnect the temporary machine when finished.
-- curl, Python 3, Node.js and tar. The installer names anything missing and how
-  to install it.
-
-**What the install does:** it writes only to your home directory
-(`~/.local/bin`, `~/.local/share/beads-hub`, `~/.config/beads-hub`), needs no
-admin password and turns off Beads' anonymous usage metrics. Your machine
-generates its own key; nobody will ever need to send you one. Nothing connects
-until the owner approves, and an interrupted install resumes where it stopped.
+  through a channel you already trust.
+- A Mac or Linux shell. What the installer needs and writes:
+  [manual connection](client.md#manual-connection). In a chat app, use
+  [the connector](chat.md) instead. For a one-off cloud shell, see
+  [disposable homes](client.md#let-your-agent-bring-you-the-approval-link).
 
 ## 1. Connect
 
@@ -124,16 +112,8 @@ Run `dibs health` and summarise the result.
 
 ## Undo
 
-- **A project's setup:** `dibs setup` only adds files to the project folder.
-  Before you commit, discard them with git; after, revert that commit.
-- **The connection:** ask the owner to disconnect the machine. The hub stops
-  accepting its key at once.
-- **The install:** delete the installed `dibs` symlink, `bdh`, `bd-hub` and the
-  `beads-*` helpers from `~/.local/bin`, then the `~/.local/share/beads-hub` and
-  `~/.config/beads-hub` folders. Unless you passed `--setup-path`, the installer
-  doesn't edit your shell settings. It also turns off bd's usage metrics.
-
-Or paste:
+What each step changes and how to reverse it: [undo](client.md#undo). To remove
+the install, paste:
 
 ```text
 Remove Dibs from this machine: delete the installed dibs symlink, bdh, bd-hub and the beads-* helpers
@@ -143,24 +123,11 @@ folders. List what you will delete and wait for my OK first.
 
 ## Troubleshooting
 
-| What you see                                                 | Fix                                                                                                                           |
-| ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
-| Exit code 75, or `status=pending`                            | Waiting for approval. Send the owner the approval line, then rerun the install block.                                         |
-| `dibs: command not found`                                    | Run `export PATH="$HOME/.local/bin:$PATH"`. The installer prints the line that makes it permanent.                            |
-| The approval link stopped working                            | Links last ten minutes. Run the install block again for a fresh one.                                                          |
-| `Too many pending requests from this network`                | Only three machines per network wait at once. Get the waiting ones approved, or ask the owner to raise `pending_per_network`. |
-| The owner's page says `Name or key already registered`       | Set a unique name first, for example `export BEADS_CLIENT_NAME=my-laptop`, and rerun.                                         |
-| The installer refuses to send a saved credential             | A safeguard against sending your key to the wrong hub. Confirm the address with the owner.                                    |
-| A proxy error or `403` while downloading                     | Your network is blocking a required site. Allow the hub's address, `github.com` and `release-assets.githubusercontent.com`.   |
-| A new task or gate is refused                                | The refusal names the hub rule and the fix: acceptance, a project label, or a structured gate. `dibs conventions` lists them. |
-| `dibs health` shows `wrapper=stale`                          | Run the update command it prints. Clients also update themselves hourly.                                                      |
-| `dibs health` shows a space marked `no`, such as `garden:no` | Ask the owner for access to that space.                                                                                       |
-| curl exit 60 or a certificate error                          | The hub uses a private CA. Get the CA file and its SHA-256 from the owner and use the private-CA line in step 1.              |
-| Something else                                               | Have your agent run `dibs self-check --verbose` and send the owner its findings.                                              |
+See [troubleshooting](client.md#troubleshooting) in the client guide.
 
 ## Next steps
 
-- [Client guide](client.md): private network installs, cloud containers, spaces
-  and installer checksums.
+- [Client guide](client.md): the reference for private network installs, cloud
+  containers, spaces, installer checksums, undo and troubleshooting.
 - [Runbook](beads-hub.md), for owners: running the hub, approvals, backups and
   revoking access.
