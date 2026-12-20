@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { channelContract } from './inbox-contract.js';
 import {
   listenOnce,
+  renderTelegram,
   telegramChannel,
   telegramConfig
 } from './inbox-telegram.js';
@@ -402,4 +403,26 @@ test('the listener resumes the old offset and preserves multiple batches until s
     (await stat(join(stateDir, 'updates.json'))).mode & 0o777,
     0o600
   );
+});
+
+test('a gate message links the owner page when the hub has a public address', () => {
+  /** @type {import('./inbox.js').Ask} */
+  const ask = /** @type {any} */ ({
+    kind: 'task',
+    what: 'Release a stale claim',
+    when_where: 'Owner page, about 1 minute',
+    steps: ['Open the owner page.'],
+    done_when: 'Released.',
+    details: ['Waiting work: `hub-1`']
+  });
+  const linked = renderTelegram('hub-g', ask, '', 'https://hub.example.test');
+  assert.match(
+    linked.text,
+    /\nOwner page: https:\/\/hub\.example\.test\/admin\n/
+  );
+  for (const origin of ['', 'http://hub.example.test', 'https://a/b c'])
+    assert.doesNotMatch(
+      renderTelegram('hub-g', ask, '', origin).text,
+      /Owner page: /
+    );
 });

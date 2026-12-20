@@ -19,8 +19,13 @@ const headline = line.max(120).superRefine((s, ctx) => {
       message: `Use one plain sentence. Put links and bead IDs in details (found ${hit}).`
     });
 });
-const steps = z.array(line).min(1);
-const details = z.array(line).optional();
+// The owner reads gates on a phone, where only a full URL opens.
+const linked = line.refine(
+  (s) => !/(^|[\s(])#\d+\b/.test(s),
+  'Give the full pull request or issue URL, not a bare #number.'
+);
+const steps = z.array(linked).min(1);
+const details = z.array(linked).optional();
 const option = z.strictObject({
   label: line,
   outcome: line,

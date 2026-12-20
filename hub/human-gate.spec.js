@@ -373,3 +373,26 @@ test('the human_gate setting turns the format off or replaces it', async (t) => 
     await assert.rejects(loadPolicy(file));
   }
 });
+
+test('a gate step or detail needs a full URL, not a bare #number', () => {
+  const base = /** @type {any} */ (EXAMPLES[1]);
+  for (const field of ['steps', 'details']) {
+    const bare = { ...base, [field]: ['Release it: work merged in #401.'] };
+    assert.match(
+      parseGate(JSON.stringify(bare)).error ?? '',
+      /full pull request or issue URL/
+    );
+    const full = {
+      ...base,
+      [field]: [
+        'Release it: work merged in https://github.com/org/repo/pull/401.'
+      ]
+    };
+    assert.equal(parseGate(JSON.stringify(full)).error, undefined);
+  }
+  const prose = { ...base, steps: ['Pick option #1 in the list.'] };
+  assert.match(
+    parseGate(JSON.stringify(prose)).error ?? '',
+    /full pull request/
+  );
+});
