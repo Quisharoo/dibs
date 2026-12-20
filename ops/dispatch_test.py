@@ -510,9 +510,14 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
                       "Tell the worker about a merged PR that names the bead, so it verifies instead of redoing it (hub-dvwqs).")
 
     def test_reject_unsafe_targets(self):
-        for name in ("..", "../app", "a/b", "--help", ""):
+        for name in (".", "..", "../app", "a/b", "--help", "-x", "a:b", "a" * 101, ""):
             with self.assertRaises(ValueError):
                 d.repository(dict(task(), labels=["repo:" + name]), "org/app")
+
+    def test_resolve_every_github_repository_name(self):
+        for name in (".github", "_private", "a", "my.app-2", "a" * 100):
+            self.assertEqual(d.repository(dict(task(), labels=["repo:" + name]), "org/app"), "org/" + name,
+                             "dispatch.repository owns repo labels and follows GitHub's naming rule (hub-zu51x).")
 
     def test_worker_profile_on_dispatch_host(self):
         if sys.platform != "darwin":

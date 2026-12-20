@@ -247,6 +247,15 @@ class Pulls(unittest.TestCase):
             ("bdh", "close", "--force", "--if-revision", "-42", "--reason", "Merged o/r#7 (Bead: hub-x.2)", "--",
              "hub-x.2")])
 
+    def test_merge_closes_dot_github_only_in_its_own_repo(self):
+        row = dict(id="hub-x", status="open", revision=42, labels=["repo:.github"])
+        sync.command = hub = Hub([row])
+        merged = pr(body="Bead: hub-x", mergedAt=QUIET, isCrossRepository=False)
+        self.assertEqual(sync.close_merged_claims("o/r", [merged], hub.beads, True), 0)
+        self.assertFalse(hub.writes)
+        self.assertEqual(sync.close_merged_claims("o/.github", [merged], hub.beads, True), 0)
+        self.assertEqual(len(hub.matching("bdh", "close")), 1)
+
     def test_merge_requires_explicit_line_and_rechecks_current_work(self):
         row = dict(id="hub-x", status="open", revision=42)
         merged = pr(title="hub-x", headRefName="fix/hub-x", body="Bead: hub-x", mergedAt=QUIET,
