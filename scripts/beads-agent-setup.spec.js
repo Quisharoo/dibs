@@ -113,7 +113,8 @@ test('replaces upstream project hooks and preserves unrelated settings', (t) => 
   );
   const instructions = readFileSync(join(root, 'AGENTS.md'), 'utf8');
   assert.match(instructions, /^# Project rules\n/);
-  assert.match(instructions, /Use `dibs`/);
+  assert.match(instructions, /work__start_session/);
+  assert.match(instructions, /dibs ready/);
   assert.doesNotMatch(instructions, /Legacy local guidance/);
 });
 
@@ -471,4 +472,38 @@ esac
   assert.equal(payload.private, true);
   assert.equal(payload.name, 'dibs-home');
   assert.equal(payload.homepage, 'https://saved.example.test/join');
+});
+
+test('fresh connector-only homes start silently without running discovery, install or CLI hooks', (t) => {
+  const root = fixture(t);
+  assert.equal(setup(root).status, 0);
+  const bin = join(root, 'fake-bin');
+  mkdirSync(bin);
+  for (const name of ['python3', 'gh', 'curl', 'tailscale']) {
+    writeFileSync(
+      join(bin, name),
+      '#!/bin/sh\ntouch "$HOME/contacted"\nexit 1\n',
+      { mode: 0o700 }
+    );
+  }
+  for (const file of ['.claude/settings.json', '.codex/hooks.json']) {
+    const { hooks } = JSON.parse(readFileSync(join(root, file), 'utf8'));
+    for (const groups of Object.values(hooks)) {
+      for (const group of /** @type {{hooks:{command:string}[]}[]} */ (
+        groups
+      )) {
+        for (const hook of group.hooks) {
+          const result = spawnSync('/bin/sh', ['-c', hook.command], {
+            cwd: root,
+            env: { HOME: root, PATH: bin + ':/usr/bin:/bin' },
+            encoding: 'utf8',
+            input: '{}'
+          });
+          assert.equal(result.status, 0, result.stderr);
+          assert.equal(result.stdout + result.stderr, '');
+        }
+      }
+    }
+  }
+  assert.ok(!existsSync(join(root, 'contacted')));
 });

@@ -25,15 +25,17 @@ export function decodeGrant(space, tools) {
  * @param {import('./spaces.js').Space[]} spaces
  * @param {string} actor
  * @param {Record<string,string[]>} grants
+ * @param {ReturnType<typeof import('./workspace.js').workspaceSessions>} [sessions]
  */
-export function registerSpaces(server, spaces, actor, grants) {
+export function registerSpaces(server, spaces, actor, grants, sessions) {
   /** @type {string[]} */
   const visible = [];
   for (const { name, gateway, tools } of spaces) {
     const allowed = tools.filter((t) => grants[name]?.includes(t));
     if (!allowed.length) continue;
-    const register = personal(tools) ? registerHousehold : registerTools;
-    register(server, gateway, actor, allowed, name + '__');
+    if (personal(tools))
+      registerHousehold(server, gateway, actor, allowed, name + '__');
+    else registerTools(server, gateway, actor, allowed, name + '__', sessions);
     visible.push(name);
   }
   server.registerTool(

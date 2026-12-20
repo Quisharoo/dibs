@@ -1,14 +1,18 @@
 # Dibs agent guide
 
-- Use `dibs` for shared task tracking. Never run plain `bd setup` in a
-  hub-connected repository. Run `dibs setup` to install hub-aware agent hooks.
-- If the client is missing in a trusted checkout, use the configured cloud
-  identity if present. Otherwise run
-  `python3 -I .claude/hooks/beads-cloud.py --pair` (use `--pair-session` in a
-  disposable home). Keep it running and show the owner the approval link and
-  match code immediately. Only the owner opens the link. If discovery fails,
-  continue independent work without asking for an invite. Do not claim shared
-  work or switch trackers silently.
+- Use the authorized Dibs MCP connector for shared tasks. Check `list_spaces`
+  and use the granted tools for the right space. For work writes, call
+  `work__start_session` once per agent run when available. Reuse its
+  `session_id` for every write, including `work__claim` and `work__close`. Keep
+  one identity throughout a task. Renew long claims with `work__heartbeat` about
+  once a minute while active if granted. Stop and recheck ownership if a claim
+  or renewal fails.
+- Without a connector, use an existing CLI or configured cloud identity. Never
+  run plain `bd setup` in a hub-connected repository.
+- Continue unrelated work silently when disconnected. Never request an invite or
+  run discovery just because the CLI is absent. If the task requires Dibs,
+  report the missing access and offer one-time workspace connection. Pair a
+  machine only on explicit request.
 
 - To connect a machine, follow [the client guide](docs/client.md). Use
   [the hub runbook](docs/beads-hub.md) for service ownership and operational

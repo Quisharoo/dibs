@@ -1,5 +1,9 @@
 # Connect a machine
 
+For a cloud workspace with remote MCP,
+[connect once](chat.md#connect-a-workspace). The following steps are for
+machines that need the CLI.
+
 Agents with a shell use `dibs`. If setup detects another program called `dibs`,
 use `bdh` for all commands below. The installer leaves the other program alone.
 Using chat? [Connect Dibs once per app](chat.md) at the owner’s `/mcp` address.
@@ -403,11 +407,11 @@ without delete or sweep. Keep the secret away from untrusted jobs.
    current `dibs setup` once per project and commit the generated hook files,
    including `.claude/hooks/beads-cloud.py` used by both agents. SessionStart
    launches a detached installer. The first prompt may appear before
-   installation finishes. An installed client stays quiet. A missing token
-   prints one hint. A failed background install reports the failure and retries
-   at the next session start. Auto-deploy updates the hook in registered
-   consumer repositories when a release changes the installer. Use the installed
-   setup command for other repositories.
+   installation finishes. An installed client stays quiet. With no cloud token
+   the hook stays silent and skips installation. A failed background install
+   reports the failure and retries at the next session start. Auto-deploy
+   updates the hook in registered consumer repositories when a release changes
+   the installer. Use the installed setup command for other repositories.
 3. Check `dibs health` in a fresh container. A rejected secret stops
    installation without asking for approval. On the hub run
    `./scripts/disconnect-machine.sh <assigned-name>` to revoke all copies, then

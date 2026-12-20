@@ -261,6 +261,8 @@ check 'parked wait is absent from ready' target_ready false
 check 'resume after parking' bd update "$target" --status open --remove-label parked --unset-metadata verify_pr
 check 'resumed work returns to ready' target_ready true
 
+check 'two MCP sessions cannot hold or renew the same task' node "$here/workspace.mjs" "$work/config/gateway-token" "$project" "$core_port"
+
 if ((failures)); then
   echo "$failures contract check(s) failed. Logs:" >&2
   tail -n 15 "$work/gateway.log" "$work/core.log" >&2

@@ -292,7 +292,7 @@ echo "\${TEST_NAME:-test-client} workspace context ready.list issues.update \${T
     });
     assert.equal(run.status, 0);
     assert.equal(run.stderr, '');
-    if (!token || token === 'invalid')
+    if (token === 'invalid')
       assert.match(run.stdout, /^Dibs skipped\. [^\n]+\n$/);
     else assert.equal(run.stdout, '');
   };

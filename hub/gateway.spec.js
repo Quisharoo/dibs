@@ -911,11 +911,15 @@ function mockGithubExchange(t) {
   });
 }
 
-for (const unified of [false, true])
+for (const mode of ['household', 'read', 'parallel']) {
+  const unified = mode !== 'household';
+  const parallel = mode === 'parallel';
   test(
-    unified
-      ? 'one Dibs approval scopes and revokes tools across spaces'
-      : 'private approval binds a single-use browser proof to the selected household tools',
+    parallel
+      ? 'twenty agents share an approved connector with distinct work holders until revocation'
+      : unified
+        ? 'one Dibs approval scopes and revokes tools across spaces'
+        : 'private approval binds a single-use browser proof to the selected household tools',
     async (t) => {
       const resource = unified ? RESOURCE : HOME;
       const path = new URL(resource).pathname;
@@ -928,7 +932,10 @@ for (const unified of [false, true])
         'workspace',
         { host, owner: 'owner' },
         Date.now,
-        { work: ['show', 'create'], household: ['list_items', 'add_items'] }
+        {
+          work: ['show', 'claim', 'heartbeat', 'comment', 'create'],
+          household: ['list_items', 'add_items']
+        }
       );
       const oauth = await createPublicApp(gateway, {
         app,
@@ -974,7 +981,12 @@ for (const unified of [false, true])
             )
               .on('error', reject)
               .end(
-                method === 'POST' ? 'household=list_items&work=show' : undefined
+                method === 'POST'
+                  ? 'household=list_items&work=show' +
+                      (parallel
+                        ? '&work=claim&work=heartbeat&work=comment'
+                        : '')
+                  : undefined
               );
           });
         const page = await send();
@@ -1003,15 +1015,114 @@ for (const unified of [false, true])
           /** @param {{name:string}} tool */ (tool) => tool.name
         ),
         unified
-          ? ['work__show', 'household__list_items', 'list_spaces']
+          ? [
+              ...(parallel ? ['work__start_session'] : []),
+              'work__show',
+              ...(parallel
+                ? ['work__claim', 'work__heartbeat', 'work__comment']
+                : []),
+              'household__list_items',
+              'list_spaces'
+            ]
           : ['list_items']
       );
       const [grant] = oauth.grants.list();
       assert.deepEqual(grant.grants, {
-        ...(unified ? { work: ['show'] } : {}),
+        ...(unified
+          ? {
+              work: parallel
+                ? ['show', 'claim', 'heartbeat', 'comment']
+                : ['show']
+            }
+          : {}),
         household: ['list_items']
       });
+      const call = async (/** @type {string} */ name, args = {}) => {
+        const reply = await callMcp(
+          access_token,
+          { method: 'tools/call', params: { name, arguments: args } },
+          path
+        );
+        assert.equal(reply.status, 200);
+        return (await reply.json()).result;
+      };
+      let first;
+      if (parallel) {
+        const sessions = await Promise.all(
+          Array.from({ length: 20 }, async () => {
+            const start = await call('work__start_session');
+            return JSON.parse(start.content[0].text).session_id;
+          })
+        );
+        first = sessions[0];
+        const holders = await Promise.all(
+          sessions.map(async (session_id, i) => {
+            const id = 'hub-' + i;
+            const result = await call('work__claim', { id, session_id });
+            const { actor, body } = JSON.parse(result.content[0].text);
+            assert.equal(actor, grant.actor, 'policy uses the approved actor');
+            assert.equal(body.actor, actor + '/mcp/' + session_id.slice(0, 12));
+            const renewal = await call('work__heartbeat', { id, session_id });
+            assert.equal(
+              JSON.parse(renewal.content[0].text).body.actor,
+              body.actor
+            );
+            const comment = await call('work__comment', {
+              id,
+              session_id,
+              text: 'Working'
+            });
+            assert.equal(
+              JSON.parse(comment.content[0].text).body.author,
+              body.actor
+            );
+            return body.actor;
+          })
+        );
+        assert.equal(new Set(holders).size, 20);
+        const legacy = await call('work__claim', { id: 'hub-22' });
+        assert.equal(
+          JSON.parse(legacy.content[0].text).body.actor,
+          grant.actor
+        );
+        assert.equal(
+          (
+            await call('work__claim', {
+              id: 'hub-23',
+              session_id: '0'.repeat(32)
+            })
+          ).isError,
+          true
+        );
+        assert.equal(
+          (
+            await call('work__create', {
+              title: 'No permission',
+              session_id: first
+            })
+          ).isError,
+          true
+        );
+      }
       assert(oauth.grants.revoke(grant.actor));
       assert.equal((await callMcp(access_token, list, path)).status, 401);
+      if (parallel)
+        assert.equal(
+          (
+            await callMcp(
+              access_token,
+              {
+                method: 'tools/call',
+                params: {
+                  name: 'work__claim',
+                  arguments: { id: 'hub-25', session_id: first }
+                }
+              },
+              path
+            )
+          ).status,
+          401
+        );
     }
   );
+}

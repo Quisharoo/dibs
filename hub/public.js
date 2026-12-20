@@ -17,6 +17,7 @@ import { bearerToken, clientAddress, createGatewayApp } from './http.js';
 import { serveMcp } from './mcp.js';
 import { html, layout, matchCode, styleHash } from './page.js';
 import { ACTOR, registerTools, workTools } from './tools.js';
+import { prepareSessions, workspaceSessions } from './workspace.js';
 
 /**
  * @import { Request as ExpressRequest, Response as ExpressResponse } from 'express'
@@ -368,10 +369,12 @@ export async function createPublicApp(gateway, config) {
   try {
     const migrations = await getMigrations(auth.options);
     await migrations.runMigrations();
-    if (approval)
+    if (approval) {
       database.exec(
         'CREATE TABLE IF NOT EXISTS hub_grants(subject TEXT PRIMARY KEY, actor TEXT UNIQUE, client TEXT NOT NULL, audience TEXT NOT NULL, tools TEXT NOT NULL)'
       );
+      prepareSessions(database);
+    }
   } catch {
     database.close();
     throw new Error('OAuth database migration failed');
@@ -699,7 +702,15 @@ export async function createPublicApp(gateway, config) {
             tools: householdTools
           });
         return serveMcp(request, response, (server) =>
-          registerSpaces(server, spaces, approvedActor ?? actor, grants)
+          registerSpaces(
+            server,
+            spaces,
+            approvedActor ?? actor,
+            grants,
+            approvedActor
+              ? workspaceSessions(database, approvedActor)
+              : undefined
+          )
         );
       }
       await serveMcp(request, response, (server) =>
