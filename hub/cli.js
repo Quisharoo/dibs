@@ -7,7 +7,13 @@ import { authenticate } from './automation.js';
 import { readTokenFile } from './cache.js';
 import { ClaimConflict, guardClaim } from './claim-guard.js';
 import { bearerToken } from './http.js';
-import { loadPolicy, refusal } from './policy.js';
+import {
+  invalidPolicy,
+  loadPolicy,
+  optionalPolicy,
+  policyPath,
+  refusal
+} from './policy.js';
 
 /** @import { Express } from 'express' */
 
@@ -291,7 +297,7 @@ export function mountCli(
     project,
     core,
     token: join(directory, 'gateway-token'),
-    policy: true,
+    space: 'work',
     scopes: (identity) => identity.tools,
     denied: (operation) => 'Ask the hub owner to grant CLI scope ' + operation
   });
@@ -312,7 +318,7 @@ export function mountSpaceCli(app, directory, space, send = fetch) {
     project: space.project,
     core: space.core,
     token: space.token,
-    policy: false,
+    space: space.name,
     scopes: (identity) =>
       spaceScopes(identity.grants?.[space.name], space.tools),
     denied: (operation, actor) =>
@@ -331,7 +337,7 @@ export function mountSpaceCli(app, directory, space, send = fetch) {
  * @param {Express} app
  * @param {string} directory
  * @param {typeof fetch} send
- * @param {{mount: string, project: string, core: string, token: string, policy: boolean, scopes: (identity: {tools: string[], grants?: Record<string, string[]>}) => string[], denied: (operation: string, actor: string) => string}} options
+ * @param {{mount: string, project: string, core: string, token: string, space: string, scopes: (identity: {tools: string[], grants?: Record<string, string[]>}) => string[], denied: (operation: string, actor: string) => string}} options
  */
 function mountGateway(app, directory, send, options) {
   const { project, core } = options;
@@ -400,18 +406,15 @@ function mountGateway(app, directory, send, options) {
         );
       target = write.target;
       let policy;
+      const file = policyPath(directory, options.space);
       try {
-        // The write policy is the work queue's; spaces have none.
-        policy = options.policy
-          ? await loadPolicy(join(directory, 'policy.json'))
-          : undefined;
+        // Keep the legacy CLI behaviour for spaces without a policy file.
+        policy =
+          options.space === 'work'
+            ? await loadPolicy(file)
+            : await optionalPolicy(file);
       } catch {
-        return refuse(
-          res,
-          503,
-          'internal',
-          'The hub write policy is invalid. The hub owner must fix policy.json.'
-        );
+        return refuse(res, 503, 'internal', invalidPolicy(file));
       }
       try {
         const input = payload.parse(
@@ -543,7 +546,7 @@ function mountGateway(app, directory, send, options) {
           ...(streaming && req.headers['last-event-id']
             ? { 'Last-Event-ID': String(req.headers['last-event-id']) }
             : {}),
-          ...(options.policy &&
+          ...(options.space === 'work' &&
           (operation === 'memories.remember' || operation === 'memories.list')
             ? { 'X-Beads-Hub-Memory-Actor': actor }
             : {}),

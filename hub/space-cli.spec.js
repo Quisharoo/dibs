@@ -307,3 +307,27 @@ test('the public installer listener serves the same space routes and list', asyn
   const identity = await (await get('/identity?versions=3&client=x')).text();
   assert.match(identity, / space=house:yes core=1\.4\.0 /);
 });
+
+test('a custom space gate policy applies only there and reloads', async (t) => {
+  const { call, desk, directory } = await hub(t);
+  const post = (prefix = '') =>
+    call(prefix + '/v0/beads/issues', desk, {
+      method: 'POST',
+      body: {
+        issue_type: 'gate',
+        await_type: 'human',
+        description: 'plain words'
+      }
+    });
+  const file = join(directory, 'space-house-policy.json');
+  assert.equal((await post('/house')).status, 200);
+  await writeFile(file, JSON.stringify({ human_gate: false }));
+  assert.equal((await post('/house')).status, 200);
+  assert.equal((await post()).status, 400);
+  await writeFile(file, '{}');
+  assert.equal((await post('/house')).status, 400);
+  await writeFile(file, '{');
+  const invalid = await post('/house');
+  assert.equal(invalid.status, 503);
+  assert.ok(invalid.text.includes('space-house-policy.json'));
+});

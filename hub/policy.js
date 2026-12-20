@@ -1,3 +1,4 @@
+import { basename, join } from 'node:path';
 import { z } from 'zod';
 import { createFileCache } from './cache.js';
 import { gateFormat, parseGate, unlinkedReference } from './human-gate.js';
@@ -94,6 +95,20 @@ function addedLabels(value, inLabels = false) {
 
 /** @typedef {z.output<typeof POLICY>} Policy */
 
+/** @param {string} directory
+ * @param {string} space */
+export function policyPath(directory, space) {
+  return join(
+    directory,
+    space === 'work' ? 'policy.json' : 'space-' + space + '-policy.json'
+  );
+}
+
+/** @param {string} file */
+export function invalidPolicy(file) {
+  return `The hub write policy is invalid. The hub owner must fix ${basename(file)}.`;
+}
+
 const EMPTY_POLICY = Object.freeze(POLICY.parse({}));
 const policyCache = createFileCache((text) => POLICY.parse(JSON.parse(text)));
 
@@ -106,11 +121,16 @@ const policyCache = createFileCache((text) => POLICY.parse(JSON.parse(text)));
  * @returns {Promise<Policy>}
  */
 export async function loadPolicy(file) {
+  return (await optionalPolicy(file)) ?? EMPTY_POLICY;
+}
+
+/** @param {string} file */
+export async function optionalPolicy(file) {
   try {
     return await policyCache.get(file);
   } catch (error) {
     if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT')
-      return EMPTY_POLICY;
+      return undefined;
     throw error;
   }
 }

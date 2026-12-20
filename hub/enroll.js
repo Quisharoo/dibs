@@ -30,6 +30,7 @@ import {
   createGatewayApp,
   createGatewayServer
 } from './http.js';
+import { gateFormat, gateInstructions } from './human-gate.js';
 import { installerProof } from './installer-proof.js';
 import { itemReadTools } from './item-tools.js';
 import { html, layout, styleHash } from './page.js';
@@ -361,7 +362,20 @@ const GATE_SECTION = '## Needing the owner';
  * @param {string} directory
  */
 export async function defaultConventions(directory) {
-  const rules = createRules(await loadPolicy(join(directory, 'policy.json')));
+  const policy = await loadPolicy(join(directory, 'policy.json'));
+  const rules = createRules(policy);
+  const format = gateFormat(policy.human_gate);
+  if (!format || !format.builtin) {
+    return (
+      [
+        NO_CONVENTIONS,
+        ...rules,
+        GATE_SECTION,
+        'Use dibs gate create --type=human --blocks <id> --reason <reason>. ' +
+          gateInstructions(format)
+      ].join('\n') + '\n'
+    );
+  }
   const example = await readFile(
     new URL('conventions.md.example', import.meta.url),
     'utf8'
