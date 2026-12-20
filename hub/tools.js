@@ -392,7 +392,7 @@ function attachmentTool(description, shape, run) {
 
 const TOOLS = Object.freeze({
   attach: attachmentTool(
-    'Attach private bytes (1 byte to 32 MiB). Supply filename, media_type, size and lowercase hex sha256. POST returned upload.fields then file to upload.url within 5 minutes without Dibs credentials. Repeat with complete=true. Metadata means success. Never share temporary links.',
+    'Attach private bytes (1 byte to 32 MiB). For a ChatGPT upload pass file directly. Never pass a Library link. Otherwise use dibs attach or supply filename, media_type, size and lowercase hex sha256. POST returned upload.fields then file to upload.url within 5 minutes without Dibs credentials. Repeat with complete=true. Metadata means success. Never share temporary links.',
     attachmentInputs.attach,
     (store, actor, { id, ...args }) => upload(store, actor, id, args)
   ),
@@ -820,10 +820,13 @@ export async function registerTools(
         return { isError: true, content: [{ type: 'text', text }] };
       }
     }
+    const meta =
+      name === 'attach' ? { _meta: { 'openai/fileParams': ['file'] } } : {};
     server.registerTool(
       prefix + name,
       scoped
         ? {
+            ...meta,
             description:
               description +
               (name === 'create'
@@ -836,7 +839,7 @@ export async function registerTools(
               ).optional()
             })
           }
-        : { description, inputSchema: schema },
+        : { ...meta, description, inputSchema: schema },
       handle
     );
   }

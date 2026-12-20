@@ -163,7 +163,7 @@ export function attachmentStore(client, Bucket, project, fileHosts = []) {
           new GetObjectCommand({ Bucket, Key: stage })
         );
         if (!Body) throw new Error();
-        bytes = await bounded(Body);
+        bytes = await bounded(/** @type {AsyncIterable<Uint8Array>} */ (Body));
       } catch (error) {
         if (hasStatus(error, 404))
           throw new AttachmentError(404, 'Upload missing. Start attach again.');
@@ -257,7 +257,18 @@ export function attachmentStore(client, Bucket, project, fileHosts = []) {
 }
 
 export const attachmentInputs = {
-  attach: { ...details.partial().shape, complete: z.boolean().optional() },
+  attach: {
+    file: z
+      .strictObject({
+        file_id: z.string().min(1),
+        download_url: z.string().max(8192),
+        file_name: z.string().optional(),
+        mime_type: z.string().optional()
+      })
+      .optional(),
+    ...details.partial().shape,
+    complete: z.boolean().optional()
+  },
   list_attachments: {
     limit: z.number().int().min(1).max(25).optional(),
     cursor: digest.optional()
@@ -267,9 +278,66 @@ export const attachmentInputs = {
 
 /** @param {ReturnType<typeof attachmentStore>} store @param {string} actor
  * @param {string} id @param {unknown} args */
-export function upload(store, actor, id, args) {
-  const { complete, ...info } = z
+export async function upload(store, actor, id, args) {
+  const { file, complete, ...info } = z
     .strictObject(attachmentInputs.attach)
     .parse(args);
+  if (file) {
+    if (
+      complete !== undefined ||
+      info.size !== undefined ||
+      info.sha256 !== undefined
+    )
+      throw new AttachmentError(
+        400,
+        'Use either file or the signed upload protocol.'
+      );
+    const name = filename.parse(
+      info.filename ?? file.file_name ?? 'attachment'
+    );
+    const type = media_type.parse(
+      info.media_type ?? file.mime_type ?? 'application/octet-stream'
+    );
+    const url = URL.parse(file.download_url);
+    if (
+      !url ||
+      url.protocol !== 'https:' ||
+      url.port ||
+      url.username ||
+      url.password ||
+      !store.fileHosts.includes(url.hostname)
+    )
+      throw new AttachmentError(
+        400,
+        'Unapproved file host. Use dibs attach with a local file.'
+      );
+    const response = await fetch(url, {
+      redirect: 'error',
+      signal: AbortSignal.timeout(30000),
+      headers: { 'accept-encoding': 'identity' }
+    });
+    if (response.status !== 200 || !response.body) {
+      await response.body?.cancel();
+      throw new AttachmentError(
+        400,
+        'File unavailable. Select it again or use dibs attach.'
+      );
+    }
+    const bytes = await bounded(
+      /** @type {AsyncIterable<Uint8Array>} */ (response.body)
+    );
+    return store.attach(
+      id,
+      actor,
+      details.parse({
+        filename: name,
+        media_type: type,
+        size: bytes.length,
+        sha256: hash(bytes)
+      }),
+      false,
+      bytes
+    );
+  }
   return store.attach(id, actor, details.parse(info), complete ?? false);
 }
