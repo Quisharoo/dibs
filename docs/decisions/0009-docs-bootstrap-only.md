@@ -16,7 +16,9 @@ looking, and nothing keeps it current.
   from code (`scripts/docs-gen.js`). Explanations of why live here, in decision
   records.
 - Migrate a section when a change touches it, not as a cleanup project. Move the
-  fact into the tool surface in that PR and delete it from the page.
+  fact into the tool surface in that PR.
+- Deleting a docs section or a feature needs the owner's say-so, unless it is
+  genuinely pointless: a verbatim duplicate or a leftover nothing uses.
 
 First instance: `hub/handoff-wake.js` reports a bad `handoff-wake.json` with
 each problem and every field's description, from the same schema that generates
@@ -36,3 +38,5 @@ repeatedly fail on something only a page explains.
 ## History
 
 - 2026-12-20: accepted (hub-2elmv).
+- 2026-12-20: deletions need the owner's say-so unless genuinely pointless
+  (owner, hub-2elmv).
