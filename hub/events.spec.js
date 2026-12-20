@@ -44,7 +44,9 @@ test('resolveWithCore resolves gates directly against local core without spawnin
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     calls.push({ method, path, body });
     // The core's fence: replacing notes someone left is refused.
-    const target = issues[path.slice('/issues/'.length)];
+    const target = /** @type {{notes?: string}|undefined} */ (
+      issues[path.slice('/issues/'.length)]
+    );
     if (method === 'PATCH' && body?.patch?.notes && target?.notes)
       return Response.json(
         { code: 'notes_overwrite_refused' },
