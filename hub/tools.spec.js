@@ -10,7 +10,12 @@ import { createAutomationApp, mountTasks } from './automation.js';
 import { LOOPBACK, createGatewayServer } from './http.js';
 import { parseGate } from './human-gate.js';
 import { projectLabelRule, refusal } from './policy.js';
-import { ToolError, createGateway, invokeTool } from './tools.js';
+import {
+  TASK_ID_SHAPE,
+  ToolError,
+  createGateway,
+  invokeTool
+} from './tools.js';
 
 const decision = {
   kind: 'decision',
@@ -282,6 +287,85 @@ test('a grant without gate or label gets neither, over HTTP or MCP', async (t) =
   );
   assert.equal((await post(writer, '/garden/tools/label', label)).status, 200);
   assert.deepEqual(calls, ['gate:writer', 'label:writer']);
+});
+
+test('an agent handed only a task id is told to show it', async (t) => {
+  // hub-39zd9.9: an agent given a bare id searched GitHub and Linear instead.
+  const dir = await mkdtemp(join(tmpdir(), 'bare-id-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, 'automation.json');
+  const key = randomBytes(32).toString('hex');
+  await writeFile(file, '{}');
+  await writeFile(
+    join(dir, 'cli.json'),
+    JSON.stringify({
+      reader: {
+        sha256: createHash('sha256').update(key).digest('hex'),
+        tools: [],
+        grants: { garden: ['list', 'show'] }
+      }
+    })
+  );
+  const app = createAutomationApp(async () => assert.fail(), file);
+  mountTasks(app, file, {
+    name: 'garden',
+    tools: ['list', 'show'],
+    gateway: async () => assert.fail()
+  });
+  const server = createGatewayServer(app).listen(0, LOOPBACK);
+  t.after(() => {
+    server.close();
+    server.closeAllConnections();
+  });
+  await once(server, 'listening');
+  const addr = server.address();
+  assert(addr && typeof addr === 'object');
+  const base = 'http://127.0.0.1:' + addr.port + '/garden';
+  const headers = {
+    'Content-Type': 'application/json',
+    Accept: 'application/json, text/event-stream',
+    Authorization: 'Bearer ' + key
+  };
+  /**
+   * @param {string} method
+   * @param {object} [params]
+   */
+  const rpc = async (method, params) =>
+    (
+      await (
+        await fetch(base + '/mcp', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params })
+        })
+      ).json()
+    ).result;
+  const { instructions } = await rpc('initialize', {
+    protocolVersion: '2025-03-26',
+    capabilities: {},
+    clientInfo: { name: 'test', version: '1' }
+  });
+  /** @param {{tools: {name: string, description: string}[]}} listed */
+  const show = (listed) =>
+    listed.tools.find((tool) => tool.name === 'show')?.description ?? '';
+  for (const text of [
+    instructions,
+    show(await rpc('tools/list')),
+    show(await (await fetch(base + '/tools', { headers })).json())
+  ]) {
+    assert.ok(
+      text.includes(TASK_ID_SHAPE),
+      'Describe a task id with TASK_ID_SHAPE from hub/tools.js, its one definition.'
+    );
+    assert.match(text, /only a task id means: read that task with the show/);
+  }
+  // The shape it names is one the show tool accepts, child ids included.
+  for (const id of TASK_ID_SHAPE.match(/abc-[a-z\d.]*[a-z\d]/g) ?? [])
+    assert.deepEqual(
+      await invokeTool(async () => id, 'show', 'reader', { id }),
+      id
+    );
+  assert.equal(TASK_ID_SHAPE.match(/abc-[a-z\d.]*[a-z\d]/g)?.length, 2);
 });
 
 test('the create tool states only the rules the hub policy enforces', async (t) => {

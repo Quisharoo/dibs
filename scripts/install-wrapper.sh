@@ -1,7 +1,7 @@
 # Commands that act on the work queue only, so `dibs --space` refuses them.
 # This line is their one definition: the generated wrapper below, the
 # client guide (scripts/docs-gen.js) and hub/enroll.spec.js all read it.
-work_queue_only=(setup agent-hook self-update self-check health doctor conventions unclaim)
+work_queue_only=(setup agent-hook self-update self-check health doctor conventions unclaim open)
 # Never hide or overwrite another program. Old clients can still self-update.
 dibs_path=$(command -v dibs || :)
 if [[ -n $dibs_path && $dibs_path != "$bin/dibs" ]] ||
@@ -68,7 +68,7 @@ fi
 case ${1:-} in setup|agent-hook) ;; *) use_hub_proxy ;; esac
 # The native help cannot know the wrapper's own flags; name them first.
 if [[ -z $space_dir && ( ${1:-} == help || ${1:-} == --help || ${1:-} == -h ) ]]; then
-  printf '%s\n' 'dibs doctor [--json]      Check installation and connectivity without updating.' 'dibs --space NAME COMMAND  Run any command below in a hub space (dibs health lists them).' ''
+  printf '%s\n' 'dibs doctor [--json]      Check installation and connectivity without updating.' 'dibs open                 Print the owner page address and open it in a browser.' 'dibs --space NAME COMMAND  Run any command below in a hub space (dibs health lists them).' ''
 fi
 if [[ -z $space_dir && ${1:-} == unclaim ]]; then
   export BEADS_HUB_URL="https://$endpoint" BEADS_HUB_TOKEN_FILE="$token_file" BEADS_HUB_PROJECT="$expected_project" BEADS_HUB_CA_FILE="$hub_ca"
@@ -192,7 +192,7 @@ if [[ -z $space_dir && ${1:-} == ready ]]; then
   elif (( $# == 3 )) && [[ $2 == --limit || $2 == -n ]] && [[ $3 =~ ^[1-9][0-9]?$ ]]; then limit=$3
   fi
 fi
-if [[ -n $limit || ${1:-} == self-check || ${1:-} == health || ${1:-} == conventions || ${1:-} == self-update ]]; then
+if [[ -n $limit || ${1:-} == self-check || ${1:-} == health || ${1:-} == conventions || ${1:-} == self-update || ( -z $space_dir && ${1:-} == open ) ]]; then
   set -euo pipefail
   cd -- "$BEADS_DIR/.."
   probe() {
@@ -283,6 +283,35 @@ if sys.argv[1]:
     printf '%s\n' "${reply%$'\n'*}" >&2
     exit 1
   fi
+  # The hub names its own owner page (hub/enroll.js ownerPage); nothing here
+  # builds the address. Empty for a hub without one, or one too old to say.
+  owner_page() {
+    local field
+    for field in $1; do
+      if [[ $field == owner=https://* ]]; then printf '%s\n' "${field#owner=}"; return; fi
+    done
+  }
+  if [[ $1 == open ]]; then
+    info=$(probe "identity?versions=3&owner=1&client=$client_release") || {
+      echo "Cannot reach $endpoint. Run dibs health." >&2
+      exit 1
+    }
+    page=$(owner_page "$info")
+    if [[ -z $page ]]; then
+      echo 'This hub names no owner page. A hub without enrollment has none; otherwise ask the owner to deploy the current hub.' >&2
+      exit 1
+    fi
+    # Always print it: over SSH or without a desktop there is no browser here.
+    echo "$page"
+    if [[ -z ${SSH_CONNECTION:-} ]]; then
+      if [[ $(uname) == Darwin ]]; then
+        open "$page" >/dev/null 2>&1 || :
+      elif [[ -n ${DISPLAY:-}${WAYLAND_DISPLAY:-} ]] && command -v xdg-open >/dev/null; then
+        xdg-open "$page" >/dev/null 2>&1 || :
+      fi
+    fi
+    exit 0
+  fi
   # Report each step's time so a slow health check names its slow step.
   now() { if [[ -n ${EPOCHREALTIME:-} ]]; then echo "${EPOCHREALTIME/,/.}"; else python3 -c 'import time; print(time.time())'; fi; }
   timings=
@@ -295,7 +324,7 @@ if sys.argv[1]:
   }
   trap '[[ -z $timings ]] || echo "timing$timings" >&2' EXIT
   echo "Checking hub identity and versions..." >&2
-  info=$(probe "identity?versions=3&client=$client_release") || {
+  info=$(probe "identity?versions=3&owner=1&client=$client_release") || {
     echo "connected=false Check HTTPS to $endpoint and ask the owner to verify the machine credential." >&2
     exit 1
   }
@@ -306,9 +335,13 @@ if sys.argv[1]:
   core=${scopes##* core=}
   scopes=${scopes% core=*}
   spaces=
+  page=$(owner_page "$scopes")
+  granted=
   for scope in $scopes; do
     if [[ $scope == space=* ]]; then spaces+="${spaces:+,}${scope#space=}"; fi
+    if [[ $scope != owner=* ]]; then granted+="${granted:+ }$scope"; fi
   done
+  scopes=$granted
   read -r _ _ version _ <<< "$("$bin/bd-hub" --version)"
   if [[ $core != 1.4.0 || $version != 1.4.0 ]]; then
     echo "version=mismatch core=$core client=$version expected=1.4.0/1.4.0 Deploy the pinned hub and reinstall." >&2
@@ -342,6 +375,7 @@ if sys.argv[1]:
   else
     echo "spaces=none This hub endpoint ($endpoint) lists no spaces. If the owner says one exists, report that to the owner."
   fi
+  if [[ -n $page ]]; then echo "owner_page=$page"; fi
   if [[ ${2:-} == --verbose ]]; then echo "scope=$scopes"; fi
   exit 0
 fi

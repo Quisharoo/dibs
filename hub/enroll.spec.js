@@ -178,6 +178,9 @@ if [[ $* == *"/identity?"* ]]; then echo "\${@: -1}" >> "$HOME/probes"; fi
 # Only version 4 identity pins the installer, as on the hub.
 pin=
 if [[ $* == *"/identity?versions=4&"* && -n \${TEST_INSTALLER:-} ]]; then pin="installer=$TEST_INSTALLER "; fi
+# Only a client that asks is told the owner page, as on the hub.
+owner=
+if [[ $* == *"/identity?"*"owner=1"* && -n \${TEST_OWNER:-} ]]; then owner="owner=$TEST_OWNER "; fi
 if [[ $* == *"/conventions"* ]]; then
   printf 'This hub publishes no conventions.\\n404'
   exit
@@ -202,7 +205,7 @@ if [[ $out == */identity ]]; then
   if [[ -e $HOME/approved || -n \${EXPECTED_KEY:-} ]]; then echo 200; else echo 401; fi
 fi
 if [[ -f $HOME/session-name ]]; then TEST_NAME=$(cat "$HOME/session-name"); fi
-echo "\${TEST_NAME:-test-client} workspace context ready.list issues.update \${TEST_SPACES:-}core=\${TEST_CORE:-1.4.0} \${pin}client=\${TEST_RELEASE:-}" > "$out"
+echo "\${TEST_NAME:-test-client} workspace context ready.list issues.update \${TEST_SPACES:-}\${owner}core=\${TEST_CORE:-1.4.0} \${pin}client=\${TEST_RELEASE:-}" > "$out"
 `,
     { mode: 0o700 }
   );
@@ -508,6 +511,60 @@ esac
     unlisted.stdout,
     /^spaces=none This hub endpoint .* lists no spaces/m
   );
+  // The owner page is one command away (hub-39zd9.9). The hub names the
+  // address; the client prints it and hands it to the desktop's opener.
+  assert.doesNotMatch(unlisted.stdout, /owner_page=/);
+  for (const opener of ['open', 'xdg-open'])
+    await writeFile(
+      join(bin, opener),
+      '#!/bin/bash\nprintf \'%s\\n\' "$*" >> "$HOME/opened"\n',
+      { mode: 0o700 }
+    );
+  const opened = async () =>
+    (await readFile(join(directory, 'opened'), 'utf8').catch(() => ''))
+      .split('\n')
+      .filter(Boolean);
+  for (const config of [
+    { host, owner },
+    { host, approval: 'owner-key', owner_key_sha256: 'a'.repeat(64) }
+  ]) {
+    const page = candidate.ownerPage(config);
+    assert.equal(page, 'https://hub.example.test:10000/admin');
+    const desktop = { ...env, TEST_OWNER: page, DISPLAY: ':0' };
+    await rm(join(directory, 'opened'), { force: true });
+    const shown = spawnSync(join(bin, 'bdh'), ['open'], {
+      env: desktop,
+      encoding: 'utf8'
+    });
+    assert.equal(shown.status, 0, shown.stderr);
+    assert.equal(shown.stdout, page + '\n');
+    assert.deepEqual(await opened(), [page]);
+    // Over SSH there is no browser to open: the address alone must do.
+    const remote = spawnSync(join(bin, 'bdh'), ['open'], {
+      env: { ...desktop, SSH_CONNECTION: 'client 1 server 22' },
+      encoding: 'utf8'
+    });
+    assert.equal(remote.stdout, page + '\n');
+    assert.deepEqual(await opened(), [page]);
+    const checked = spawnSync(join(bin, 'bdh'), ['health', '--verbose'], {
+      env: desktop,
+      encoding: 'utf8'
+    });
+    assert.equal(checked.status, 0, checked.stderr);
+    assert.match(checked.stdout, new RegExp('^owner_page=' + page + '$', 'm'));
+    assert.match(checked.stdout, /^scope=context ready\.list issues\.update$/m);
+    assert.deepEqual(await opened(), [page], 'dibs health opened a browser');
+  }
+  // A hub with no owner page to name says so instead of guessing an address.
+  const none = spawnSync(join(bin, 'bdh'), ['open'], { env, encoding: 'utf8' });
+  assert.equal(none.status, 1);
+  assert.equal(none.stdout, '');
+  assert.match(none.stderr, /This hub names no owner page/);
+  const spaced = spawnSync(join(bin, 'bdh'), ['--space', 'house', 'open'], {
+    env,
+    encoding: 'utf8'
+  });
+  assert.equal(spaced.status, 2);
   // dibs --space runs the native client in a workspace of its own, connected
   // once to the space's route on the hub (hub-25ctn).
   const inSpace = () =>
@@ -621,7 +678,7 @@ esac
   const release = await clientRelease();
   assert.match(
     await readFile(join(directory, 'probes'), 'utf8'),
-    new RegExp(`identity\\?versions=3&client=${release}$`, 'm')
+    new RegExp(`identity\\?versions=3&owner=1&client=${release}$`, 'm')
   );
   // Session-start self-update (hub-jsx3.15): match the hub in either direction.
   const reinstalls = join(directory, 'reinstalls');
@@ -907,7 +964,17 @@ esac
     await (
       await fetch(gateway + '/identity?versions=3&client=x', { headers })
     ).text(),
-    /installer=/
+    /installer=|owner=/
+  );
+  // The hub tells a client that asks where its owner page is, before core=
+  // so every client still reads the version fields (hub-39zd9.9).
+  assert.match(
+    await (
+      await fetch(gateway + '/identity?versions=3&owner=1&client=x', {
+        headers
+      })
+    ).text(),
+    / owner=https:\/\/hub\.example\.test:10000\/admin core=1\.4\.0 client=[a-f0-9]{64}$/
   );
   assert.match(info, /issues.update/);
   assert.doesNotMatch(info, /delete|sweep/);

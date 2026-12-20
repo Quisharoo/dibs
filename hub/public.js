@@ -16,7 +16,7 @@ import { householdTools, registerHousehold } from './household.js';
 import { bearerToken, clientAddress, createGatewayApp } from './http.js';
 import { serveMcp } from './mcp.js';
 import { html, layout, matchCode, styleHash } from './page.js';
-import { ACTOR, registerTools, workTools } from './tools.js';
+import { ACTOR, TASK_INSTRUCTIONS, registerTools, workTools } from './tools.js';
 import { prepareSessions, workspaceSessions } from './workspace.js';
 
 /**
@@ -701,25 +701,36 @@ export async function createPublicApp(gateway, config) {
             gateway: config.household,
             tools: householdTools
           });
-        return serveMcp(request, response, (server) =>
-          registerSpaces(
-            server,
-            spaces,
-            approvedActor ?? actor,
-            grants,
-            approvedActor
-              ? workspaceSessions(database, approvedActor)
-              : undefined
-          )
+        return serveMcp(
+          request,
+          response,
+          (server) =>
+            registerSpaces(
+              server,
+              spaces,
+              approvedActor ?? actor,
+              grants,
+              approvedActor
+                ? workspaceSessions(database, approvedActor)
+                : undefined
+            ),
+          undefined,
+          TASK_INSTRUCTIONS
         );
       }
-      await serveMcp(request, response, (server) =>
-        register(
-          server,
-          board,
-          approvedActor ?? actor,
-          ceiling ? ceiling.filter((t) => tools?.includes(t)) : tools
-        )
+      await serveMcp(
+        request,
+        response,
+        (server) =>
+          register(
+            server,
+            board,
+            approvedActor ?? actor,
+            ceiling ? ceiling.filter((t) => tools?.includes(t)) : tools
+          ),
+        undefined,
+        // A household board has items, not task ids.
+        register === registerTools ? TASK_INSTRUCTIONS : undefined
       );
     });
   }

@@ -15,14 +15,18 @@ const pools = new WeakMap();
  * @param {Object | undefined} owner
  * @param {string | undefined} key
  * @param {(server: McpServer) => void | Promise<void>} register
+ * @param {string} [instructions]
  */
-async function acquireServer(owner, key, register) {
+async function acquireServer(owner, key, register, instructions) {
   if (owner && key) {
     const bucket = pools.get(owner)?.get(key);
     const reused = bucket?.pop();
     if (reused) return reused;
   }
-  const server = new McpServer({ name: 'Dibs', version: '1.0.0' });
+  const server = new McpServer(
+    { name: 'Dibs', version: '1.0.0' },
+    instructions ? { instructions } : undefined
+  );
   await register(server);
   return server;
 }
@@ -61,8 +65,16 @@ function releaseServer(owner, key, server) {
  * @param {import('express').Response} response
  * @param {(server: McpServer) => void | Promise<void>} register
  * @param {{owner?: Object, key?: string}} [pool]
+ * @param {string} [instructions] - Sent in the MCP initialize result. Fixed
+ * for a pool key, since an idle server keeps what it was created with.
  */
-export async function serveMcp(request, response, register, pool) {
+export async function serveMcp(
+  request,
+  response,
+  register,
+  pool,
+  instructions
+) {
   if (request.method !== 'POST') {
     response.set('Allow', 'POST').status(405).end();
     return;
@@ -79,7 +91,12 @@ export async function serveMcp(request, response, register, pool) {
     });
     return;
   }
-  const server = await acquireServer(pool?.owner, pool?.key, register);
+  const server = await acquireServer(
+    pool?.owner,
+    pool?.key,
+    register,
+    instructions
+  );
   const transport = new StreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
     enableJsonResponse: true

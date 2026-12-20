@@ -193,6 +193,9 @@ test('identity version 3 lists each space and whether the machine may use it', a
   assert.match(none.text, / space=house:no space=garden:no core=/);
   const old = await call('/identity?versions=2&client=x', desk);
   assert.doesNotMatch(old.text, /space=/);
+  // This hub has no enrollment, so no owner page to name to a client asking.
+  const asked = await call('/identity?versions=3&owner=1&client=x', desk);
+  assert.doesNotMatch(asked.text, /owner=/);
 });
 
 test('space scopes are the grant capped by the space, plus the startup reads', () => {
