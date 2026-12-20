@@ -35,6 +35,7 @@ import { parseGate, renderGate } from './human-gate.js';
  * @property {(ref:string)=>Promise<Reading>} read
  * @property {(ref:string)=>Promise<void>} reopen - Undo an unauthorized close.
  * @property {(ref:string)=>Promise<void>} retire - The gate was answered elsewhere.
+ * @property {(ref:string,id:string,status:'recorded'|'retrying',reading:Reading)=>Promise<void>} [resolution] - Report the result of applying an answer.
  * @property {(text:string)=>Promise<void>} [notify] - Send plain text with nothing
  * to answer, such as a handoff wake. It never opens or resolves a gate.
  */
@@ -347,6 +348,7 @@ const noticeAfter = 3;
 const entry = z.object({
   channel: z.string(),
   ref: z.string().nullable(), // null while posting is failing
+  retryNotified: z.boolean().optional(),
   failures: z.number().int().positive().optional()
 });
 const state = z.record(
@@ -464,7 +466,7 @@ export async function syncInbox({
     console.error(`inbox ${id}: ${line}`);
     const item = posted[id];
     item.failures = (item.failures ?? 0) + 1;
-    if (item.failures === noticeAfter) {
+    if (item.failures === noticeAfter && !item.retryNotified) {
       // The owner reads this on a phone: plain words, no error text. The
       // cause stays in the journal for whoever fixes it.
       const ask = asks.get(id);
@@ -527,12 +529,31 @@ export async function syncInbox({
         id,
         channel.approvers
       );
-      await resolve(
-        id,
-        answer,
-        `Closed ${reading.at ?? new Date().toISOString()}. Check ${reading.link} for the current decision before acting.`,
-        outcome
-      );
+      try {
+        await resolve(
+          id,
+          answer,
+          `Closed ${reading.at ?? new Date().toISOString()}. Check ${reading.link} for the current decision before acting.`,
+          outcome
+        );
+      } catch (error) {
+        const item = posted[id];
+        if (channel.resolution && !item.retryNotified) {
+          try {
+            await channel.resolution(ref, id, 'retrying', reading);
+            item.retryNotified = true;
+          } catch {
+            console.error('inbox %s: retry notice failed', id);
+          }
+        }
+        throw error;
+      }
+      // A missed confirmation must never cause a second resolution.
+      try {
+        await channel.resolution?.(ref, id, 'recorded', reading);
+      } catch {
+        console.error('inbox %s: confirmation failed', id);
+      }
       answered++;
     }
     return true;
@@ -552,8 +573,10 @@ export async function syncInbox({
       continue;
     }
     if (done) delete posted[id];
-    else if (item.failures) delete item.failures;
-    else continue;
+    else if (item.failures) {
+      delete item.failures;
+      delete item.retryNotified;
+    } else continue;
     await save();
   }
   if (errors.length)
