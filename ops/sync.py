@@ -950,8 +950,9 @@ def auto_merge(repo, apply):
                                and required_checks_pass(pr, required)):
             continue
         if hub and pr["mergeStateStatus"] == "BEHIND":
-            # Updating main must not give a failed review another landing turn.
-            if checks.get(REVIEW_CHECK) in PR_FAILED:
+            # A base refresh starts a full CI cycle. Let another candidate
+            # proceed until this head passes, including review and both builds.
+            if not required_checks_pass(pr, required):
                 continue
             # Already armed PRs also need a fresh head to trigger checks again.
             number = pr["number"]
