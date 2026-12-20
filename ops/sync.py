@@ -584,7 +584,9 @@ def close_merged_claim(repo, pr, ident, by_id, apply):
                 or not merge_completes(rows[0], repo, merged)
                 or not re.fullmatch("-?[0-9]+", str(rows[0].get("revision")))):
             return
-        command("bdh", "close", "--if-revision", str(rows[0]["revision"]),
+        # The merge is the claim's completion, so closing a bead another
+        # session holds is the point; the revision still guards a race (hub-j6gzc).
+        command("bdh", "close", "--force", "--if-revision", str(rows[0]["revision"]),
                 "--reason", reason, "--", ident, parse=False)
     print(f"close {ident}: {reason}")
 
