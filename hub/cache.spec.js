@@ -168,3 +168,22 @@ test('MCP endpoint handles sequential and concurrent requests cleanly with poole
   }
   assert.equal(calls, 6);
 });
+
+test('cached session access expires at the deadline without a registry edit', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'dibs-expiry-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, 'cli.json');
+  const key = 'temporary'.repeat(8);
+  const entry = {
+    kind: 'session',
+    session_sha256: sha256(key),
+    tools: ['context'],
+    expires_at: 1000
+  };
+  await writeFile(file, JSON.stringify({ temporary: entry }));
+  const clock = t.mock.method(Date, 'now', () => 999);
+  assert.equal((await authenticate(file, key, true))?.actor, 'temporary');
+  clock.mock.mockImplementation(() => 1000);
+  assert.equal(await authenticate(file, key, true), undefined);
+  assert.equal(await authenticate(file, key), undefined);
+});

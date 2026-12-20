@@ -4,6 +4,41 @@ Agents with a shell use `dibs`. If setup detects another program called `dibs`,
 use `bdh` for all commands below. The installer leaves the other program alone.
 Using chat? [Connect Dibs once per app](chat.md) at the owner’s `/mcp` address.
 
+## Let your agent bring you the approval link
+
+In a trusted checkout prepared with a current `dibs setup`, ask your agent to
+connect to Dibs. The agent runs `python3 -I .claude/hooks/beads-cloud.py --pair`
+and keeps the process running. It sends you the link and a 12-character code.
+Open the link on your own device, check the code, review the permissions and
+approve. The installer finishes on its own. The same home reuses that client.
+
+For a disposable cloud home the agent uses `--pair-session` instead. Access
+expires 24 hours after approval. Revoke it sooner under **Saved access**.
+Discard that home when done. A fresh home needs its own approval unless the
+environment already provides a [cloud identity](#cloud-containers).
+
+The agent checks these sources in order. A configured address wins.
+
+1. `BEADS_HUB_HOST`, then `host` or `issuer` in `~/.config/beads-hub/`.
+2. One Tailscale peer tagged `tag:dibs-hub`. Restrict assignment of the tag to
+   trusted operators. If several peers have it, set the host explicitly.
+3. The signed-in GitHub CLI user's private, non-fork `dibs-home` repository. Its
+   Website must be exactly `https://<hub>/join`.
+
+To opt into GitHub discovery, run `dibs setup --github-discovery` once on a
+connected machine signed in to your personal GitHub account. This creates a
+private repository with the join address in its Website field. It uploads no
+code or keys. Anyone with access can see your hub address. Keep the repository
+private, restrict admin access and allow the agent read access. Clear the
+Website field to disable discovery. This does not revoke clients.
+
+Discovery cannot open a firewall or supply a private CA. The hub must be
+reachable, and private CA users still need the trusted file and pin below. If
+discovery fails, independent work can continue. For manual pairing, use the
+guide below. A release mismatch needs a refreshed hook from your hub.
+
+## Manual connection
+
 There are two installers. This page's main flow is the pairing link:
 `https://<hub>/install` over HTTPS, which prints an approval link for the owner.
 `scripts/connect-machine.sh` is the

@@ -10,13 +10,15 @@ client="$HOME/.local/share/beads-hub/client"
 if [[ ${1:-} == install ]]; then shift; fi
 setup_path=no
 mode=wait
+kind=machine
 for arg in "$@"; do
   case "$arg" in
+    --session) kind=session ;;
     --setup-path) setup_path=yes ;;
     --no-wait|--dry-run)
       [[ $mode == wait ]] || { echo 'Choose either --no-wait or --dry-run.' >&2; exit 2; }
       mode=$arg ;;
-    *) echo 'Usage: install [--no-wait|--dry-run] [--setup-path]' >&2; exit 2 ;;
+    *) echo 'Usage: install [--session] [--no-wait|--dry-run] [--setup-path]' >&2; exit 2 ;;
   esac
 done
 echo "HTTPS: $host:443, github.com:443 and release-assets.githubusercontent.com:443 (bd download). Owner approval and existing private clients: $host:10000OWNER_APPROVAL_PLACEHOLDER." >&2
@@ -81,6 +83,10 @@ if (( ${#files[@]} > 1 )); then
   echo 'Multiple gateway tokens. Keep only the intended machine credential in the hub config directory.' >&2
   exit 1
 fi
+if [[ $kind == session && ( -n $cloud_key || -f ${files[0]} ) ]]; then
+  echo 'A temporary session requires a fresh home without existing credentials.' >&2
+  exit 1
+fi
 pending="$config/enrolling.token"
 pin_hub
 if [[ -f ${files[0]} ]]; then
@@ -113,14 +119,20 @@ identify() {
   status=$(authenticated -o "$stage/identity" -w '%{http_code}' "https://$endpoint/identity") || network_error "$endpoint"
 }
 identify
+if [[ $kind == session || ( $status == 401 && $token_file == "$pending" ) ]]; then
+  digest=$(printf %s "$token" | "${check[@]}" | cut -d' ' -f1)
+fi
 if [[ $status == 401 && $token_file == "$pending" ]]; then
-  machine=${BEADS_CLIENT_NAME:-$(hostname -s | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9_.\n-' '-' | cut -c1-80)}
+  if [[ $kind == session ]]; then
+    machine=session-${digest:0:12}
+  else
+    machine=${BEADS_CLIENT_NAME:-$(hostname -s | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9_.\n-' '-' | cut -c1-80)}
+  fi
   [[ $machine =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$ && $machine != constructor ]] || {
     echo 'Set BEADS_CLIENT_NAME to 1-80 letters, digits, dots, underscores or hyphens starting with a letter or digit.' >&2
     exit 2
   }
-  digest=$(printf %s "$token" | "${check[@]}" | cut -d' ' -f1)
-  code=$(hub_curl -sS --max-time 15 -H "X-Beads-Client: $machine" --data-binary "$digest" -o "$stage/link" -w '%{http_code}' "https://$host/enroll") || network_error "$host"
+  code=$(hub_curl -sS --max-time 15 -H "X-Beads-Kind: $kind" -H "X-Beads-Client: $machine" --data-binary "$digest" -o "$stage/link" -w '%{http_code}' "https://$host/enroll") || network_error "$host"
   case $code in
     200) link=$(cat "$stage/link") ;;
     400|409|429) cat "$stage/link" >&2; echo >&2; exit 1 ;;
@@ -161,6 +173,10 @@ if [[ $status != 200 ]]; then
 fi
 read -r name project_id _ <<< "$(cat "$stage/identity")"
 [[ $name =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$ && -n $project_id ]] || { echo "Invalid identity response. Check the hub URL and cloud allowlist for $host." >&2; exit 1; }
+if [[ $kind == session && $name != "session-${digest:0:12}" ]]; then
+  echo 'Expected a temporary session identity. Check the pending request.' >&2
+  exit 1
+fi
 if [[ -n $cloud_key && $name != cloud-?* ]]; then
   echo 'BEADS_CLOUD_TOKEN must belong to a cloud- client.' >&2
   exit 1
