@@ -12,7 +12,7 @@ const LIMIT = z.number().int().min(1).max(100).default(25);
 const TITLE = z.string().min(1).max(255);
 const DESCRIPTION = z.string().max(16000);
 const PRIORITY = z.number().int().min(0).max(4);
-// A label such as app, repo:onemore or personal. policy.json may require one
+// A label such as app, repo:myapp or personal. policy.json may require one
 // project label on every create, so every create interface must carry labels.
 const LABEL = z.string().regex(/^[a-z\d][\w:.-]{0,63}$/i);
 const STATUS = z.enum(['open', 'in_progress', 'blocked', 'closed']);
@@ -189,7 +189,7 @@ const TOOLS = Object.freeze({
     })
   ),
   create: tool(
-    'Create a Beads issue. Give labels an area and exactly one project, such as ["app", "repo:onemore"], or ["personal"] for the owner\'s own tasks.',
+    'Create a Beads issue. Give labels an area and exactly one project, such as ["app", "repo:myapp"], or ["personal"] for the owner\'s own tasks.',
     {
       parent: ID.describe(
         'Existing parent issue ID. Creates a parent-child link.'

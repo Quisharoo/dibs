@@ -198,6 +198,13 @@ start_local() {
 }
 
 prepare_local() {
+  # Beads refuses a workspace under root ("BEADS_DIR points to unsafe
+  # location") and the core then dies with only its usage text.
+  if [[ $(id -u) == 0 ]]; then
+    echo 'Run the local hub as a regular user, not root. Beads refuses a root-owned workspace.' >&2
+    echo 'For example: useradd -m dibs && su - dibs, then clone and run the launcher there.' >&2
+    exit 1
+  fi
   mkdir -p "$1"
   work=$(cd "$1" && pwd -P)
   [[ -O $work && $(stat -c %a "$work" 2>/dev/null || stat -f %Lp "$work") == 700 ]] ||

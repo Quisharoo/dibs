@@ -329,7 +329,7 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
 
     def test_recovery_lands_in_the_failed_works_project(self):
         # The hub refuses a bead without a project label once policy.json lists projects.
-        for labels, project in ((["dispatch", "repo:onemore"], "repo:onemore"), (["dispatch", "personal"], "personal"),
+        for labels, project in ((["dispatch", "repo:myapp"], "repo:myapp"), (["dispatch", "personal"], "personal"),
                                 (["dispatch"], "repo:beads-hub")):
             hub = Hub()
             with self.subTest(labels=labels), hub.dispatch(d):

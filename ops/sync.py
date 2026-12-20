@@ -69,7 +69,7 @@ def configure(config):
     HUB_REPOSITORY = hub_repository(config)
     REPO = config["workflow_repo"]
     WORKFLOWS = tuple(config["workflows"])
-    # Workflows that share one file and differ by run title (e.g. Coach eval modes).
+    # Workflows that share one file and differ by run title (e.g. eval modes).
     # Keep logical source IDs so existing Beads incidents still reconcile by mode.
     WORKFLOW_MODES = config.get("workflow_modes", {})
     # Open PRs in these repos become one bead each while stuck.

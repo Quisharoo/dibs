@@ -21,9 +21,22 @@ what counts as the public interface.
 
 ### Changed
 
+- `dibs ready` piped to `head` stops quietly instead of printing a Python
+  traceback, and the "More available" notice prints after the last item.
+
+- The local launcher (`hub/local.sh`) refuses to run as root and says why. Beads
+  refuses a root-owned workspace, which used to fail at core start with only
+  usage text.
+
 - New owner-approved `/mcp` connections and private app keys with space grants
   use space-prefixed tool names. Refresh the tool list. Existing OAuth grants
   retain their original scope. [Connection guide](docs/chat.md).
+
+### Removed
+
+- `ops/coach_otlp_archive.py` and its launchd template. It archived one app's
+  trace store and now lives with that owner's machine config. Installs that ran
+  it should point their launchd job at the new copy.
 
 ## 0.1.0 - 2026-12-19
 

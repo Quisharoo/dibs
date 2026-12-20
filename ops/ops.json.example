@@ -19,36 +19,36 @@
     "maestro-nightly",
     "nightly-ci",
     "real-summary-evals",
-    "nightly-coach-replay",
+    "nightly-replay",
     "stored-summary-evals",
     "testflight",
     "render-daily-deploy",
     "publish-cli",
     "garmin",
-    "coach-daily-transcript-review"
+    "daily-transcript-review"
   ],
   "workflow_modes": {
     "real-summary-evals": {
-      "file": "coach-evals.yml",
+      "file": "app-evals.yml",
       "titles": [
-        "coach evals / outcomes (nightly)",
-        "coach evals / outcomes [budget hold] (nightly)"
+        "app evals / outcomes (nightly)",
+        "app evals / outcomes [budget hold] (nightly)"
       ],
       "held_suffix": " [budget hold] (nightly)"
     },
-    "nightly-coach-replay": {
-      "file": "coach-evals.yml",
+    "nightly-replay": {
+      "file": "app-evals.yml",
       "titles": [
-        "coach evals / replay (nightly)",
-        "coach evals / replay [budget hold] (nightly)"
+        "app evals / replay (nightly)",
+        "app evals / replay [budget hold] (nightly)"
       ],
       "held_suffix": " [budget hold] (nightly)"
     },
     "stored-summary-evals": {
-      "file": "coach-evals.yml",
+      "file": "app-evals.yml",
       "titles": [
-        "coach evals / historical (nightly)",
-        "coach evals / historical [budget hold] (nightly)"
+        "app evals / historical (nightly)",
+        "app evals / historical [budget hold] (nightly)"
       ],
       "held_suffix": " [budget hold] (nightly)"
     }

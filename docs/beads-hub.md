@@ -469,16 +469,6 @@ backup unit, then stop Dolt. Rehearse `dolt revert <commit>` on a restored copy
 before applying the inverse commit. Restart Dolt, entry services and timer, then
 check the affected issue and dependencies.
 
-Coach trace payloads: `ops/coach_otlp_archive.py` runs daily on the Pro, which
-reaches both the hub host and the NAS. It streams raw OTLP request bodies older
-than its `KEEP_DAYS` to the NAS, reads the copy back and checks row count, bytes
-and SHA-256, and only then empties those bodies on the hub host. Parsed traces
-stay for debugging, and rows stay so their references hold. Configure hosts in
-`~/.config/beads-hub/coach-otlp-archive.json` (see
-`ops/coach-otlp-archive.json.example`), then run
-`ops/install-launchd.sh coach-otlp-archive` and load the printed job. A failure
-empties nothing and says what to rerun.
-
 Snapshots under `~/.local/share/beads-hub/backups` are pruned after each backup
 to the newest 3 plus the newest of each of the last 7 UTC days
 (`hub/prune-backups.sh` owns the rule). Every deploy takes one, so keep the
@@ -692,7 +682,7 @@ rule (for example to bugs and P1/P2) instead of adding exceptions.
 Add `"projects": ["repo:*", "personal"]` to require every new work issue to
 carry exactly one project label: `repo:<name>`, or `personal` for the owner's
 own tasks. A trailing `*` matches any suffix. Each project then has its own
-queue (`dibs ready --label repo:onemore`), and the owner can see their own tasks
+queue (`dibs ready --label repo:myapp`), and the owner can see their own tasks
 with `dibs list --label personal`. The refusal names the labels and an example.
 ops-sync and auto-deploy label their incidents already; set `betterstack_repos`
 in `ops.json` (`{"heartbeat:<id>": "beads-hub"}`) for monitors outside the app.

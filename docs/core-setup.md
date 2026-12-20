@@ -10,8 +10,15 @@ Only joining someone else's hub? Skip this page and use the
 
 ## Try it on one machine
 
-A local trial needs no invitation, domain or public server. Pick
-[Docker Compose](#try-docker-compose) or, without Docker,
+A local trial needs no invitation, domain or public server. Get the code first
+(on a bare Debian or Ubuntu, `sudo apt-get install -y git` before cloning):
+
+```bash
+git clone https://github.com/Quisharoo/dibs.git
+cd dibs
+```
+
+Then pick [Docker Compose](#try-docker-compose) or, without Docker,
 [the local launcher](#run-a-local-hub).
 
 Know its limits before you start:
@@ -94,6 +101,9 @@ For one machine, use the foreground launcher from the checkout. It binds Dolt,
 core and the CLI gateway to loopback ports 28130–28132. No front door or systemd
 setup is needed. Use Bash 4.3+, Node.js 22.16+, npm, Git, Python 3, jq, OpenSSL
 and the pinned binaries below.
+
+Run it as a regular user, not root: Beads refuses a root-owned workspace. In a
+fresh container, create one first (`useradd -m dibs && su - dibs`).
 
 <details>
 <summary>Fresh Debian 12 or 13? Install the prerequisites</summary>
@@ -549,18 +559,18 @@ approval.
 None of these is needed for a working hub. Most belong to one owner's own setup.
 Skip them until the core works.
 
-| Extra          | What it is                                                                                                      | Where                                                                                                                                |
-| -------------- | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| Dispatch       | Starts coding agents for ready work. **macOS launchd only today.** Nothing ships for Linux systemd or cron.     | [dispatch.md](dispatch.md), `ops/install-dispatch.sh`                                                                                |
-| ops-sync       | A ten-minute job that syncs PRs, CI and incidents into beads. Needs `ops.json`.                                 | [Where the watch list lives](beads-hub.md#where-the-watch-list-lives), `ops/`                                                        |
-| Auto-merge     | PRs from the owner merge themselves when checks pass. Armed by ops-sync, single author.                         | [Decision records](decisions/README.md)                                                                                              |
-| Codex review   | An automated review gate on pull requests.                                                                      | [Decision records](decisions/README.md)                                                                                              |
-| Decision inbox | Human decisions sent to GitHub issues, Telegram or Matrix. Needs the hub host's own `dibs` (step 7).            | [Human gate alerts](beads-hub.md#human-gate-alerts)                                                                                  |
-| Handoff wake   | The hub POSTs to an agent's HTTPS webhook when work is handed to it.                                            | [Wake an agent](beads-hub.md#wake-an-agent-for-its-handoffs)                                                                         |
-| Backup extras  | Off-host copies, the coach trace archive, host health incidents. Local backups already run in a default deploy. | [Revocation and recovery](beads-hub.md#revocation-and-recovery), [Host and backup incidents](beads-hub.md#host-and-backup-incidents) |
-| Chat apps      | ChatGPT and Claude connectors over MCP. Needs `oauth-signing-key` and callback URLs in `enroll.json`.           | [ChatGPT and Claude](beads-hub.md#chatgpt-and-claude)                                                                                |
-| Named spaces   | Separate project and personal lists with their own tools.                                                       | [Create a space](beads-hub.md#create-a-space), [Chat guide](chat.md)                                                                 |
-| Weekly report  | A weekly summary job.                                                                                           | [weekly.md](weekly.md)                                                                                                               |
+| Extra          | What it is                                                                                                  | Where                                                                                                                                |
+| -------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Dispatch       | Starts coding agents for ready work. **macOS launchd only today.** Nothing ships for Linux systemd or cron. | [dispatch.md](dispatch.md), `ops/install-dispatch.sh`                                                                                |
+| ops-sync       | A ten-minute job that syncs PRs, CI and incidents into beads. Needs `ops.json`.                             | [Where the watch list lives](beads-hub.md#where-the-watch-list-lives), `ops/`                                                        |
+| Auto-merge     | PRs from the owner merge themselves when checks pass. Armed by ops-sync, single author.                     | [Decision records](decisions/README.md)                                                                                              |
+| Codex review   | An automated review gate on pull requests.                                                                  | [Decision records](decisions/README.md)                                                                                              |
+| Decision inbox | Human decisions sent to GitHub issues, Telegram or Matrix. Needs the hub host's own `dibs` (step 7).        | [Human gate alerts](beads-hub.md#human-gate-alerts)                                                                                  |
+| Handoff wake   | The hub POSTs to an agent's HTTPS webhook when work is handed to it.                                        | [Wake an agent](beads-hub.md#wake-an-agent-for-its-handoffs)                                                                         |
+| Backup extras  | Off-host copies and host health incidents. Local backups already run in a default deploy.                   | [Revocation and recovery](beads-hub.md#revocation-and-recovery), [Host and backup incidents](beads-hub.md#host-and-backup-incidents) |
+| Chat apps      | ChatGPT and Claude connectors over MCP. Needs `oauth-signing-key` and callback URLs in `enroll.json`.       | [ChatGPT and Claude](beads-hub.md#chatgpt-and-claude)                                                                                |
+| Named spaces   | Separate project and personal lists with their own tools.                                                   | [Create a space](beads-hub.md#create-a-space), [Chat guide](chat.md)                                                                 |
+| Weekly report  | A weekly summary job.                                                                                       | [weekly.md](weekly.md)                                                                                                               |
 
 The runbook mentions machines such as hel, the Pro and a NAS, a private inbox
 repo and Better Stack. Those are the owner's own estate. Replace each with

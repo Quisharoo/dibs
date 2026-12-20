@@ -33,7 +33,7 @@ test('every new work item names exactly one project when enabled', () => {
   });
   const ok = (/** @type {unknown} */ body, operation = 'issues.create') =>
     refusal(policy, operation, body) === undefined;
-  assert.ok(ok(item(['app', 'repo:onemore'])));
+  assert.ok(ok(item(['app', 'repo:myapp'])));
   assert.ok(ok(item(['personal'])));
   for (const labels of [
     [],
@@ -44,7 +44,7 @@ test('every new work item names exactly one project when enabled', () => {
   ])
     assert.match(
       refusal(policy, 'issues.create', item(labels)) ?? '',
-      /Principle 9\. Name the project.*exactly one of repo:\*, personal.*-l app,repo:onemore/,
+      /Principle 9\. Name the project.*exactly one of repo:\*, personal.*-l app,repo:myapp/,
       JSON.stringify(labels)
     );
   // Every create envelope, so a batch cannot carry one unlabelled item.
@@ -202,13 +202,13 @@ test('every create interface can carry the project the policy requires', async (
   assert.deepEqual(
     await invokeTool(gateway, 'create', 'desk', {
       ...done,
-      labels: ['app', 'repo:onemore']
+      labels: ['app', 'repo:myapp']
     }),
     { id: 'hub-1' }
   );
   assert.deepEqual(/** @type {{labels?: string[]}} */ (bodies[0]).labels, [
     'app',
-    'repo:onemore'
+    'repo:myapp'
   ]);
   await assert.rejects(async () =>
     invokeTool(gateway, 'create', 'desk', { ...done, labels: ['bad label'] })

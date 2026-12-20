@@ -176,3 +176,14 @@ time.sleep(10)' &
   );
   assert.equal(run.status, 0, run.stderr);
 });
+
+test('the launcher refuses root before starting anything, saying why', (t) => {
+  const f = fixture(t, 'exit 1');
+  writeFileSync(join(f.bin, 'id'), '#!/usr/bin/env bash\necho 0\n', {
+    mode: 0o700
+  });
+  const run = start(f, { PATH: `${f.bin}:${process.env.PATH}` });
+  assert.equal(run.status, 1);
+  assert.match(run.stderr, /regular user, not root/);
+  assert.doesNotMatch(run.stdout, /Local hub:/);
+});

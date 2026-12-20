@@ -27,16 +27,14 @@ Install the current `ops/run-latest.sh` as `~/.local/bin/beads-run-latest` on
 each scheduler. Create a separate Better Stack heartbeat for each installed job.
 Assign the on-call escalation policy to each heartbeat and monitor, including
 ops-sync. Check the recipient and fallback in that policy. Dispatch starts every
-ten minutes and the Coach archive runs daily at 06:17 local time. Allow grace
-for a full batch (up to twelve hour-long workers) or archive transfer.
+ten minutes. Allow grace for a full batch (up to twelve hour-long workers).
 
 Store only the installed jobs in `~/.config/beads-hub/launchd-heartbeats.json`
 (mode 0600). Replace these placeholders with the private ping URLs.
 
 ```json
 {
-  "ops/dispatch.py": "https://example.invalid/dispatch",
-  "ops/coach_otlp_archive.py": "https://example.invalid/archive"
+  "ops/dispatch.py": "https://example.invalid/dispatch"
 }
 ```
 

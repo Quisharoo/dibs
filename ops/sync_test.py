@@ -135,16 +135,16 @@ class NightlyEvidence(unittest.TestCase):
     def test_select_latest_complete_nightly_for_each_mode(self):
         def run(title):
             return dict(event="workflow_dispatch", conclusion="failure", displayTitle=title)
-        runs = [run("Coach evals / outcomes"), run("Coach evals / replay (nightly)"),
-                run("Coach evals / outcomes (nightly)"), run("Coach Evals / outcomes (nightly)")]
+        runs = [run("App evals / outcomes"), run("App evals / replay (nightly)"),
+                run("App evals / outcomes (nightly)"), run("App Evals / outcomes (nightly)")]
         with patch.object(sync, "command", return_value=runs):
             self.assertIs(sync.latest_run("real-summary-evals"), runs[2],
                           "Verify outcomes: select the current nightly, even after a title case change")
-            self.assertIs(sync.latest_run("nightly-coach-replay"), runs[1])
+            self.assertIs(sync.latest_run("nightly-replay"), runs[1])
             self.assertIsNone(sync.latest_run("stored-summary-evals"))
 
     def test_manual_close_does_not_hide_the_next_failed_run(self):
-        ref = "github:o/r:real-summary-evals:coach-outcomes"
+        ref = "github:o/r:real-summary-evals:app-outcomes"
         closed = dict(id="old", status="closed", closed_at="2026-12-07T18:40:19Z",
                       description="[ops-sync 0123456789abcdef failed]")
         hub = Hub([closed])
@@ -910,9 +910,9 @@ class Reconcile(unittest.TestCase):
             poll()
             self.assertEqual(len(calls), 1)
             disk.return_value.f_bavail = disk.return_value.f_bfree = 10
-            metrics.write_text('2026-12-14T11:55:00Z,90,90,1,2,3,failed,"trace-mirror=stale;coach-backup=insufficient-space"\n')
+            metrics.write_text('2026-12-14T11:55:00Z,90,90,1,2,3,failed,"trace-mirror=stale;db-backup=insufficient-space"\n')
             poll()
-            self.assertIn("coach-backup=insufficient-space", calls[-1][-2])
+            self.assertIn("db-backup=insufficient-space", calls[-1][-2])
             metrics.write_text('2026-12-14T11:55:00Z,90,90,1,2,3,ok,""\n')
             read.return_value.stdout = "2026-12-13T09:59:59Z archive.tar.gz"
             poll()
