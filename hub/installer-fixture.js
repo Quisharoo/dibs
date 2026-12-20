@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cp, symlink } from 'node:fs/promises';
+import { cp, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-/** @param {string} directory */
-export async function stampRelease(directory) {
+/**
+ * @param {string} directory
+ * @param {{key: string, stage?: boolean, installer?: string}} [signed]
+ */
+export async function stampRelease(directory, signed) {
   const assets = join(directory, 'scripts');
   const setupSource = join(assets, 'beads-agent-setup.js');
   await cp(new URL('../scripts', import.meta.url), assets, { recursive: true });
@@ -19,9 +22,14 @@ export async function stampRelease(directory) {
     join(hub, 'node_modules'),
     'dir'
   );
+  if (signed?.installer)
+    await writeFile(join(assets, 'install.sh'), signed.installer);
   const stamping = spawnSync(
     process.execPath,
-    ['scripts/refresh-installer.js'],
+    [
+      'scripts/refresh-installer.js',
+      ...(signed ? ['', signed.key, ...(signed.stage ? ['--stage'] : [])] : [])
+    ],
     {
       cwd: directory,
       encoding: 'utf8'

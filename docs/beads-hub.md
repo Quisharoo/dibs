@@ -84,6 +84,35 @@ match. Before stopping services the deploy uses authenticated `gh api` to
 compare each consumer's main branch with the candidate. A stale hook or failed
 lookup stops the release. Rollbacks stay available.
 
+#### Stable cloud bootstrap
+
+For frequent client releases, give each hub a dedicated Ed25519 installer
+signing key. This is optional. Hubs without one keep the exact installer pins.
+On the deployment host, with owner approval, create the key **once**:
+
+```bash
+(umask 077; set -C; openssl genpkey -algorithm Ed25519 > "$HOME/.config/beads-hub/installer-signing.pem")
+```
+
+Keep it in the operator's private configuration, mode 0600. Protect its backup
+like a release credential. The deployment account is trusted, including
+processes running as that user. Never distribute the private key or the
+release-local `installer-proof.json`. Deployment signs the exact portable
+installer digest and a fresh challenge public key. The listener uses only the
+matching release key to answer nonces. The generated hook verifies both
+signatures before handing any code or cloud credential to the installer. Each
+asset and the binary still have exact pins.
+
+On an existing hub the first keyed release serves proofs while retaining the
+exact-pin hook. The next release migrates every listed consumer to the signing
+public key. Both rollout steps can generate hook PRs. After that only changes to
+the hook itself or its trust anchor require consumer PRs. Keep the first
+proof-capable release as the rollback floor for new cloud installs. An older
+listener cannot satisfy a signed hook. Restore a missing key from backup.
+Planned key replacement requires a coordinated consumer refresh. A compromised
+key requires stopping distribution and removing trust in the old key across
+consumers.
+
 ### Auto-deploy
 
 After the first deploy the hub deploys itself. `beads-hub-autodeploy.timer`
