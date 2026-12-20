@@ -22,6 +22,11 @@ what counts as the public interface.
 
 ### Changed
 
+- `dibs worktree` installs the locked npm dependencies of a newly created
+  worktree (repository root and `hub/`, without lifecycle scripts), so tests and
+  lint run at once. It warns and still prints the path if the install fails
+  (hub-yse68).
+
 - Auto-deploy records a merge that changes no runtime file (prose, CI) as
   deployed without restarting the hub, and a stopping gateway finishes the
   requests in flight before it exits.

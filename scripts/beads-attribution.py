@@ -851,6 +851,25 @@ def groom(binary, args):
         return 2
 
 
+def install_dependencies(root):
+    """Install a new worktree's locked npm dependencies, so tests run at once.
+
+    A fresh worktree has no node_modules. Install without lifecycle scripts, from
+    the lockfile, into each tree that has one (the repository root and hub/).
+    Output goes to stderr because stdout carries only the worktree path. A failed
+    install is a warning: the worktree is still usable and can retry by hand.
+    """
+    for tree in (".", "hub"):
+        folder = root / tree
+        if not (folder / "package-lock.json").is_file():
+            continue
+        try:
+            subprocess.run(["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund", "--prefix", str(folder)],
+                           stdout=sys.stderr, stderr=sys.stderr, check=True, timeout=300)
+        except (OSError, subprocess.SubprocessError) as error:
+            print(f"Installed no dependencies in {folder}: {error}. Run npm run setup there.", file=sys.stderr)
+
+
 def task_worktree(binary, bead):
     """Only explicit repository work needs Git. Never change the caller's checkout."""
     if not BEAD_ID.fullmatch(bead):
@@ -891,6 +910,7 @@ def task_worktree(binary, bead):
         base = git("rev-parse", "--verify", ref)
         git("update-ref", "-d", ref, base)
         git("worktree", "add", "-b", branch, str(root), base)
+        install_dependencies(root)
     if (root.is_symlink() or Path(git("rev-parse", "--show-toplevel", cwd=root)) != root.resolve() or
             Path(git("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=root)).resolve() != common or
             git("symbolic-ref", "HEAD", cwd=root) != "refs/heads/" + branch):

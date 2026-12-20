@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -1123,6 +1129,7 @@ printf '[{"id":"%s","labels":[ "repo:%s" ],"assignee":"%s","status":"in_progress
     return r.stdout.trim();
   };
   const first = tree('hub-a');
+  assert.equal(first.includes('\n'), false);
   writeFileSync(join(first, 'draft'), 'pending');
   assert.equal(tree('hub-a'), first);
   assert.notEqual(tree('hub-b'), first);
@@ -1138,4 +1145,73 @@ printf '[{"id":"%s","labels":[ "repo:%s" ],"assignee":"%s","status":"in_progress
   git('-C', first, 'switch', '-qc', 'other');
   assert.notEqual(run('hub-a').status, 0);
   assert.equal(readFileSync(join(first, 'draft'), 'utf8'), 'pending');
+});
+
+test('a new task worktree installs locked dependencies and keeps stdout to the path (hub-yse68)', (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'dibs-deps-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const cwd = join(home, 'demo');
+  const bin = join(home, 'bin');
+  mkdirSync(bin);
+  // A fake npm records where it ran and prints to stdout like the real one.
+  writeFileSync(
+    join(bin, 'npm'),
+    `#!/bin/sh
+echo "npm $*" >> "$HOME/npm.log"
+echo "added 1 package"
+`,
+    { mode: 0o755 }
+  );
+  const env = {
+    ...process.env,
+    PATH: bin + ':' + process.env.PATH,
+    HOME: home,
+    BEADS_DIR: home,
+    BEADS_HUB_MACHINE: 'test',
+    BEADS_CALLER: 'codex',
+    BEADS_CALLER_SESSION: 'example',
+    BEADS_HUB_SESSION_TOKEN: ''
+  };
+  const opts = { cwd, env, encoding: /** @type {const} */ ('utf8') };
+  execFileSync('git', ['init', '-q', '-b', 'trunk', cwd]);
+  mkdirSync(join(cwd, 'hub'));
+  writeFileSync(join(cwd, 'package-lock.json'), '{}');
+  writeFileSync(join(cwd, 'hub/package-lock.json'), '{}');
+  /** @param {...string} args */
+  const git = (...args) => execFileSync('git', args, opts).trim();
+  git('add', '.');
+  git(
+    '-c',
+    'user.name=Test',
+    '-c',
+    'user.email=test@example.com',
+    'commit',
+    '-qm',
+    'initial'
+  );
+  git('remote', 'add', 'origin', cwd);
+  const fake = join(home, 'bd');
+  writeFileSync(
+    fake,
+    `#!/bin/sh
+printf '[{"id":"%s","labels":["repo:demo"],"assignee":"%s","status":"in_progress","started_at":"one","lease_expires_at":"2099-01-01T00:00:00Z"}]' "$2" "$BEADS_ACTOR"
+`,
+    { mode: 0o755 }
+  );
+  const run = () =>
+    spawnSync('python3', [script, fake, 'worktree', 'hub-a'], opts);
+  const first = run();
+  assert.equal(first.status, 0, first.stderr);
+  assert.match(first.stdout, /^\S+\n$/);
+  const log = readFileSync(join(home, 'npm.log'), 'utf8').trim().split('\n');
+  assert.equal(log.length, 2);
+  assert.match(log[0], /^npm ci --ignore-scripts .* --prefix \S+$/);
+  assert.doesNotMatch(log[0], /\/hub$/);
+  assert.match(log[1], /--prefix \S+\/hub$/);
+  // Resuming reuses the checkout and installs nothing again.
+  assert.equal(run().status, 0);
+  assert.equal(
+    readFileSync(join(home, 'npm.log'), 'utf8').trim().split('\n').length,
+    2
+  );
 });
