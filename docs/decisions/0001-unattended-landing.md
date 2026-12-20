@@ -21,11 +21,12 @@ Status: Accepted 2026-12-14 (owner, hub-segw.7, onemore#3210, beads-hub#61)
   already armed. Conflicts, requested changes and failed required checks on a
   current head let the next PR proceed. Verify that a stale PR stays blocked
   until checks pass again on the updated head.
-- A review carries over a rebase that leaves the PR's diff as reviewed. When the
-  diff changes after a review, ops-sync requests another review once per head
-  only for PRs authored by the configured owner (`auto_merge_author`). Other
-  authors wait for review. A missing first review leaves auto-merge pending. The
-  owner can instead use the manual path below (hub-15tj4).
+- A clean review carries over a rebase or a merge of the base branch when the
+  PR's net diff from its merge base stays the same. When the diff changes,
+  ops-sync requests another review once per head only for PRs authored by the
+  configured owner (`auto_merge_author`). Other authors wait for review. A
+  missing first review leaves auto-merge pending. The owner can instead use the
+  manual path below (hub-15tj4).
 - A Dibs cloud hook refresh can land without a second review when ops-sync
   verifies the exact output from the prepared main release. It checks the owner,
   repository, branch, single parent and complete file trees. Only

@@ -656,29 +656,26 @@ RESOLVE_THREAD = """mutation($id: ID!) { resolveReviewThread(input: {threadId: $
 CLEAN_RECEIPT = re.compile(r"codex-review-receipt:v1.*?Didn't find any major issues.*?\*\*Reviewed commit:\*\* `([0-9a-f]{7,40})`", re.S)
 
 
-def patch_series(repo, base, head):
-    """Return the full head SHA and ordered stable patch IDs, or None if incomplete."""
+def net_patch(repo, base, head):
+    """Return the resolved head and patch ID of the PR's whole diff."""
     try:
         comparison = command("gh", "api", f"repos/{repo}/compare/{base}...{head}")
         commits = comparison["commits"]
-        # GitHub can truncate the comparison. Merge diffs and empty patches
-        # also cannot establish a one-to-one sequence of reviewed changes.
-        if not commits or len(commits) != comparison["total_commits"] or not commits[-1]["sha"].startswith(head):
+        if not commits or len(commits) != comparison["total_commits"]:
             return None
-        ids = []
-        for commit in commits:
-            if len(commit["parents"]) != 1:
-                return None
-            # --verbatim keeps whitespace: in a string or Python indentation it is behaviour.
-            diff = command("gh", "api", "-H", "Accept: application/vnd.github.diff",
-                           f"repos/{repo}/commits/{commit['sha']}", parse=False)
-            result = subprocess.run(["git", "patch-id", "--verbatim"], input=diff, text=True,
-                                    capture_output=True, check=True, timeout=55, cwd="/")
-            fields = result.stdout.split()
-            if len(fields) != 2:
-                return None
-            ids.append(fields[0])
-        return commits[-1]["sha"], ids
+        tip = commits[-1]["sha"]
+        if not tip.startswith(head):
+            return None
+        # A branch update merges the base into the PR. Compare only what
+        # each head adds since its own merge base, independent of history.
+        ancestor = comparison["merge_base_commit"]["sha"]
+        diff = command("gh", "api", "-H", "Accept: application/vnd.github.diff",
+                       f"repos/{repo}/compare/{ancestor}...{tip}", parse=False)
+        # --verbatim keeps whitespace: in a string or Python indentation it is behaviour.
+        result = subprocess.run(["git", "patch-id", "--verbatim"], input=diff, text=True,
+                                capture_output=True, check=True, timeout=55, cwd="/")
+        fields = result.stdout.split()
+        return (tip, fields[0]) if len(fields) == 2 else None
     except (RuntimeError, OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError):
         return None
 
@@ -711,8 +708,8 @@ def review_blockers(repo, number, head, base="main", apply=False):
     if reviewed == head:
         return thread_blockers(repo, number), None
     if receipt:
-        before = patch_series(repo, base, reviewed if same_review else receipt)
-        after = patch_series(repo, base, head) if before else None
+        before = net_patch(repo, base, reviewed if same_review else receipt)
+        after = net_patch(repo, base, head) if before else None
         if after and before[1] == after[1]:
             # Never resolve findings based on a review of a different SHA.
             return thread_blockers(repo, number), before[0]
@@ -853,7 +850,7 @@ def review_status(repo, apply):
             required = not generated and needs_review(repo, pr.get("baseRefOid"), sha, scopes)
             if required:
                 blockers, carried = review_blockers(repo, pr["number"], sha, base, apply)
-                clear = (f"Identical patches to Codex-reviewed {carried}" if carried
+                clear = (f"Identical PR diff to Codex-reviewed {carried}" if carried
                          else "Codex review finished with no open threads")
             else:
                 blockers = thread_blockers(repo, pr["number"])

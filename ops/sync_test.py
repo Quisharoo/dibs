@@ -551,7 +551,7 @@ class AutoMerge(unittest.TestCase):
         self.assertEqual((enabled, hub.writes), ([7], []))
 
     def gh(self, prs, review="completed", threads=(), required=("validation", "codex-review"), more=False,
-           posted=(), reviewed="abc", diffs=None, asked=(), scope=None, files=None, receipts=(), strict=False, classic=None):
+           posted=(), reviewed="abc", diffs=None, merge_head=None, asked=(), scope=None, files=None, receipts=(), strict=False, classic=None):
         """A fake gh: required checks, open PRs, Codex's summary and threads, commit statuses."""
         seen, writes = [], []
         state = '<!-- codex-review-state:v1 {"code_review":{"status":"%s","commit_sha":"%s"}} -->' % (review, reviewed)
@@ -572,15 +572,19 @@ class AutoMerge(unittest.TestCase):
                 return scope
             if "/compare/" in path and diffs is not None:
                 head = path.rsplit("...", 1)[1]
-                if not diffs.get(head):
+                if diffs.get(head) is None:
                     raise RuntimeError("gh api exited 1")
-                commits = [{"sha": f"{head}-{i}", "parents": [{}]} for i in range(len(diffs[head]))]
-                commits[-1]["sha"] = head
-                return {"commits": commits, "total_commits": len(commits)}
-            if "/commits/" in path and not parse:
-                self.assertIn("Accept: application/vnd.github.diff", args)
-                head, _, index = path.split("/")[-1].partition("-")
-                return diffs[head][int(index or -1)]
+                ancestor = "updated-base" if head == merge_head else "fork"
+                if not parse:
+                    self.assertIn("Accept: application/vnd.github.diff", args)
+                    self.assertEqual(path, f"repos/o/r/compare/{ancestor}...{head}")
+                    return diffs[head]
+                commits = [{"sha": head, "parents": [{}]}]
+                if head == merge_head:
+                    commits[0]["parents"].append({"sha": ancestor})
+                    commits.insert(0, {"sha": "reviewed", "parents": [{}]})
+                return {"commits": commits, "total_commits": len(commits),
+                        "merge_base_commit": {"sha": ancestor}}
             if "/compare/" in path:
                 self.assertEqual(path, "repos/o/r/compare/base-sha...abc")
                 if files is None:
@@ -801,7 +805,7 @@ class AutoMerge(unittest.TestCase):
         # marker, so the state still names the first head. dibs#253 stayed pending.
         pr = {"number": 7, "headRefOid": "bbbbbbbbbb22", "baseRefName": "main",
               "author": {"login": sync.AUTO_MERGE_AUTHOR}}
-        changed = {"aaaaaaaaaa11": [self.patch("a.js", "+one")], "bbbbbbbbbb22": [self.patch("a.js", "+two")]}
+        changed = {"aaaaaaaaaa11": self.patch("a.js", "+one"), "bbbbbbbbbb22": self.patch("a.js", "+two")}
         for receipts, state in [(["bbbbbbbbbb"], "success"),     # receipt names the head (10 chars)
                                 (["aaaaaaaaaa"], "pending"),     # only the earlier head was cleared
                                 ([], "pending")]:
@@ -890,27 +894,27 @@ class AutoMerge(unittest.TestCase):
             sync.review_status("o/r", True)
             self.assertEqual(writes[0]["state"], expected)
 
-    def test_rebase_carries_only_the_same_ordered_patches(self):
+    def test_rebase_and_branch_update_carry_only_the_same_net_diff(self):
         old, new = "a" * 40, "b" * 40
         pr = {"number": 7, "headRefOid": new, "baseRefName": "main", "author": {"login": sync.AUTO_MERGE_AUTHOR}}
         first = self.patch("a.js", "+one", at=3)
         shifted = self.patch("a.js", "+one", at=40).replace("index 1..2", "index 3..4")
         second = self.patch("b.js", "+two")
-        for patches, expected in [
-                ([shifted, second], "success"),
-                ([first, self.patch("b.js", "+changed")], "pending"),
-                ([first, self.patch("b.js", "+tw o")], "pending"),
-                ([first, self.patch("b.js", "+ two")], "pending"),
-                ([first, second, self.patch("c.js", "+three")], "pending"),
-                ([first], "pending"),
-                ([second, first], "pending"),
-                ([first, ""], "pending"),
-                (None, "pending")]:
-            _, writes, _, _ = self.gh([pr], reviewed=old, receipts=[old[:10]],
-                                      diffs={old: [first, second], new: patches})
+        for merge_head, diff, expected in [
+                (None, shifted + second, "success"),
+                (new, first + second, "success"),
+                (new, first + self.patch("b.js", "+changed"), "pending"),
+                (None, first + self.patch("b.js", "+tw o"), "pending"),
+                (new, first + self.patch("b.js", "+ two"), "pending"),
+                (new, first + second + self.patch("c.js", "+three"), "pending"),
+                (None, first, "pending"),
+                (new, "", "pending"),
+                (new, None, "pending")]:
+            _, writes, _, _ = self.gh([pr], reviewed=old, receipts=[old[:10]], merge_head=merge_head,
+                                      diffs={old: first + second, new: diff})
             sync.review_status("o/r", True)
             statuses = [w for w in writes if "state" in w]
-            self.assertEqual([w["state"] for w in statuses], [expected], patches)
+            self.assertEqual([w["state"] for w in statuses], [expected], diff)
             self.assertEqual(sum("body" in w for w in writes), int(expected == "pending"))
             if expected == "success":
                 self.assertIn(old, statuses[0]["description"])
@@ -918,7 +922,7 @@ class AutoMerge(unittest.TestCase):
     def test_requested_review_receipt_can_carry_after_another_rebase(self):
         old, new = "a" * 40, "b" * 40
         pr = {"number": 7, "headRefOid": new, "author": {"login": sync.AUTO_MERGE_AUTHOR}}
-        diffs = {sha: [self.patch("a.js", "+one")] for sha in (old, new)}
+        diffs = {sha: self.patch("a.js", "+one") for sha in (old, new)}
         _, writes, _, _ = self.gh([pr], reviewed="earlier", receipts=[old], diffs=diffs)
         sync.review_status("o/r", True)
         self.assertEqual([w["state"] for w in writes], ["success"])
@@ -927,7 +931,7 @@ class AutoMerge(unittest.TestCase):
     def test_rebase_never_carries_findings_or_failed_reviews(self):
         old, new = "a" * 40, "b" * 40
         pr = {"number": 7, "headRefOid": new, "author": {"login": sync.AUTO_MERGE_AUTHOR}}
-        diffs = {sha: [self.patch("a.js", "+one")] for sha in (old, new)}
+        diffs = {sha: self.patch("a.js", "+one") for sha in (old, new)}
         for review, receipts, threads in [
                 ("completed", [], [(sync.CODEX, True)]),
                 ("completed", [old], [(sync.CODEX, False, old)]),
@@ -941,7 +945,7 @@ class AutoMerge(unittest.TestCase):
     @staticmethod
     def patch(name, line, at=1):
         return (f"diff --git a/{name} b/{name}\nindex 1..2 100644\n--- a/{name}\n+++ b/{name}\n"
-                f"@@ -{at},2 +{at},3 @@ ctx\n ctx\n{line}\n")
+                f"@@ -{at},1 +{at},2 @@ ctx\n ctx\n{line}\n")
 
     def test_prs_sharing_a_head_get_the_worst_verdict(self):
         # beads-hub#100 review: a clear PR must not overwrite another's failure on the same commit.
