@@ -35,7 +35,10 @@ const page = z.object({
  * @property {Stage} total - Created to closed.
  */
 
-/** @param {number[]} hours @returns {Stage} */
+/**
+ * @param {number[]} hours
+ * @returns {Stage}
+ */
 function stage(hours) {
   const sorted = hours.filter(Number.isFinite).sort((a, b) => a - b);
   if (!sorted.length) return { count: 0 };

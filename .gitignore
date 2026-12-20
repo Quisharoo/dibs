@@ -20,3 +20,5 @@ __pycache__/
 # Operator and per-release signing material
 installer-signing.pem
 installer-proof.json
+
+/.claude/worktrees/

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { lstatSync, readFileSync } from 'node:fs';
 import { isIPv4 } from 'node:net';
 import process from 'node:process';
 
@@ -40,6 +40,9 @@ for (const path of new Set(paths)) {
   }
   let content;
   try {
+    if (!lstatSync(path).isFile()) {
+      continue;
+    }
     content = readFileSync(path);
   } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
