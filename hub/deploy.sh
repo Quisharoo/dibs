@@ -444,7 +444,10 @@ stop_jobs() {
   for job in "${jobs[@]}"; do
     [[ -f $units/$job.timer ]] || continue
     systemctl --user disable --now "$job.timer" || return
-    systemctl --user stop "$job.service" || return
+    # Let running oneshots finish unless they could hold the old schema open.
+    if (( ${#pending[@]} )); then
+      systemctl --user stop "$job.service" || return
+    fi
   done
   if [[ -f $units/$telegram ]]; then
     systemctl --user disable --now "$telegram" || return
