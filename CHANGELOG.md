@@ -13,6 +13,10 @@ what counts as the public interface.
 
 ### Added
 
+- Task spaces can opt into [private attachments](docs/attachments.md) with
+  `attachments.json`. Grant `attach`, `list_attachments` and `get_attachment`
+  for MCP, HTTP or the updated `dibs` wrapper.
+
 - Configure task spaces independently with `space-<name>-policy.json`. Gate
   instructions follow the active policy. Dispatch workers can opt into
   `read_gate` in `dispatch.json`.
