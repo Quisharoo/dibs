@@ -1,5 +1,7 @@
 [Unit]
 Description=Send the evening dispatch digest
+ConditionPathExists=%h/.config/beads-hub/telegram.env
+ConditionPathExists=%h/.config/beads-hub/ops.json
 
 [Timer]
 OnCalendar=*-*-* 19:00:00 UTC

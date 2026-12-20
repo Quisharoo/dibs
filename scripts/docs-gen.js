@@ -114,11 +114,16 @@ async function timers(root) {
       : gap
         ? `${readableSpan(gap)} after the last run ends`
         : 'never repeats';
-    rows.push(`| \`${name}\` | ${schedule} | ${one(keys, 'Description')} |`);
+    const needs = (keys.get('ConditionPathExists') ?? [])
+      .map((path) => `\`${path.split('/').at(-1)}\``)
+      .join(', ');
+    rows.push(
+      `| \`${name}\` | ${schedule} | ${one(keys, 'Description')} | ${needs || 'Always'} |`
+    );
   }
   return [
-    '| Timer | Runs | Description |',
-    '| ----- | ---- | ----------- |',
+    '| Timer | Runs | Description | On when this exists |',
+    '| ----- | ---- | ----------- | ------------------- |',
     ...rows
   ].join('\n');
 }

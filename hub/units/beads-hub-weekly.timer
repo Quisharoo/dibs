@@ -1,5 +1,6 @@
 [Unit]
 Description=Collect mature weekly cohorts and retry missed weeks
+ConditionPathExists=%h/.config/beads-hub/ops.json
 
 [Timer]
 OnCalendar=*-*-* 04:15:00 UTC
