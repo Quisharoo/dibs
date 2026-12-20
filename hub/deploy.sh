@@ -624,7 +624,7 @@ if [[ -f $config/enroll.json && ( $mode == deploy || -f $release/hub/enroll.js )
   fi
   [[ $(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:18135/v0/beads/context) == 401 ]]
 fi
-if [[ -f $config/household.json && -f $release/hub/household.js ]]; then
+if [[ -f $config/household.json && ( -f $release/hub/items.js || -f $release/hub/household.js ) ]]; then
   systemctl --user is-active --quiet beads-hub-household.service
   {
     printf 'header = "Authorization: Bearer %s"\n' "$(< "$config/household-token")"

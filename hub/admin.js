@@ -110,11 +110,11 @@ export function administration(
           kind === 'cli' && !rule.tools.length
             ? (rule.grants ?? {})
             : {
-                [kind === 'household'
-                  ? 'household'
-                  : kind === 'cli'
-                    ? 'work CLI'
-                    : 'work']: rule.tools
+                [kind === 'cli'
+                  ? 'work CLI'
+                  : kind === 'automation'
+                    ? 'work'
+                    : kind]: rule.tools
               };
         rows.push({
           kind,

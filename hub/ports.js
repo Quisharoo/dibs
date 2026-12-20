@@ -10,7 +10,7 @@ export const PORTS = Object.freeze({
   public: 18132,
   gateway: 18133,
   enrollment: 18135,
-  household: 18136,
+  legacyItems: 18136,
   cloud_read: 18137,
   workflow_webhook: 18139
 });

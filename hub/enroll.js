@@ -23,7 +23,6 @@ import {
 } from './cli.js';
 import { clientsBehind, recordClient } from './clients.js';
 import { openHumanGates } from './gates.js';
-import { householdReadTools } from './household.js';
 import {
   bearerToken,
   clientAddress,
@@ -31,6 +30,7 @@ import {
   createGatewayServer
 } from './http.js';
 import { installerProof } from './installer-proof.js';
+import { itemReadTools } from './items.js';
 import { html, layout, styleHash } from './page.js';
 import { passkeyScript, passkeyScriptHash, passkeys } from './passkey.js';
 import { people, signIns } from './people.js';
@@ -1052,7 +1052,7 @@ export function enrollment(
       const read = (/** @type {string} */ tool) =>
         cli
           ? cliReadTools.includes(tool)
-          : workReadTools.includes(tool) || householdReadTools.includes(tool);
+          : workReadTools.includes(tool) || itemReadTools.includes(tool);
       if (req.method === 'GET')
         return res.type('html').send(
           approvePage({

@@ -1,10 +1,5 @@
-import { householdTools, registerHousehold } from './household.js';
+import { registerItems, usesItems } from './items.js';
 import { registerTools } from './tools.js';
-
-/** @param {string[]} tools */
-export function personal(tools) {
-  return householdTools.some((tool) => tools.includes(tool));
-}
 
 /** @param {string} space
  * @param {string[]} tools */
@@ -33,8 +28,8 @@ export async function registerSpaces(server, spaces, actor, grants, sessions) {
   for (const { name, gateway, tools } of spaces) {
     const allowed = tools.filter((t) => grants[name]?.includes(t));
     if (!allowed.length) continue;
-    if (personal(tools))
-      registerHousehold(server, gateway, actor, allowed, name + '__');
+    if (usesItems(tools))
+      registerItems(server, gateway, actor, allowed, name + '__');
     else
       await registerTools(
         server,

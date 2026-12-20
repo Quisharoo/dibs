@@ -11,6 +11,7 @@ import { createAutomationApp } from './automation.js';
 import { assertInlineAllowed } from './csp-fixture.js';
 import { conventionsRoute, enrollment, listenPrivate } from './enroll.js';
 import { LOOPBACK, createGatewayApp, createGatewayServer } from './http.js';
+import { itemTools } from './items.js';
 import { styleHash } from './page.js';
 import { createPublicApp } from './public.js';
 
@@ -429,9 +430,16 @@ const githubFetch = async () =>
 
 before(async () => {
   public_listener = await createPublicApp(gateway, {
-    household: async () => ({
-      items: [{ id: 'home-1', title: 'Milk', status: 'open' }]
-    }),
+    custom: [
+      {
+        name: 'household',
+        tools: itemTools,
+        legacyRegistry: 'household.json',
+        gateway: async () => ({
+          items: [{ id: 'home-1', title: 'Milk', status: 'open' }]
+        })
+      }
+    ],
     origin: ORIGIN,
     secret: randomBytes(32).toString('hex'),
     github_client_id: 'fixture-client',
@@ -645,10 +653,10 @@ async function authorize(
   assert.match(
     consentPage,
     resource === HOME
-      ? /household board/
+      ? /household space/
       : approve
         ? /Dibs spaces and tools/
-        : /work board/
+        : /work space/
   );
   // Consent adds only the stylesheet hash; form targets are unchanged.
   const consentPolicy = String(page.headers.get('content-security-policy'));
@@ -737,7 +745,7 @@ function callMcp(token, message, path = '/mcp') {
   });
 }
 
-test('binds owner consent and tokens to one board', async (t) => {
+test('binds owner consent and tokens to one space', async (t) => {
   mockGithubExchange(t);
   const path = '/household/mcp';
   const list = { method: 'tools/list' };
@@ -957,7 +965,14 @@ for (const mode of ['household', 'read', 'parallel', 'reconnect']) {
       const oauth = await createPublicApp(gateway, {
         app,
         approval: app.approval,
-        household: gateway,
+        custom: [
+          {
+            name: 'household',
+            tools: itemTools,
+            legacyRegistry: 'household.json',
+            gateway
+          }
+        ],
         origin: ORIGIN,
         secret: randomBytes(32).toString('hex'),
         redirect_uris: [CALLBACK],

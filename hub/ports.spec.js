@@ -34,7 +34,7 @@ test('each unit binds the port its listener owns', () => {
   const units = {
     'beads-hub-dolt.service': PORTS.dolt,
     'beads-hub-core.service': PORTS.core,
-    'beads-hub-household.service': PORTS.household
+    'beads-hub-household.service': PORTS.legacyItems
   };
   const dir = new URL('units/', import.meta.url);
   for (const name of readdirSync(dir)) {

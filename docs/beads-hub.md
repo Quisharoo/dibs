@@ -12,7 +12,7 @@ checkout. Why the hand-off loop works as it does:
 | 18131             | Beads v1.4.0 HTTP  | None                   |
 | 18132             | MCP and OAuth      | Funnel HTTPS on 443    |
 | 18133             | CLI and automation | Tailnet HTTPS on 10443 |
-| 18136             | Household HTTP     | None                   |
+| 18136             | Legacy item API    | None                   |
 | serve.sock        | Private gateway    | Tailnet HTTPS on 10000 |
 
 Keep core credentials on the hub. Only the gateway and an optional local
@@ -427,7 +427,7 @@ Each connection:
 3. Return to the connection tab, wait for consent and select **Allow**. The
    server assigns the actor and checks the grant on every call; the subject,
    client and audience must all match. ChatGPT caches the connector’s tool list
-   until you select **Refresh**. Do that after an update. Existing household
+   until you select **Refresh**. Do that after an update. Existing single-space
    grants keep their permissions. The old add and list names map to add_items
    and list_items. Each of done, edit and reopen authorizes only its
    corresponding action in update_items. For example, a done-only grant cannot
@@ -624,8 +624,7 @@ The gateway then refuses any new work issue without acceptance criteria, from
 `dibs`, MCP, HTTP tools and batch creates alike, before it reaches core. The
 refusal tells the caller to add `--acceptance`. The file is read on each write,
 so edits need no restart. Without it, nothing is enforced. An invalid file
-refuses writes with 503 until the owner fixes it. Household and custom spaces
-are not affected.
+refuses writes with 503 until the owner fixes it. Other spaces are unaffected.
 
 Set `"memory_actors": ["owner-machine"]` to allow work-queue memory writes only
 from the listed machine credentials. Use an empty list to refuse all memory
@@ -668,86 +667,20 @@ Set `"human_gate": false` to accept any reason, or replace the format:
 The inbox renders only Principle 5 gates as cards; others show their raw text.
 Custom spaces check gates against Principle 5.
 
-## Optional household board
+## Item tools in a space
 
-For a new setup, [create a named personal space](#create-a-space). The following
-instructions cover the original space named `household` and its dedicated
-private credentials. An existing board can join the Dibs connector as it stands.
-No data move is needed.
-
-The tailnet gateway serves a second Beads database on a separate authenticated
-loopback core. Each board has its own registry. Grant a front door one fresh key
-per board. Use the same actor name across registries if needed. Never copy a key
-between boards. The server chooses the project, upstream token and actor.
-Tailnet household access needs no public listener, enrollment or OAuth changes.
-
-For [ChatGPT and Claude](#chatgpt-and-claude), provision this board first, then
-restart automation. The installer listener exposes the household resource when
-the board is configured and code approval is enabled. Older single-board grants
-stay scoped to their original board. The separate standalone GitHub listener
-requires `BEADS_PUBLIC_HOUSEHOLD=1` in `hub.env` to expose this resource.
-
-Provision once on the service host with Dolt running. Check the new paths and
-database are unused. In a fresh Bash shell as the service user run
-
-```bash
-set -eC
-umask 077
-config="$HOME/.config/beads-hub"
-state="$HOME/.local/state/beads-hub"
-test ! -e "$state/dolt/beads_household"
-mkdir "$state/household"
-cd "$state/household"
-git init -q
-"$HOME/services/beads-hub/bin/bd" init --server --external --server-port 18130 \
-  --skip-hooks --skip-agents --prefix home --database beads_household
-openssl rand -hex 32 > "$config/household-token"
-printf '{}\n' > "$config/household.json"
-```
-
-Deploy normally. The release probes the second core and both gateway routes.
-Backups include the second database under `household` beside the work snapshot.
-
-Give each front door a unique actor and a random 32-byte bearer (64 hex
-characters). Store the bearer in the front door's secret store. Keep the core
-token on the hub. Put only the SHA-256 digest of the bearer text without a
-newline in the mode 0600 `household.json` registry. For example
-
-```json
-{
-  "kitchen": {
-    "sha256": "<64 lowercase hex characters>",
-    "tools": [
-      "add_items",
-      "list_items",
-      "update_items",
-      "plan_meal",
-      "shopping_list"
-    ]
-  }
-}
-```
-
-Limit the tools array as needed. To revoke one actor, run the following in
-`~/.config/beads-hub` as the sole writer. Both routes recheck every request.
-
-```bash
-(umask 077 && tmp=$(mktemp ./household.XXXXXXXX) && jq 'del(.kitchen)' household.json > "$tmp" && mv "$tmp" household.json)
-```
-
-Call `https://<host>:10443/household` from a trusted backend with tailnet
-access. Send `Authorization: Bearer <key>` and JSON on every POST. Keep the key
-out of browser code. Use Streamable HTTP MCP at `/mcp` or send the arguments
-directly to `/tools/<name>` under that base.
+[Create a space](#create-a-space) with the item tools you need. These examples
+use a space called `errands`. A connector prefixes each tool with the space
+name, for example `errands__add_items`.
 
 | Tool          | Example arguments                                                                       |
 | ------------- | --------------------------------------------------------------------------------------- |
 | add_items     | `{"title":"Milk","shopping":true}` (omit shopping for a to-do)                          |
 | add_items     | `{"items":["Milk","Eggs","Bread"],"shopping":true,"idempotency_key":"trip-1"}`          |
 | list_items    | `{"kind":"shopping","status":"open","search":"milk"}`                                   |
-| list_items    | `{"ids":["home-abc","home-def"]}`                                                       |
+| list_items    | `{"ids":["errands-abc","errands-def"]}`                                                 |
 | update_items  | `{"items":[{"title":"Milk","reason":"completed"},{"title":"Eggs","reason":"removed"}]}` |
-| update_items  | `{"items":[{"id":"home-abc","reopen":true,"new_title":"Oat milk"}]}`                    |
+| update_items  | `{"items":[{"id":"errands-abc","reopen":true,"new_title":"Oat milk"}]}`                 |
 | plan_meal     | `{"date":"2027-01-03","title":"Soup","ingredients":["Carrots"]}`                        |
 | shopping_list | `{}`                                                                                    |
 
@@ -821,10 +754,19 @@ Personal spaces use the shared connector. Keep project and personal tools in
 separate spaces. In a new Dibs connection, `list_spaces` shows approved names
 and the current time. Tools include the space name, such as
 `errands__shopping_list` or `garden__ready`. The
-[item examples](#optional-household-board) use the same arguments. Privately
+[item examples](#item-tools-in-a-space) use the same arguments. Privately
 enrolled apps with tool grants can also use the private listener's `/mcp`.
 Reconnect older OAuth apps to select more spaces. The standalone GitHub listener
 keeps its existing single-board routes.
+
+### Compatibility with older installs
+
+Hubs with an existing `household.json` registry still load that space from its
+original database. The old `/household/mcp` audience, private tool routes, token
+and `home-` IDs stay with that space. The standalone listener still requires
+`BEADS_PUBLIC_HOUSEHOLD=1` for that route. Use the shared connector for new
+connections. The old name remains reserved to avoid reusing grants. Removing the
+registry can strand existing clients and data.
 
 ### Project spaces on the command line
 
@@ -852,7 +794,7 @@ or back up additional spaces.
 
 ## Named approvers
 
-For a team or household, create a private `people.json` beside `enroll.json`
+For multiple approvers, create a private `people.json` beside `enroll.json`
 (mode 0600). The owner keeps the sign-in from `enroll.json` and any existing
 passkeys. Give each member a separate sign-in. For example, on a Tailscale hub
 with a GitHub decision inbox, replace the placeholders in this file.
