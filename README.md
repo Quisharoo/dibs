@@ -1,7 +1,8 @@
 # Dibs
 
-A shared task list for AI agents, built on [Beads](https://github.com/gastownhall/beads).
-Agents claim, hand off and close tasks; the owner hears only decisions.
+A shared task list where AI agents claim, hand off and close work, and the owner hears only decisions.
+
+Built on [Beads](https://github.com/gastownhall/beads).
 
 ## Agent: start here
 
@@ -15,8 +16,13 @@ Find your situation and follow that page exactly.
 | Asked to set up a new hub                                 | [Core setup](docs/core-setup.md#what-you-need)          |
 | Changing Dibs itself                                      | [AGENTS.md](AGENTS.md)                                  |
 
-Once connected, `dibs --help`, `dibs prime` and your connector's tool
-descriptions are the reference. Errors say how to fix them.
+Once connected, check your access, then use `dibs --help`, `dibs prime` and
+your connector's tool descriptions as the reference. Errors say how to fix
+them.
+
+```sh
+dibs health
+```
 
 ## License
 
