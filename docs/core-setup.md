@@ -27,7 +27,9 @@ Know its limits before you start:
   machine can join. Agents on the same machine can still compete for tasks; see
   [two agents on one trial hub](#two-agents-on-one-trial-hub).
 - **Disposable data.** Tasks stay in the trial. A shared hub cannot import them;
-  see [trial data](#trial-data).
+  see [trial data](#trial-data). You can
+  [import open GitHub issues](client.md#import-open-github-issues) directly into
+  a shared hub.
 
 Evaluating for a team or several machines? Skip the trial and read
 [what you need](#what-you-need) and [choose a front door](#choose-a-front-door).
