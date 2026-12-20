@@ -101,6 +101,10 @@ tar -xzf "$work/dolt.tar.gz" -C "$work"
 install -m 755 "$work/dolt-linux-amd64/bin/dolt" "$bin/dolt"
 origin=$work/origin.git
 git init -q --bare -b main "$origin"
+# A push can start detached auto-maintenance in the origin, whose lock file
+# vanishes mid-copy and fails the clone below (maintenance.lock: No such file).
+git -C "$origin" config maintenance.auto false
+git -C "$origin" config receive.autogc false
 git -C "$repo" push -q "$origin" HEAD:refs/heads/main
 checkout=$work/beads-hub
 git clone -q "$origin" "$checkout"
