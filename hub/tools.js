@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { readTokenFile } from './cache.js';
 import { PRINCIPLE_5, gateFormat, parseGate } from './human-gate.js';
-import { loadPolicy, refusal } from './policy.js';
+import { createRules, loadPolicy, refusal } from './policy.js';
 
 /** @import { CallToolResult } from '@modelcontextprotocol/sdk/types.js' */
 /** @import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js' */
@@ -13,8 +13,8 @@ const LIMIT = z.number().int().min(1).max(100).default(25);
 const TITLE = z.string().min(1).max(255);
 const DESCRIPTION = z.string().max(16000);
 const PRIORITY = z.number().int().min(0).max(4);
-// A label such as app, repo:myapp or personal. policy.json may require one
-// project label on every create, so every create interface must carry labels.
+// Labels are free-form here. policy.json may require one project label on
+// every create, so every create interface must carry labels.
 const LABEL = z.string().regex(/^[a-z\d][\w:.-]{0,63}$/i);
 const STATUS = z.enum(['open', 'in_progress', 'blocked', 'closed']);
 const ISSUE_TYPE = z.enum(['task', 'bug', 'feature', 'epic', 'chore']);
@@ -27,7 +27,10 @@ const GATE_REASON = z.union([z.string(), z.record(z.string(), z.unknown())]);
  * gateFormat reads the hub's human_gate setting; a gateway without one checks
  * gates against Principle 5.
  *
- * @typedef {((name: string, actor: string, request: CoreRequest) => Promise<unknown>) & {gateFormat?: () => Promise<import('./human-gate.js').GateFormat | false>}} Gateway
+ * createRules reads the create rules the hub's policy enforces; a gateway
+ * without one enforces none.
+ *
+ * @typedef {((name: string, actor: string, request: CoreRequest) => Promise<unknown>) & {gateFormat?: () => Promise<import('./human-gate.js').GateFormat | false>, createRules?: () => Promise<string[]>}} Gateway
  */
 
 export class ToolError extends Error {
@@ -125,6 +128,10 @@ export function createGateway(tokenFile, project_id, port, policyFile) {
     }
   };
   gateway.gateFormat = async () => gateFormat((await policy())?.human_gate);
+  gateway.createRules = async () => {
+    const rules = await policy();
+    return rules ? createRules(rules) : [];
+  };
   return gateway;
 }
 
@@ -191,7 +198,7 @@ const TOOLS = Object.freeze({
     })
   ),
   create: tool(
-    'Create a Beads issue. Give labels an area and exactly one project, such as ["app", "repo:myapp"], or ["personal"] for the owner\'s own tasks.',
+    'Create a Beads issue.',
     {
       parent: ID.describe(
         'Existing parent issue ID. Creates a parent-child link.'
@@ -365,11 +372,28 @@ export function isTool(name) {
   return Object.hasOwn(TOOLS, name);
 }
 
-/** @param {string[]} scopes */
-export function toolIndex(scopes) {
+/**
+ * What a tool description adds for this gateway: the create rules its policy
+ * enforces, in the words of the refusal (policy.js createRules). Nothing when
+ * the operator configured none, so a generic hub stays neutral. An invalid
+ * policy adds nothing here; the write itself is refused with the reason.
+ *
+ * @param {Gateway} gateway
+ * @returns {Promise<Record<string, string>>}
+ */
+export async function toolGuidance(gateway) {
+  const rules = (await gateway.createRules?.().catch(() => [])) ?? [];
+  return rules.length ? { create: ' ' + rules.join(' ') } : {};
+}
+
+/**
+ * @param {string[]} scopes
+ * @param {Record<string, string>} [guidance] - From toolGuidance.
+ */
+export function toolIndex(scopes, guidance = {}) {
   return scopes.filter(isTool).map((name) => ({
     name,
-    description: TOOLS[name].description,
+    description: TOOLS[name].description + (guidance[name] ?? ''),
     inputSchema: z.toJSONSchema(TOOLS[name].schema, { io: 'input' })
   }));
 }
@@ -392,7 +416,7 @@ export function invokeTool(gateway, name, actor, input) {
  * @param {string} [prefix]
  * @param {ReturnType<typeof import('./workspace.js').workspaceSessions>} [sessions]
  */
-export function registerTools(
+export async function registerTools(
   server,
   gateway,
   actor,
@@ -401,6 +425,7 @@ export function registerTools(
   prefix = '',
   sessions
 ) {
+  const guidance = await toolGuidance(gateway);
   const start = prefix + 'start_session';
   if (sessions && allowed.some((name) => !workReadTools.includes(name))) {
     server.registerTool(
@@ -434,6 +459,7 @@ export function registerTools(
   }
   for (const [name, tool] of Object.entries(TOOLS)) {
     if (!allowed.includes(name)) continue;
+    const description = tool.description + (guidance[name] ?? '');
     const scoped = !workReadTools.includes(name) ? sessions : undefined;
     /**
      * @param {unknown} input
@@ -468,7 +494,7 @@ export function registerTools(
       scoped
         ? {
             description:
-              tool.description +
+              description +
               ' For parallel agents, pass the session_id from ' +
               start +
               '.',
@@ -476,7 +502,7 @@ export function registerTools(
               session_id: SESSION_ID.optional()
             })
           }
-        : { description: tool.description, inputSchema: tool.schema },
+        : { description, inputSchema: tool.schema },
       handle
     );
   }

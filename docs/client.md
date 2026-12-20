@@ -213,7 +213,8 @@ claims and JSON output use the native CLI.
 The hub checks every write against its owner's rules, and each refusal names the
 rule and the fix. Run `dibs conventions` first. Common rules:
 
-- **Acceptance:** pass `--acceptance "<done when>"` on every `dibs create`.
+- **Acceptance:** when the owner requires it, pass `--acceptance "<done when>"`
+  on every `dibs create`.
 - **Project label:** when the owner lists projects, every new issue needs
   exactly one `repo:<name>` or `personal` label, for example
   `dibs create "Fix login" -l app,repo:myapp --acceptance "..."`.

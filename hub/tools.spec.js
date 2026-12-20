@@ -9,6 +9,7 @@ import { test } from 'node:test';
 import { createAutomationApp, mountTasks } from './automation.js';
 import { LOOPBACK, createGatewayServer } from './http.js';
 import { parseGate } from './human-gate.js';
+import { projectLabelRule, refusal } from './policy.js';
 import { ToolError, createGateway, invokeTool } from './tools.js';
 
 const decision = {
@@ -281,4 +282,100 @@ test('a grant without gate or label gets neither, over HTTP or MCP', async (t) =
   );
   assert.equal((await post(writer, '/garden/tools/label', label)).status, 200);
   assert.deepEqual(calls, ['gate:writer', 'label:writer']);
+});
+
+test('the create tool states only the rules the hub policy enforces', async (t) => {
+  // Principle: policy.json is the one owner of workflow rules (hub-0fyi.54).
+  const dir = await mkdtemp(join(tmpdir(), 'guidance-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, 'automation.json');
+  const key = randomBytes(32).toString('hex');
+  await writeFile(file, '{}');
+  await writeFile(join(dir, 'token'), 'internal');
+  await writeFile(
+    join(dir, 'cli.json'),
+    JSON.stringify({
+      writer: {
+        sha256: createHash('sha256').update(key).digest('hex'),
+        tools: [],
+        grants: { garden: ['create', 'list'] }
+      }
+    })
+  );
+  const policyFile = join(dir, 'policy.json');
+  const app = createAutomationApp(async () => assert.fail(), file);
+  mountTasks(app, file, {
+    name: 'garden',
+    tools: ['create', 'list'],
+    // No core is reached: only descriptions are read.
+    gateway: createGateway(join(dir, 'token'), 'workspace', 1, policyFile)
+  });
+  const server = createGatewayServer(app).listen(0, LOOPBACK);
+  t.after(() => {
+    server.close();
+    server.closeAllConnections();
+  });
+  await once(server, 'listening');
+  const addr = server.address();
+  assert(addr && typeof addr === 'object');
+  const base = 'http://127.0.0.1:' + addr.port + '/garden';
+  const headers = {
+    'Content-Type': 'application/json',
+    Accept: 'application/json, text/event-stream',
+    Authorization: 'Bearer ' + key
+  };
+  /** @param {{tools: {name: string, description: string}[]}} listed */
+  const create = (listed) =>
+    listed.tools.find((tool) => tool.name === 'create')?.description ?? '';
+  /** The create description over MCP and over the HTTP tool index. */
+  const descriptions = async () => [
+    create(
+      (
+        await (
+          await fetch(base + '/mcp', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              jsonrpc: '2.0',
+              id: 1,
+              method: 'tools/list'
+            })
+          })
+        ).json()
+      ).result
+    ),
+    create(await (await fetch(base + '/tools', { headers })).json())
+  ];
+  const neutral = async () => {
+    for (const description of await descriptions())
+      assert.equal(
+        description,
+        'Create a Beads issue.',
+        'The create tool states a rule policy.json does not enforce. Take create rules from createRules(policy) in policy.js only.'
+      );
+  };
+  await neutral();
+
+  const policy = { require_acceptance: true, projects: ['repo:*'] };
+  await writeFile(policyFile, JSON.stringify(policy));
+  // Each rule is stated in the words the gateway refuses a create with.
+  const noAcceptance = refusal(policy, 'issues.create', {
+    title: 't',
+    labels: ['repo:a']
+  });
+  const noProject = refusal(policy, 'issues.create', {
+    title: 't',
+    acceptance_criteria: 'done when'
+  });
+  const label = projectLabelRule(policy.projects);
+  assert.ok(noAcceptance && noProject?.includes(label));
+  for (const description of await descriptions()) {
+    assert.ok(description.startsWith('Create a Beads issue. '));
+    assert.ok(description.includes(noAcceptance), description);
+    assert.ok(description.includes(label), description);
+  }
+
+  // A rule the operator removes stops being stated, with no restart.
+  await writeFile(policyFile, '{}');
+  await neutral();
 });

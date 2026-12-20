@@ -14,16 +14,16 @@ const pools = new WeakMap();
  *
  * @param {Object | undefined} owner
  * @param {string | undefined} key
- * @param {(server: McpServer) => void} register
+ * @param {(server: McpServer) => void | Promise<void>} register
  */
-function acquireServer(owner, key, register) {
+async function acquireServer(owner, key, register) {
   if (owner && key) {
     const bucket = pools.get(owner)?.get(key);
     const reused = bucket?.pop();
     if (reused) return reused;
   }
   const server = new McpServer({ name: 'Dibs', version: '1.0.0' });
-  register(server);
+  await register(server);
   return server;
 }
 
@@ -59,7 +59,7 @@ function releaseServer(owner, key, server) {
 /**
  * @param {import('express').Request} request
  * @param {import('express').Response} response
- * @param {(server: McpServer) => void} register
+ * @param {(server: McpServer) => void | Promise<void>} register
  * @param {{owner?: Object, key?: string}} [pool]
  */
 export async function serveMcp(request, response, register, pool) {
@@ -79,7 +79,7 @@ export async function serveMcp(request, response, register, pool) {
     });
     return;
   }
-  const server = acquireServer(pool?.owner, pool?.key, register);
+  const server = await acquireServer(pool?.owner, pool?.key, register);
   const transport = new StreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
     enableJsonResponse: true
