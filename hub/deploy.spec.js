@@ -445,6 +445,26 @@ esac
   return { config, root, release, stub, prepared };
 }
 
+test('a configured signer cannot silently fall back to an unsigned prepared release', async (t) => {
+  const { config, root, release } = await preparedRelease(t);
+  await writeFile(join(config, 'enroll.json'), '{}');
+  const key = join(config, 'installer-signing.pem');
+  await writeFile(key, 'fixture', { mode: 0o600 });
+  const unsigned = await release();
+  assert.equal(unsigned.status, 2, unsigned.stderr);
+  assert.match(unsigned.stderr, /Installer signing configuration/);
+  await chmod(key, 0o644);
+  const unsafe = await release();
+  assert.equal(unsafe.status, 2, unsafe.stderr);
+  assert.match(unsafe.stderr, /unsafe installer-signing/);
+  await unlink(key);
+  await mkdir(join(root, 'current'));
+  await writeFile(join(root, 'current', 'installer-proof.json'), '{}');
+  const missing = await release();
+  assert.equal(missing.status, 2, missing.stderr);
+  assert.match(missing.stderr, /Missing or unsafe installer-signing/);
+});
+
 test('rejects a stale consumer before switching a prepared release', async (t) => {
   const { config, root, release, stub, prepared } = await preparedRelease(t);
   await writeFile(join(prepared, 'installer.sha256'), 'a'.repeat(64));

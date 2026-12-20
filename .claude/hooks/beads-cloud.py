@@ -12,7 +12,7 @@ import tempfile
 home = Path.home()
 config = home / ".config/beads-hub"
 binary = home / ".local/bin/bdh"
-digest = "a716a595138203acdff31b8c94b778f9d74e31c9034c445346e5886542c41a7d"
+
 
 
 def pinned_ca():
@@ -116,16 +116,26 @@ def fetch_and_run(host, env, key, trust, pair):
     download = env.copy()
     if proxy := env.get("BEADS_HUB_PROXY"):
         download.update(https_proxy=proxy, HTTPS_PROXY=proxy, no_proxy="", NO_PROXY="")
-    script = subprocess.check_output(
-        ["curl", "-qfsS", *trust, "--max-time", "15", f"https://{host}/install/v2"],
+    nonce = os.urandom(32).hex()
+    response = subprocess.check_output(
+        ["curl", "-qfsS", *trust, "--max-time", "15", f"https://{host}/install/v2?nonce={nonce}"],
         env=download,
     )
-    own = b"70eda24d620d1b2fb49d1eec338ffb3747af0518fa68b470775c7b5be47a6cad  beads-agent-setup.js"
-    if script.count(own) != 1:
-        raise ValueError("Refresh the Dibs setup hook. Client release mismatch.")
-    canonical = script.replace(own, b"0" * 64 + b"  beads-agent-setup.js")
-    if hashlib.sha256(canonical).hexdigest() != digest:
-        raise ValueError("Refresh the Dibs setup hook. Installer release mismatch.")
+    # Node is already required by the installer. Only verified bytes reach Bash.
+    script = subprocess.check_output(["node", "-e", """
+const {createHash, verify} = require('node:crypto');
+const {installer, witness, signature, proof} = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+if (typeof installer !== 'string' || typeof witness !== 'string') process.exit(1);
+function valid(pin, message, sig) {
+    return verify(null, Buffer.from(message), {
+        key: Buffer.from(pin, 'base64'), format: 'der', type: 'spki'
+    }, Buffer.from(sig, 'base64'));
+}
+const digest = createHash('sha256').update(installer).digest('hex');
+if (!valid('MCowBQYDK2VwAyEAxpuhw+QugKhDxTr/3GazLwPB5Sc7Dp+0JTNVK4Px9iw=', 'dibs-installer-v1:' + digest + ':' + witness, signature) ||
+    !valid(witness, 'dibs-challenge-v1:' + process.argv[1], proof)) process.exit(1);
+process.stdout.write(installer);
+""", nonce], input=response, env=download)
     env["BEADS_HUB_HOST"] = host
     if pair:
         args = ["--session"] if pair == "--pair-session" else []

@@ -161,3 +161,18 @@ and the install runs with the operator's credentials.
 
 Use `npm run test:ops` on the Mac to exercise the installed sandbox. Dispatch
 timings and individual logs live under `~/Library/Logs/ops-dispatch`.
+
+## Evening digest
+
+When Telegram is the primary decision channel and ops-sync is configured, the
+hub sends one message at 19:00 UTC, even on quiet days. It covers the configured
+author's same-repository `dispatch/` PRs targeting main in `pr_repos`. Merges
+count since the last successful digest (initially 24 hours). Open PRs are a
+snapshot. Stuck is the subset flagged by ops-sync's rules. Needed rework counts
+PRs in either group with a follow-up commit, including conflict repairs. Long
+lists show a sample alongside the full count.
+
+The digest runs independently of activity-feed targets. After a failure systemd
+retries twice at ten-minute intervals. Inspect the user journal for
+`beads-hub-digest.service`. A successful send records the cutoff in
+`~/.local/state/beads-hub/digest-through` and suppresses repeats that UTC day.

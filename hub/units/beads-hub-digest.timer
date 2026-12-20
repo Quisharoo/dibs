@@ -1,0 +1,8 @@
+[Unit]
+Description=Send the evening dispatch digest
+
+[Timer]
+OnCalendar=*-*-* 19:00:00 UTC
+
+[Install]
+WantedBy=timers.target

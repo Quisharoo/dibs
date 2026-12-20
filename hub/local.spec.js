@@ -63,6 +63,44 @@ start_local`,
   return { ...result, seconds: (Date.now() - began) / 1000 };
 }
 
+test('local workspace init explicitly disables prompts and cannot read launcher input', (t) => {
+  const f = fixture(t, 'exit 0');
+  mkdirSync(join(f.state, 'workspace'));
+  writeFileSync(
+    join(f.bin, 'bd'),
+    `#!/usr/bin/env bash
+[[ $1 == init ]] || exit 3
+if read -r -t 1 incoming; then
+  echo 'workspace init consumed launcher input' >&2
+  exit 4
+fi
+for arg; do
+  [[ $arg == --non-interactive ]] && exit 0
+done
+echo 'missing bd init --non-interactive' >&2
+exit 5
+`,
+    { mode: 0o700 }
+  );
+  const run = spawnSync(
+    'bash',
+    [
+      '-c',
+      `source hub/local.sh
+work=$1 client_bin=$2 name=hub stage='creating the workspace (first start only)'
+root_wrapper() { shift; "$@"; }
+root=(root_wrapper)
+init_workspace`,
+      'test',
+      f.state,
+      join(f.bin, 'bd')
+    ],
+    { encoding: 'utf8', input: 'unexpected input\n', timeout: 5000 }
+  );
+  assert.equal(run.error, undefined);
+  assert.equal(run.status, 0, run.stderr);
+});
+
 test('a service that never listens fails within DIBS_START_TIMEOUT, naming the step and log', (t) => {
   const f = fixture(t, 'exec sleep 30');
   const run = start(f, { DIBS_START_TIMEOUT: '2' });

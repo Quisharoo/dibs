@@ -11,6 +11,7 @@ import {
   invokeTool,
   isTool,
   registerTools,
+  toolGuidance,
   toolIndex,
   workTools
 } from './tools.js';
@@ -152,19 +153,25 @@ export function mountTasks(app, file, { name: space, gateway, tools }) {
         return;
       }
       const allowed = tools.filter((tool) => identity.tools.includes(tool));
+      const guidance = await toolGuidance(gateway);
       if (request.path === base + '/tools') {
         if (request.method !== 'GET')
           return response.set('Allow', 'GET').sendStatus(405);
         return response
           .set('Cache-Control', 'no-store')
-          .json({ scopes: allowed, tools: toolIndex(allowed) });
+          .json({ scopes: allowed, tools: toolIndex(allowed, guidance) });
       }
       if (request.params.tool === undefined)
         return serveMcp(
           request,
           response,
           (server) => registerTools(server, gateway, identity.actor, allowed),
-          { owner: gateway, key: `${identity.actor}:${allowed.join(',')}` }
+          {
+            owner: gateway,
+            // Idle servers keep the descriptions they registered with, so a
+            // policy change must not be served one from before it.
+            key: `${identity.actor}:${allowed.join(',')}:${JSON.stringify(guidance)}`
+          }
         );
       if (request.method !== 'POST') return response.sendStatus(405);
       const name = request.params.tool;

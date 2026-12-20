@@ -253,6 +253,7 @@ Every hub unit runs in `beads-hub.slice`. Read from `hub/units`:
 | `beads-hub-automation.service`       |       128M |      25% |
 | `beads-hub-backup.service`           |       256M |      25% |
 | `beads-hub-core.service`             |       256M |      25% |
+| `beads-hub-digest.service`           | slice only |     none |
 | `beads-hub-dolt.service`             |       768M |      50% |
 | `beads-hub-gate-alerts.service`      |       128M |      15% |
 | `beads-hub-handoff-wake.service`     |       128M |      15% |
@@ -586,6 +587,7 @@ timer below. The public unit is installed, stopped and disabled. Read from
 | `beads-hub-activity-feed.timer` | 1 minute after the last run ends   | Check for bead status changes to post                |
 | `beads-hub-autodeploy.timer`    | 5 minutes after the last run ends  | Check Beads Hub main for a new release               |
 | `beads-hub-backup.timer`        | `OnCalendar=*-*-* 03:05:00 UTC`    | Nightly Beads Hub backup                             |
+| `beads-hub-digest.timer`        | `OnCalendar=*-*-* 19:00:00 UTC`    | Send the evening dispatch digest                     |
 | `beads-hub-gate-alerts.timer`   | 20 seconds after the last run ends | Check for new Beads human gates                      |
 | `beads-hub-handoff-wake.timer`  | 1 minute after the last run ends   | Check for unclaimed agent handoffs                   |
 | `beads-hub-ops-sync.timer`      | `OnCalendar=*:0/10`                | Reconcile operational beads every ten minutes        |

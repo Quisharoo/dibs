@@ -5,6 +5,7 @@ import {
   randomBytes,
   timingSafeEqual
 } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { lstat, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -29,10 +30,11 @@ import {
   createGatewayApp,
   createGatewayServer
 } from './http.js';
+import { installerProof } from './installer-proof.js';
 import { html, layout, styleHash } from './page.js';
 import { passkeyScript, passkeyScriptHash, passkeys } from './passkey.js';
 import { people, signIns } from './people.js';
-import { loadPolicy, projectLabelRule } from './policy.js';
+import { createRules, loadPolicy } from './policy.js';
 import { telegramPairing } from './telegram-pairing.js';
 import { ACTOR, workReadTools, workTools } from './tools.js';
 
@@ -313,12 +315,13 @@ export const NO_CONVENTIONS =
 const GATE_SECTION = '## Needing the owner';
 
 /**
- * Include the hub's project rule and the gate syntax from conventions.md.example.
+ * Include the create rules the hub's policy enforces, and the gate syntax from
+ * conventions.md.example.
  *
  * @param {string} directory
  */
 export async function defaultConventions(directory) {
-  const { projects } = await loadPolicy(join(directory, 'policy.json'));
+  const rules = createRules(await loadPolicy(join(directory, 'policy.json')));
   const example = await readFile(
     new URL('conventions.md.example', import.meta.url),
     'utf8'
@@ -331,8 +334,8 @@ export async function defaultConventions(directory) {
   const end = example.indexOf('\n## ', start + GATE_SECTION.length);
   return (
     NO_CONVENTIONS +
-    '\nEvery create needs `--acceptance "<done when>"`.\n\n' +
-    (projects ? projectLabelRule(projects) + '\n\n' : '') +
+    '\n' +
+    rules.map((rule) => rule + '\n\n').join('') +
     example.slice(start, end < 0 ? undefined : end + 1)
   );
 }
@@ -654,7 +657,21 @@ export function enrollment(
       .type('text/markdown')
       .send(await renderJoin(host, parsed.private_ca === true));
   });
+  const proofFile = new URL('../installer-proof.json', import.meta.url);
+  const proof = existsSync(proofFile) ? installerProof(proofFile) : null;
   app.get(['/install', '/install/v2'], async (req, res) => {
+    const nonce = req.query.nonce;
+    if (req.path === '/install/v2' && nonce !== undefined) {
+      if (!proof) return res.sendStatus(503);
+      if (typeof nonce !== 'string' || !/^[a-f0-9]{64}$/.test(nonce))
+        return res.sendStatus(400);
+      const installer = await renderInstaller(undefined, mode);
+      if (createHash('sha256').update(installer).digest('hex') !== proof.digest)
+        return res.sendStatus(503);
+      return res
+        .set('Cache-Control', 'no-store')
+        .json({ installer, ...proof.answer(nonce) });
+    }
     res
       .type('text')
       .send(

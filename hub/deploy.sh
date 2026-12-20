@@ -246,6 +246,21 @@ DOLT_ROOT_PATH="$dolt_root" "$root/bin/dolt" config --global --add metrics.disab
 release="$root/releases/$sha"
 stage=$(mktemp -d "$root/releases/.stage.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
+signing=()
+if [[ $mode == deploy && -f $config/enroll.json ]]; then
+  key="$config/installer-signing.pem"
+  if [[ -e $key || -L $key || -f $root/current/installer-proof.json ]]; then
+    if [[ ! -f $key || -L $key || ! -O $key || $(stat -c %a "$key") != 600 ]]; then
+      echo 'Missing or unsafe installer-signing.pem. Restore the operator-owned mode 0600 key.' >&2
+      exit 2
+    fi
+    signing=("$key")
+    # Serve proofs from the existing hub before migrating any consumers.
+    if [[ -d $root/current && ! -f $root/current/installer-proof.json ]]; then
+      signing+=(--stage)
+    fi
+  fi
+fi
 if [[ $mode == deploy ]]; then
   if [[ ! -f $release/.prepared ]]; then
     node_path=$(realpath "$(command -v node)")
@@ -259,7 +274,7 @@ if [[ $mode == deploy ]]; then
       enroll=()
       [[ ! -f $config/enroll.json ]] || enroll=("$config/enroll.json")
       # The served installer names the hub's approval mode, so pin that copy.
-      "$node_path" scripts/refresh-installer.js ${enroll[@]+"${enroll[@]}"} > installer.sha256
+      "$node_path" scripts/refresh-installer.js "${enroll[@]}" "${signing[@]}" > installer.sha256
       bash hub/prepare-core.sh "$stage/release" "$stage"
       ln -s "$node_path" node
       touch .prepared
@@ -274,6 +289,23 @@ if [[ $mode == deploy ]]; then
 fi
 [[ -f $release/.prepared ]]
 if [[ $mode == deploy && -f $config/enroll.json ]]; then
+  if (( ${#signing[@]} )) || [[ -e $release/installer-proof.json ]]; then
+    # A deferred release must still match the active signing configuration.
+    if [[ ! -s $release/installer-proof.json || ! -f $key ]] ||
+       ! "$release/node" --input-type=module -e '
+         import { createPrivateKey } from "node:crypto";
+         import { readFileSync } from "node:fs";
+         import { pathToFileURL } from "node:url";
+         const [release, key] = process.argv.slice(1);
+         const { publicPin, installerProof } = await import(pathToFileURL(release + "/hub/installer-proof.js"));
+         const proof = installerProof(pathToFileURL(release + "/installer-proof.json"));
+         if (proof.signer !== publicPin(createPrivateKey(readFileSync(key))) ||
+             proof.digest !== readFileSync(release + "/installer.sha256", "utf8").trim()) process.exit(1);
+       ' "$release" "$key"; then
+      echo 'Installer signing configuration differs from the prepared release. Prepare a newer commit.' >&2
+      exit 2
+    fi
+  fi
   installer_sha=$(< "$release/installer.sha256")
   [[ $installer_sha =~ ^[a-f0-9]{64}$ ]]
   # Older releases render one installer for every mode and record none.
@@ -374,7 +406,7 @@ backup_unit=beads-hub-backup.service
 timer=beads-hub-backup.timer
 all_units=(beads-hub.slice "${services[@]}" "$public_unit" "$backup_unit" "$timer")
 # Each is a .timer and the .service it starts. Older releases may lack some.
-jobs=(beads-hub-reclaim beads-hub-gate-alerts beads-hub-handoff-wake beads-hub-activity-feed beads-hub-ops-sync beads-hub-weekly)
+jobs=(beads-hub-reclaim beads-hub-gate-alerts beads-hub-handoff-wake beads-hub-activity-feed beads-hub-ops-sync beads-hub-weekly beads-hub-digest)
 # Auto-deploy runs this script, so a deploy never stops it, only (re)enables it.
 autodeploy=beads-hub-autodeploy
 telegram=beads-hub-telegram.service
@@ -569,6 +601,10 @@ if [[ -f $config/enroll.json && ( $mode == deploy || -f $release/hub/enroll.js )
   if [[ $mode == deploy ]]; then
     curl -fsS http://127.0.0.1:18135/install/v2 -o "$stage/installer"
     printf '%s  %s\n' "$installer_sha" "$stage/installer" | sha256sum --check
+    if [[ -s $release/installer-proof.json ]]; then
+      curl -fsS "http://127.0.0.1:18135/install/v2?nonce=$(printf %064d 0)" -o "$stage/proof"
+      jq -erj '.installer' "$stage/proof" | cmp - "$stage/installer"
+    fi
   fi
   [[ $(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:18135/v0/beads/context) == 401 ]]
 fi

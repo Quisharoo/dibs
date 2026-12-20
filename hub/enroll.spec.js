@@ -30,6 +30,7 @@ import {
 } from './enroll.js';
 import { LOOPBACK, createGatewayApp, createGatewayServer } from './http.js';
 import { stampRelease } from './installer-fixture.js';
+import { projectLabelRule, refusal } from './policy.js';
 
 test('one-time enrollment separates public requests from owner consent', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'enroll-'));
@@ -1199,17 +1200,40 @@ test('the hub serves its own join guide and owner conventions', async (t) => {
   );
   assert.match(defaults, /"kind":"decision"/);
   assert.match(defaults, /"kind":"task"/);
-  assert.doesNotMatch(defaults, /project label/);
+  // Principle: policy.json is the one owner of workflow rules (hub-0fyi.54).
+  // A hub whose operator configured none must not tell agents to follow any.
+  assert.doesNotMatch(
+    defaults,
+    /acceptance|project label/i,
+    'Default conventions state a rule policy.json does not enforce. Take create rules from createRules(policy) in policy.js only.'
+  );
   await writeFile(
     join(directory, 'policy.json'),
     JSON.stringify({ projects: ['team:*', 'shared'] })
   );
+  const labelled = await (
+    await fetch(gateway + '/conventions', { headers })
+  ).text();
+  assert.match(labelled, /project label.*exactly one of team:\*, shared/);
+  assert.doesNotMatch(labelled, /acceptance/i);
+  const policy = { require_acceptance: true, projects: ['repo:*'] };
+  await writeFile(join(directory, 'policy.json'), JSON.stringify(policy));
   const configured = await fetch(gateway + '/conventions', { headers });
   assert.equal(configured.status, 200);
-  assert.match(
-    await configured.text(),
-    /project label.*exactly one of team:\*, shared/
+  const rules = await configured.text();
+  // The page states each rule in the words the gateway refuses a create with.
+  const noAcceptance = refusal(policy, 'issues.create', {
+    title: 't',
+    labels: ['repo:a']
+  });
+  assert.ok(noAcceptance && rules.includes(noAcceptance));
+  assert.ok(
+    refusal(policy, 'issues.create', {
+      title: 't',
+      acceptance_criteria: 'done when'
+    })?.includes(projectLabelRule(policy.projects))
   );
+  assert.ok(rules.includes(projectLabelRule(policy.projects)));
   await copyFile(
     new URL('conventions.md.example', import.meta.url),
     join(directory, 'conventions.md')

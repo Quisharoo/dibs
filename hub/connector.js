@@ -27,7 +27,7 @@ export function decodeGrant(space, tools) {
  * @param {Record<string,string[]>} grants
  * @param {ReturnType<typeof import('./workspace.js').workspaceSessions>} [sessions]
  */
-export function registerSpaces(server, spaces, actor, grants, sessions) {
+export async function registerSpaces(server, spaces, actor, grants, sessions) {
   /** @type {string[]} */
   const visible = [];
   for (const { name, gateway, tools } of spaces) {
@@ -35,7 +35,15 @@ export function registerSpaces(server, spaces, actor, grants, sessions) {
     if (!allowed.length) continue;
     if (personal(tools))
       registerHousehold(server, gateway, actor, allowed, name + '__');
-    else registerTools(server, gateway, actor, allowed, name + '__', sessions);
+    else
+      await registerTools(
+        server,
+        gateway,
+        actor,
+        allowed,
+        name + '__',
+        sessions
+      );
     visible.push(name);
   }
   server.registerTool(

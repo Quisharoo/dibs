@@ -48,6 +48,11 @@ what counts as the public interface.
 
 ### Changed
 
+- The `create` tool description and the default `dibs conventions` page state
+  the acceptance and project-label rules only when `policy.json` enforces them
+  (`require_acceptance`, `projects`), in the words of the refusal. A hub with no
+  policy no longer tells agents to follow either. Nothing to do.
+
 - `dibs ready` piped to `head` stops quietly instead of printing a Python
   traceback, and the "More available" notice prints after the last item.
 
