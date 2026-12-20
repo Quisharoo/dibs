@@ -2,16 +2,16 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { createFileCache } from './cache.js';
-import { registerSpaces } from './connector.js';
+import { registerSpaces, spaceInstructions } from './connector.js';
 import { bearerToken, createGatewayApp } from './http.js';
 import { serveMcp } from './mcp.js';
 import {
   ACTOR,
-  TASK_INSTRUCTIONS,
   ToolError,
   invokeTool,
   isTool,
   registerTools,
+  taskInstructions,
   toolGuidance,
   toolIndex,
   toolSchemas,
@@ -134,7 +134,7 @@ export function createAutomationApp(gateway, file, limits, spaces) {
         res,
         (server) => registerSpaces(server, spaces, actor, grants),
         undefined,
-        TASK_INSTRUCTIONS
+        spaceInstructions(spaces, grants)
       );
     });
   mountTasks(app, file, { name: 'work', gateway, tools: workTools });
@@ -162,7 +162,7 @@ export function mountTasks(app, file, { name: space, gateway, tools }) {
         return;
       }
       const allowed = tools.filter((tool) => identity.tools.includes(tool));
-      const guidance = await toolGuidance(gateway);
+      const guidance = await toolGuidance(gateway, space);
       if (request.path === base + '/tools') {
         if (request.method !== 'GET')
           return response.set('Allow', 'GET').sendStatus(405);
@@ -175,14 +175,23 @@ export function mountTasks(app, file, { name: space, gateway, tools }) {
         return serveMcp(
           request,
           response,
-          (server) => registerTools(server, gateway, identity.actor, allowed),
+          (server) =>
+            registerTools(
+              server,
+              gateway,
+              identity.actor,
+              allowed,
+              '',
+              undefined,
+              space
+            ),
           {
             owner: gateway,
             // Idle servers keep the descriptions they registered with, so a
             // policy change must not be served one from before it.
-            key: `${identity.actor}:${allowed.join(',')}:${JSON.stringify(guidance)}`
+            key: `${space}:${identity.actor}:${allowed.join(',')}:${JSON.stringify(guidance)}`
           },
-          TASK_INSTRUCTIONS
+          taskInstructions(allowed.includes('show') ? [space] : [])
         );
       if (request.method !== 'POST') return response.sendStatus(405);
       const name = request.params.tool;

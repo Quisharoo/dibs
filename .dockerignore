@@ -5,6 +5,7 @@ hub/*.spec.js
 !hub/package-lock.json
 !hub/local.sh
 !hub/dolt-root.sh
+!hub/work-prefix
 !hub/prepare-core.sh
 !hub/core-linux-*.pin
 !hub/core-memory-author.patch

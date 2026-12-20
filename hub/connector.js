@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { registerItems, usesItems } from './item-tools.js';
-import { registerTools } from './tools.js';
+import { registerTools, taskInstructions } from './tools.js';
 
 // deploy.sh installs hub/ under releases/<commit>. Use this loaded module's
 // path so a switch of the current symlink cannot relabel a running process.
@@ -21,6 +21,22 @@ export function decodeGrant(space, tools) {
     if (tool) (result[name] ??= []).push(tool);
   }
   return { ...result };
+}
+
+/**
+ * @param {import('./spaces.js').Space[]} spaces
+ * @param {Record<string,string[]>} grants
+ */
+export function spaceInstructions(spaces, grants) {
+  return taskInstructions(
+    spaces
+      .filter(
+        ({ name, tools }) =>
+          tools.includes('show') && grants[name]?.includes('show')
+      )
+      .map(({ name }) => name),
+    true
+  );
 }
 
 /**
@@ -45,7 +61,8 @@ export async function registerSpaces(server, spaces, actor, grants, sessions) {
         actor,
         allowed,
         name + '__',
-        sessions
+        sessions,
+        name
       );
     visible.push(name);
   }

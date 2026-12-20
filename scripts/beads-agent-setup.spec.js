@@ -14,7 +14,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { stampRelease } from '../hub/installer-fixture.js';
-import { TASK_ID_SHAPE } from '../hub/tools.js';
+import { taskIdShape } from '../hub/tools.js';
 
 const SCRIPT = fileURLToPath(new URL('beads-agent-setup.js', import.meta.url));
 
@@ -117,8 +117,8 @@ test('replaces upstream project hooks and preserves unrelated settings', (t) => 
   assert.match(instructions, /work__start_session/);
   assert.match(instructions, /dibs ready/);
   assert.ok(
-    instructions.includes(TASK_ID_SHAPE),
-    'HUB_GUIDANCE describes a task id in its own words. Repeat TASK_ID_SHAPE from hub/tools.js, the one definition (the setup script ships as a single file and cannot import it).'
+    instructions.includes(taskIdShape()),
+    'HUB_GUIDANCE describes a task id in its own words. Repeat taskIdShape from hub/tools.js, the one definition (the setup script ships as a single file and cannot import it).'
   );
   assert.match(
     instructions,
