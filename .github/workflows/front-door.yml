@@ -2,7 +2,8 @@ name: Front door
 
 # The proxy front door end to end on a fresh runner with no Tailscale: Caddy
 # with its internal CA, a real deploy, owner-key sign-in, approval and a human
-# gate (decision 0007, hub-a9xbb). Not a required check.
+# gate (decision 0007, hub-a9xbb). A required check, so it runs on every pull
+# request: it is the only one that runs a real deploy, tests included.
 on:
   workflow_dispatch:
   schedule:
@@ -10,22 +11,6 @@ on:
   pull_request:
     branches:
       - main
-    paths:
-      - .github/workflows/front-door.yml
-      - scripts/e2e/**
-      - scripts/install.sh
-      - scripts/refresh-installer.js
-      - hub/admin.js
-      - hub/approval-page.js
-      - hub/deploy.sh
-      - hub/enroll.js
-      - hub/http.js
-      - hub/page.js
-      - hub/prepare-core.sh
-      - hub/units/**
-      - docs/core-setup.md
-      - docs/beads-hub.md
-      - docs/client.md
 
 permissions:
   contents: read
