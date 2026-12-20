@@ -380,6 +380,19 @@ export async function createPublicApp(gateway, config) {
     throw new Error('OAuth database migration failed');
   }
 
+  /**
+   * @param {string} subject
+   * @param {string} client
+   * @param {string} audience
+   */
+  function findGrant(subject, client, audience) {
+    return database
+      .prepare(
+        'SELECT actor, tools FROM hub_grants WHERE subject=? AND client=? AND audience=?'
+      )
+      .get(subject, client, audience);
+  }
+
   const app = config.app ?? createGatewayApp();
   const metadata = oauthProviderAuthServerMetadata(auth);
   const metadata_path = '/.well-known/oauth-protected-resource';
@@ -513,6 +526,28 @@ export async function createPublicApp(gateway, config) {
         true
       );
     }
+    if (approval && !login && form.get('accept') === 'true') {
+      // The browser session can change between owner approval and consent.
+      const params = new URLSearchParams(oauth_query);
+      const session = await auth.api.getSession({
+        headers: oauthRequest(request, origin, undefined).headers
+      });
+      if (
+        !session ||
+        !findGrant(
+          session.user.id,
+          params.get('client_id') ?? '',
+          params.get('resource') ?? ''
+        )
+      ) {
+        response
+          .status(403)
+          .send(
+            'This session does not match the approved connection. Restart sign-in from your app.'
+          );
+        return;
+      }
+    }
     const body = login
       ? { oauth_query, provider: 'github' }
       : { oauth_query, accept: form.get('accept') === 'true' };
@@ -639,11 +674,7 @@ export async function createPublicApp(gateway, config) {
             !payload.cnf
           ) {
             if (approval) {
-              const grant = database
-                .prepare(
-                  'SELECT actor, tools FROM hub_grants WHERE subject=? AND client=? AND audience=?'
-                )
-                .get(sub, payload.client_id, audience);
+              const grant = findGrant(sub, payload.client_id, audience);
               if (grant) {
                 tools = z
                   .array(z.string())
