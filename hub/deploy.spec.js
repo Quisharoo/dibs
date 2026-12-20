@@ -550,6 +550,12 @@ test('reclaim observes the release windows and uses twice the claim TTL', async 
   await writeFile(join(root, 'bin', 'bd'), '#!/bin/sh\nprintf "%s\\n" "$*"\n', {
     mode: 0o700
   });
+  await mkdir(join(root, 'current'), { recursive: true });
+  await writeFile(
+    join(root, 'current', 'node'),
+    '#!/bin/sh\nprintf "node %s\\n" "${1##*/}"\n',
+    { mode: 0o700 }
+  );
   await stub(
     'flock',
     '[[ "$*" == "-sn -E 75 9" || "$*" == "-sn -E 75 8" ]] || exit 98\n[[ "$TEST_LOCK_HELD" == "$4" ]] && exit 75\nexit 0'
@@ -585,7 +591,8 @@ test('reclaim observes the release windows and uses twice the claim TTL', async 
   assert.equal(run('1900', '8'), '');
   assert.equal(run('1900', '9'), '');
   assert.equal(run('1900', '', 'active'), '');
-  assert.equal(run('1900'), 'reclaim --older-than 10m');
+  // Expired leases first, then claims a session left behind.
+  assert.equal(run('1900'), 'reclaim --older-than 10m\nnode release-stale.js');
 });
 
 /**
