@@ -164,7 +164,14 @@ export function createGatewayApp({
     response.on('finish', () => {
       // The path (never the query, which can carry codes) and, for a refusal,
       // why, so a client that saw tools vanish can be traced (hub-d3xqb).
-      const reason = response.locals.reason;
+      // Every 401 says whether a bearer came, even where no handler names why.
+      const reason =
+        response.locals.reason ??
+        (response.statusCode === 401
+          ? bearerToken(request)
+            ? 'bearer_rejected'
+            : 'no_bearer'
+          : undefined);
       console.info(
         'request method=%s path=%s status=%s%s',
         request.method,
