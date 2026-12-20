@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { test } from 'node:test';
+import { format } from 'node:util';
 import { logSafe } from './http.js';
 
 const http = new URL('http.js', import.meta.url).href;
@@ -37,4 +38,33 @@ test('a logged path or reason cannot add fields or lines', () => {
   assert.equal(logSafe('/mcp'), '/mcp');
   assert.equal(logSafe('a b\nstatus=200'), 'a_b_status_200');
   assert.equal(logSafe('x'.repeat(500)).length, 160);
+});
+
+test('every 401 is logged with whether a bearer came (hub-d3xqb)', async (t) => {
+  const { createGatewayApp, createGatewayServer } = await import('./http.js');
+  const app = createGatewayApp();
+  app.use((_request, response) => response.sendStatus(401));
+  const server = createGatewayServer(app).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  /** @type {string[]} */
+  const lines = [];
+  t.mock.method(console, 'info', (/** @type {unknown[]} */ ...args) => {
+    lines.push(format(...args));
+  });
+  const address = /** @type {import('node:net').AddressInfo} */ (
+    server.address()
+  );
+  const base = `http://127.0.0.1:${address.port}/context`;
+  await fetch(base);
+  await fetch(base, { headers: { Authorization: 'Bearer nope' } });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.ok(
+    lines.some((line) => line.endsWith(' reason=no_bearer')),
+    lines.join('\n')
+  );
+  assert.ok(
+    lines.some((line) => line.endsWith(' reason=bearer_rejected')),
+    lines.join('\n')
+  );
 });
