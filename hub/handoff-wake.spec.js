@@ -84,6 +84,41 @@ test('wakes once per unclaimed handoff, resends after an hour, retries a failed 
   assert.ok(!('a' in JSON.parse(await readFile(stateFile, 'utf8'))));
 });
 
+test('sends the bearer key when a target has one', async (t) => {
+  const { directory, stateFile } = await setup(t);
+  await writeFile(
+    join(directory, 'handoff-wake.json'),
+    JSON.stringify({
+      targets: [
+        {
+          label: 'handoff-grokbot',
+          url: 'https://bot.test/wake',
+          bearer: 'k1'
+        },
+        { label: 'handoff-other', url: 'https://other.test/wake' }
+      ]
+    })
+  );
+  /** @type {Record<string, string|null>} */
+  const auth = {};
+  /** @type {typeof fetch} */
+  const send = async (url, init) => {
+    const u = String(url);
+    if (u.startsWith('http://127.0.0.1'))
+      return Response.json({
+        has_more: false,
+        items: [{ id: 'a', status: 'open', assignee: null }]
+      });
+    auth[u] = new Headers(init?.headers).get('authorization');
+    return new Response(null, { status: 200 });
+  };
+  assert.equal(await handoffWake({ directory, stateFile, send }), 2);
+  assert.deepEqual(auth, {
+    'https://bot.test/wake': 'Bearer k1',
+    'https://other.test/wake': null
+  });
+});
+
 test('rejects a non-https webhook', async (t) => {
   const { directory, stateFile } = await setup(t);
   await writeFile(

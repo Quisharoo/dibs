@@ -18,7 +18,12 @@ const config = z.object({
   targets: z
     .array(
       z.union([
-        z.object({ label, url: z.string().url().startsWith('https://') }),
+        z.object({
+          label,
+          url: z.string().url().startsWith('https://'),
+          // Sent as `Authorization: Bearer <bearer>` for receivers that need a key.
+          bearer: z.string().min(1).optional()
+        }),
         // A channel from channels.js, configured by its own file.
         z.strictObject({
           label,
@@ -162,7 +167,11 @@ export async function handoffWake({
           () => null,
           (/** @type {Error} */ error) => error.message
         )
-      : await deliver(/** @type {{url:string}} */ (target).url, label, due);
+      : await deliver(
+          /** @type {{url:string, bearer?:string}} */ (target),
+          label,
+          due
+        );
     if (failure) {
       // Leave them unsent so the next run tries again.
       console.error('%s wake failed: %s', label, failure);
@@ -183,15 +192,18 @@ export async function handoffWake({
   /**
    * Ids only: the agent reads the beads itself, with its own credentials.
    *
-   * @param {string} url
+   * @param {{url:string, bearer?:string}} hookTarget
    * @param {string} label
    * @param {string[]} ids
    * @returns {Promise<string|null>} Why it failed, or null.
    */
-  async function deliver(url, label, ids) {
+  async function deliver({ url, bearer }, label, ids) {
+    /** @type {Record<string,string>} */
+    const headers = { 'Content-Type': 'application/json' };
+    if (bearer) headers.Authorization = 'Bearer ' + bearer;
     const hook = await send(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({ label, ids }),
       redirect: 'error',
       signal: AbortSignal.timeout(10000)
