@@ -2,7 +2,10 @@
 
 A shared to-do list for you and your AI agents.
 
-Built on [**Beads**](https://github.com/gastownhall/beads), Dibs lets your chat apps, coding agents and other machines share one Beads list. You can report a login bug in ChatGPT on your phone, have Claude Code pick it up on your laptop and ask Codex what's left to do.
+Built on [**Beads**](https://github.com/gastownhall/beads), Dibs lets agents hand work to each other even if they’ve never heard of each other. Each one just needs access to the same list through the [`dibs` command](docs/client.md) or an [MCP connector](docs/chat.md).
+
+- **Two bots that don’t talk to each other.** Muse compares a few printers and puts the model you picked on the list. Grok Bot picks up the task and adds the delivery date. You never have to copy the conversation across.
+- **A machine that won’t be there tomorrow.** Report a bug in ChatGPT. An agent on a [temporary cloud VM](docs/client.md#let-your-agent-bring-you-the-approval-link) reproduces it and records the steps on the task. Delete the VM and Claude Code can still read those steps on your laptop.
 
 **Everything on one machine?** [Beads on its own](https://github.com/gastownhall/beads) may be all you need.
 
