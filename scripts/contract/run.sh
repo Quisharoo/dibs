@@ -132,6 +132,26 @@ check 'released bead is open without owner or lease' jq -e \
   '.[0] | .status == "open" and (.assignee // "") == "" and .lease_expires_at == null and .heartbeat_at == null' \
   <<< "$(bd show "$id" --json)"
 
+# Exercise the real session wrapper. Core may reuse started_at on reacquisition.
+(
+  git init -q "$work/contract"
+  cd "$work/contract"
+  git -c user.name=test -c user.email=test@example.com commit -qm base --allow-empty
+  git remote add origin "$PWD"
+  bdh_session holder update "$id" --claim
+  first=$(bdh_session holder worktree "$id")
+  echo pending > "$first/draft"
+  test "$(bdh_session holder worktree "$id")" = "$first"
+  bdh_session holder unclaim "$id"
+  bdh_session holder update "$id" --claim
+  second=$(bdh_session holder worktree "$id")
+  test "$first" != "$second" && test -f "$first/draft" && test ! -f "$second/draft" || {
+    echo 'Fresh claims must isolate edits. Check the heartbeat generation.' >&2
+    exit 1
+  }
+  bdh_session holder unclaim "$id"
+)
+
 # Keep the caller and claim fixed across the grant. Use a native claim so
 # there is no detached heartbeat worker left behind after the forced release.
 check 'seed an abandoned claim' bd update "$groom_id" --claim
@@ -198,6 +218,18 @@ check 'the released bead is open, unassigned and noted' jq -e \
 refused 'the old holder can no longer heartbeat' '' bdh_session abandoner heartbeat "$held"
 check 'the released bead can be claimed again' bdh_session holder update "$held" --claim
 
+refused 'prior holder cannot change priority after transfer' 'Claim changed' bdh_session abandoner update "$held" --priority 1
+refused 'prior holder cannot close after transfer' 'assignee' bdh_session abandoner close "$held"
+refused 'unguarded force cannot close after transfer' 'Claim changed' bdh_session abandoner close "$held" --force
+old_revision=$(bd show "$held" --json | jq -er '.[0].revision')
+check 'release for same-session reacquisition' bdh_session holder unclaim "$held"
+check 'same session takes a fresh lease' bdh_session holder update "$held" --claim
+refused 'same holder cannot apply the old revision' 'revision' bdh_session holder update "$held" --priority 1 --if-revision "$old_revision"
+refused 'same holder cannot close with the old revision' 'revision' bdh_session holder close "$held" --if-revision "$old_revision"
+check 'current holder can still edit' bdh_session holder update "$held" --priority 3
+merged_revision=$(bd show "$held" --json | jq -er '.[0].revision')
+check 'merge reconciler can deliberately close the checked revision' bd close --force --if-revision "$merged_revision" --reason merged -- "$held"
+
 # Security abuse cases: a registered machine is still fenced in. Raw requests
 # carry forged identity and reserved labels that the native client never sends,
 # so these drive the gateway with curl and assert it refuses against the real
@@ -239,7 +271,7 @@ refused 'dispatch guard: create cannot add a dispatch label' 'may not add dispat
 refused 'dispatch guard: update add_labels cannot add a dispatch label' 'may not add dispatch' \
   abuse -X PATCH --data '{"patch":{"add_labels":["ci-review"]}}' "$g/issues/$target"
 refused 'dispatch guard: batchApply update cannot add a dispatch label' 'may not add dispatch' \
-  abuse --data '{"items":[{"kind":"update","update":{"target":"'"$target"'","patch":{"labels":["dispatch"]}}}]}' "$g/issues:batchApply"
+  abuse --data '{"items":[{"kind":"update","update":{"target":{"id":"'"$target"'"},"patch":{"labels":["dispatch"]}}}]}' "$g/issues:batchApply"
 mv -f "$work/config/policy.save" "$work/config/policy.json"
 
 # Query core through the gateway without the wrapper's parked-label exclusion.
@@ -250,6 +282,10 @@ target_ready() {
 }
 check 'target is ready before dispatch' target_ready true
 check 'claim before parking' bdh_session holder update "$target" --claim
+refused 'batch edits cannot alter another claim' 'Claim changed' \
+  abuse --data '{"items":[{"kind":"update","update":{"target":{"id":"'"$target"'"},"patch":{"priority":1}}}]}' "$g/issues:batchApply"
+refused 'metadata CAS cannot alter another claim' 'Claim changed' \
+  abuse --data '{"key":"mark","value":"stale"}' "$g/issues/$target:casMetadata"
 claimant=$(bd show "$target" --json | jq -er '.[0].assignee')
 check 'holder atomically parks a wait through the gateway' bdh_session holder update "$target" \
   --if-status in_progress --if-assignee "$claimant" --status blocked --add-label parked \

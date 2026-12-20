@@ -1035,3 +1035,81 @@ for error, seconds in [("429 Retry-After: 75", 75), ("rate limit", 60)]:
         assert run.call_count == 3
 `);
 });
+
+test('interactive repo claims isolate edits, reuse only the same claim and preserve changed branches', (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'dibs-checkouts-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const cwd = join(home, 'demo');
+  const env = {
+    ...process.env,
+    HOME: home,
+    BEADS_DIR: home,
+    BEADS_HUB_MACHINE: 'test',
+    BEADS_CALLER: 'codex',
+    BEADS_CALLER_SESSION: 'example',
+    BEADS_HUB_SESSION_TOKEN: ''
+  };
+  const opts = { cwd, env, encoding: /** @type {const} */ ('utf8') };
+  execFileSync('git', ['init', '-q', '-b', 'trunk', cwd]);
+  /** @param {...string} args */
+  const git = (...args) => execFileSync('git', args, opts).trim();
+  git(
+    '-c',
+    'user.name=Test',
+    '-c',
+    'user.email=test@example.com',
+    'commit',
+    '-qm',
+    'initial',
+    '--allow-empty'
+  );
+  git('remote', 'add', 'origin', cwd);
+  const fake = join(home, 'bd');
+  writeFileSync(
+    fake,
+    `#!/bin/sh
+printf '[{"id":"%s","labels":[ "repo:%s" ],"assignee":"%s","status":"in_progress","started_at":"%s","lease_expires_at":"%s"}]' "$2" "$REPO" "\${HOLDER:-$BEADS_ACTOR}" "$START" "$END"
+`,
+    { mode: 0o755 }
+  );
+  /**
+   * @param {string} id
+   * @param {NodeJS.ProcessEnv} [extra]
+   */
+  const run = (id, extra = {}) =>
+    spawnSync('python3', [script, fake, 'worktree', id], {
+      ...opts,
+      env: {
+        ...env,
+        REPO: 'demo',
+        START: 'one',
+        END: '2099-01-01T00:00:00Z',
+        ...extra
+      }
+    });
+  /**
+   * @param {string} id
+   * @param {NodeJS.ProcessEnv} [extra]
+   */
+  const tree = (id, extra = {}) => {
+    const r = run(id, extra);
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim();
+  };
+  const first = tree('hub-a');
+  writeFileSync(join(first, 'draft'), 'pending');
+  assert.equal(tree('hub-a'), first);
+  assert.notEqual(tree('hub-b'), first);
+  assert.notEqual(tree('hub-a', { START: 'two' }), first);
+  assert.equal(git('branch', '--show-current'), 'trunk');
+  for (const extra of [
+    { REPO: 'elsewhere' },
+    { REPO: '' },
+    { HOLDER: 'other' },
+    { END: '2000-01-01T00:00:00Z' }
+  ])
+    assert.notEqual(run('hub-a', extra).status, 0);
+  git('-C', first, 'switch', '-qc', 'other');
+  assert.notEqual(run('hub-a').status, 0);
+  assert.equal(readFileSync(join(first, 'draft'), 'utf8'), 'pending');
+});

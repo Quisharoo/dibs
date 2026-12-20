@@ -5,6 +5,7 @@ import { pipeline } from 'node:stream/promises';
 import { z } from 'zod';
 import { authenticate } from './automation.js';
 import { readTokenFile } from './cache.js';
+import { ClaimConflict, guardClaim } from './claim-guard.js';
 import { bearerToken } from './http.js';
 import { loadPolicy, refusal } from './policy.js';
 
@@ -467,6 +468,46 @@ function mountGateway(app, directory, send, options) {
         if (reason) return refuse(res, 400, 'invalid_argument', reason);
         if (operation === 'issues.addComment') input.author = holder;
         else if (operation !== 'memories.remember') input.actor = holder;
+        if (
+          [
+            'issues.update',
+            'issues.close',
+            'issues.casMetadata',
+            'issues.batchClose',
+            'issues.batchApply'
+          ].includes(operation)
+        ) {
+          try {
+            await guardClaim(
+              path.slice('/v0/beads'.length),
+              input,
+              async (id) => {
+                const token = await readTokenFile(options.token);
+                if (!token) throw new Error();
+                const shown = await send(core + '/v0/beads/issues/' + id, {
+                  method: 'GET',
+                  redirect: 'error',
+                  signal: AbortSignal.timeout(10000),
+                  headers: {
+                    Authorization: 'Bearer ' + token,
+                    'Bd-Project-Id': project
+                  }
+                });
+                if (!shown.ok) throw new ClaimConflict();
+                return shown.json();
+              }
+            );
+          } catch (error) {
+            if (error instanceof ClaimConflict)
+              return refuse(res, 409, 'conflict', error.message);
+            return refuse(
+              res,
+              503,
+              'internal',
+              'Cannot verify claim. Read the issue before retrying.'
+            );
+          }
+        }
         body = JSON.stringify(input);
       } catch (error) {
         if (error instanceof Error && error.message === 'release grant')
