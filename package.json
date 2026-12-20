@@ -10,13 +10,14 @@
   "scripts": {
     "setup": "npm ci && npm ci --prefix hub --ignore-scripts",
     "dev": "bash scripts/dev.sh",
-    "all": "node scripts/check-setup.js && npm run check:secrets && npm run lint && npm run tsc && npm run prettier:check && npm run test:hub && npm run test:ops",
+    "all": "node scripts/check-setup.js && npm run check:secrets && npm run check:docs && npm run lint && npm run tsc && npm run prettier:check && npm run test:hub && npm run test:ops",
     "test:ops": "python3 -m unittest discover -b -s ops -p \"*_test.py\"",
     "tsc": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint hub scripts",
     "prettier:write": "prettier --write .",
     "prettier:check": "prettier --check .",
     "check:secrets": "node scripts/scan-secrets.js",
+    "check:docs": "node scripts/docs-gen.js --check",
     "test:hub": "node --test hub/*.spec.js scripts/*.spec.js",
     "hub:status": "bash hub/status.sh"
   },

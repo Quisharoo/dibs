@@ -1,0 +1,92 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import process from 'node:process';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { generate, workQueueOnly } from './docs-gen.js';
+
+const repo = fileURLToPath(new URL('..', import.meta.url));
+
+/** A copy of the files the generators and docs read. */
+async function copy() {
+  const root = await mkdtemp(join(tmpdir(), 'docs-gen-'));
+  for (const path of [
+    'README.md',
+    'docs',
+    'hub/units',
+    'scripts/install-wrapper.sh'
+  ])
+    await cp(join(repo, path), join(root, path), { recursive: true });
+  return root;
+}
+
+test('the committed docs match their sources', async () => {
+  assert.deepEqual(await generate(repo, { check: true }), []);
+});
+
+test('a unit ceiling change fails the check until the docs are regenerated', async (t) => {
+  const root = await copy();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const unit = join(root, 'hub/units/beads-hub-dolt.service');
+  const text = await readFile(unit, 'utf8');
+  assert.match(text, /^MemoryMax=768M$/m);
+  await writeFile(unit, text.replace(/^MemoryMax=768M$/m, 'MemoryMax=512M'));
+
+  assert.deepEqual(await generate(root, { check: true }), [
+    { file: 'docs/core-setup.md', names: ['unit-resources'] }
+  ]);
+  // The check never writes.
+  assert.deepEqual(await generate(root, { check: true }), [
+    { file: 'docs/core-setup.md', names: ['unit-resources'] }
+  ]);
+
+  await generate(root);
+  assert.deepEqual(await generate(root, { check: true }), []);
+  const doc = await readFile(join(root, 'docs/core-setup.md'), 'utf8');
+  assert.match(doc, /`beads-hub-dolt\.service` +\| +512M \|/);
+  assert.match(doc, /add up to 896 MiB of that\s+1152 MiB/);
+});
+
+test('the command line check names the stale block and the fix', async (t) => {
+  const root = await copy();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const timer = join(root, 'hub/units/beads-hub-reclaim.timer');
+  await writeFile(
+    timer,
+    (await readFile(timer, 'utf8')).replace(
+      'OnUnitInactiveSec=2min',
+      'OnUnitInactiveSec=3min'
+    )
+  );
+  const run = spawnSync(
+    process.execPath,
+    [join(repo, 'scripts/docs-gen.js'), '--check', '--root', root],
+    { encoding: 'utf8' }
+  );
+  assert.equal(run.status, 1);
+  assert.match(run.stderr, /docs\/core-setup\.md: generated block timers /);
+  assert.match(run.stderr, /Run `node scripts\/docs-gen\.js`/);
+});
+
+test('an unknown block name is refused with the known ones', async (t) => {
+  const root = await copy();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(
+    join(root, 'docs/weekly.md'),
+    '<!-- generated:nope -->\n<!-- /generated:nope -->\n'
+  );
+  await assert.rejects(
+    generate(root, { check: true }),
+    /generated:nope .*unit-resources, timers, space-refused/
+  );
+});
+
+test('the refused space commands come from the wrapper constant', async () => {
+  const names = await workQueueOnly(repo);
+  assert.ok(names.includes('health') && names.includes('unclaim'));
+  const doc = await readFile(join(repo, 'docs/client.md'), 'utf8');
+  for (const name of names) assert.ok(doc.includes('`' + name + '`'), name);
+});

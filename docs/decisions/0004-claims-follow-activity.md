@@ -26,21 +26,14 @@ owner release from /admin 2026-12-19 (hub-ieeym)
 - An agent can release its own claim with `bdh unclaim`. Another holder's claim
   has two release paths, and both name the holder they expect, so a claim that
   moved is left alone. Neither uses core's `force`.
-- The owner, from a phone or any browser, uses `/admin` → Claimed work. The row
-  lists held beads stalest first. Release needs the confirm box, and the reason
-  goes in the bead's notes. The form carries the holder and the bead's
-  `updated_at`: lease renewals leave both alone, and any real write, a release
-  and re-claim included, moves `updated_at`. The hub re-reads the bead and
-  writes nothing if either changed. It then makes one update, as `owner/admin`:
-  it clears the holder, reopens the bead and adds the note, fenced by core on
-  the revision it just read (`expected_version`) and on the holder
-  (`expected_assignee`). This is an action the owner starts, not a question to
-  the owner, so it is not a decision for the inbox (0002).
-- A coordinator agent, without the owner, uses
-  `bdh unclaim <id> --force --reason "<why>"` on a machine the owner granted
-  with `hub/grant-release.sh`. It sends core's `expected_assignee`
-  compare-and-set naming the current holder, and the note records the
-  authenticated coordinator, the prior holder and the reason (hub-w85gv).
+- The owner releases from `/admin` → Claimed work, from a phone or any browser.
+  This is an action the owner starts, not a question to the owner, so it is not
+  a decision for the inbox (0002).
+- A coordinator agent, without the owner, releases from a machine the owner
+  granted, and the note records the authenticated coordinator, the prior holder
+  and the reason (hub-w85gv).
+- How to use both paths, and how each is fenced:
+  [release an abandoned claim](../beads-hub.md#release-an-abandoned-claim).
 
 ## Why
 

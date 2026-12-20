@@ -34,185 +34,134 @@ resources with other jobs can configure `BEADS_SYNC_WINDOWS_UTC`
 lock-file path) and `BEADS_SYNC_UNIT` (a systemd user unit). Deploy and rollback
 check these constraints before preparation and again before activation. A
 missing lock file is skipped. Existing locks are probed read-only with
-`flock -n -E 75`. Beads manages its own units, slice and release paths.
-
-| Beads unit | MemoryMax | CPUQuota |
-| ---------- | --------: | -------: |
-| Dolt       |      768M |      50% |
-| Core       |      256M |      25% |
-| Public     |      192M |      25% |
-| Automation |      128M |      25% |
-| Household  |      128M |      25% |
-| Backup     |      256M |      25% |
-
-All units run in `beads-hub.slice` with a shared `MemoryMax=1152M`. The private
-resident unit ceilings add up to 1152 MiB. The optional household core and
-backups share that budget with the resident services.
+`flock -n -E 75`. Beads manages its own units, slice and release paths; their
+memory and CPU ceilings are in [unit resources](core-setup.md#unit-resources).
 
 ## Local checks
 
 Run `npm run setup && npm run all` from the checkout. Releases install gateway
 dependencies from `hub/package-lock.json`.
 
-## Private first release
+## Deploys
 
-1. Install verified Linux amd64 or arm64
-   [Beads v1.4.0](https://github.com/gastownhall/beads/releases/tag/v1.4.0) and
-   [Dolt v2.7.5](https://github.com/dolthub/dolt/releases/tag/v2.7.5) binaries
-   at `~/services/beads-hub/bin/bd` and `~/services/beads-hub/bin/dolt`. Verify
-   the upstream checksums. Confirm Node.js 22.16+ (24 LTS recommended), npm, jq,
-   curl, flock, git, tar, sha256sum and the systemd user manager are available.
-   Release preparation installs the locked hub dependencies, runs the gateway
-   tests and installs the patched HTTP core. Linux releases with a reviewed
-   binary pin for the host arch need no Go. For unpinned checkouts or an
-   explicit [source build](core-setup.md#what-you-need), install Go 1.26.5+ with
-   toolchain downloads enabled (the build uses go1.27.3). The core units run
-   `current/core/bd` and use the same workspace, host allowlist and gateway
-   token registry; the stock `bin/bd` handles workspace initialization and
-   administrative commands. Before checking the pinned Dolt version, it disables
-   update notices in the hub’s isolated Dolt config under
-   `~/.local/state/beads-hub/dolt-config`.
-2. Create `~/.config/beads-hub` mode 0700 on the hub host. Copy the structure of
-   [deploy.env.example](../hub/deploy.env.example) to an operator-owned, mode
-   0600 `~/.config/beads-hub/deploy.env`. Use literal assignments without quotes
-   and set `BEADS_EXPECTED_HOST` and `BEADS_RELEASE_ORIGIN` before the first
-   private release. Set the other public MCP values only when enabling public
-   MCP.
+The first deploy follows [core setup](core-setup.md#steps), steps 1 to 8. That
+page owns the binaries, `deploy.env`, tokens, `enroll.json`, the deploy command
+and the Tailscale routes. This section covers what happens afterwards.
 
-   | Setting                 | Value                                                                                                 |
-   | ----------------------- | ----------------------------------------------------------------------------------------------------- |
-   | `BEADS_EXPECTED_HOST`   | The node’s Tailscale DNS name without the trailing dot. Verify it against `tailscale status --json`.  |
-   | `BEADS_FRONT_DOOR`      | Optional. `tailscale` (default) or `proxy`; see [Without Tailscale](#without-tailscale).              |
-   | `BEADS_PUBLIC_URL`      | The intended HTTPS origin, with no port, path or trailing slash. For Funnel, use the node’s DNS name. |
-   | `BEADS_GITHUB_OWNER_ID` | The positive numeric GitHub account ID that can authorize public MCP.                                 |
+### deploy.env settings
 
-   Every release checks this file and, unless `BEADS_FRONT_DOOR=proxy`, matches
-   the expected DNS name against the running Tailscale node. The core service
-   uses it for its allowed host and the public service reads the URL and owner
-   ID from it.
+[Core setup, step 2](core-setup.md#steps) writes the required settings. Set the
+public MCP values only when enabling public MCP.
 
-   Provision the following files directly from your secret store on the hub
-   host, with shell tracing off and file mode 0600.
+| Setting                 | Value                                                                                                 |
+| ----------------------- | ----------------------------------------------------------------------------------------------------- |
+| `BEADS_EXPECTED_HOST`   | The node’s Tailscale DNS name without the trailing dot. Verify it against `tailscale status --json`.  |
+| `BEADS_FRONT_DOOR`      | Optional. `tailscale` (default) or `proxy`; see [Without Tailscale](#without-tailscale).              |
+| `BEADS_PUBLIC_URL`      | The intended HTTPS origin, with no port, path or trailing slash. For Funnel, use the node’s DNS name. |
+| `BEADS_GITHUB_OWNER_ID` | The positive numeric GitHub account ID that can authorize public MCP.                                 |
 
-   | Credential                      | Destination                                                                                   |
-   | ------------------------------- | --------------------------------------------------------------------------------------------- |
-   | `BEADS_HUB_GATEWAY_TOKEN`       | `gateway-token` and one line in `core-tokens`                                                 |
-   | `BEADS_HUB_AUTOMATION_<CLIENT>` | Deliver to that client, store only the SHA-256 digest and its tool scope in `automation.json` |
+Every release checks this file and, unless `BEADS_FRONT_DOOR=proxy`, matches the
+expected DNS name against the running Tailscale node. The core service uses it
+for its allowed host and the public service reads the URL and owner ID from it.
 
-   Use [automation.json.example](../hub/automation.json.example). Generate each
-   token from at least 32 random bytes, hex encoded. Use an empty JSON object
-   for automation until a client exists.
+Each automation client gets its own bearer, `BEADS_HUB_AUTOMATION_<CLIENT>`:
+deliver it to that client and store only its SHA-256 digest and tool scope in
+`automation.json` ([automation.json.example](../hub/automation.json.example)).
+Generate each token from at least 32 random bytes, hex encoded.
 
-3. For enrollment deployments create `~/.config/beads-hub/cloud-hook-repos` on
-   the hub host. List each GitHub project using cloud bootstrap, one
-   `owner/repo` per line. Use an empty file if there are no consumers. Include
-   the hub repository itself when it consumes the hook. Keep the 64 zeros in the
-   setup template. Release preparation runs `scripts/refresh-installer.js` on
-   the archived commit and records the final SHA-256 in `installer.sha256`. The
-   installer names the `approval` mode from `enroll.json`, so changing it needs
-   a newly prepared release. Auto-deploy then opens an auto-merging PR with the
-   generated `.claude/hooks/beads-cloud.py` in each stale consumer, closes older
-   generated PRs there and deploys once the hooks match. Before stopping
-   services the deploy uses authenticated `gh api` to compare each consumer's
-   main branch with the candidate. A stale hook or failed lookup stops the
-   release. Rollbacks stay available.
+### Cloud hook repos
 
-   SSH to the hub host, then deploy manually from the beads-hub checkout on
-   `main`, whose `origin` is `BEADS_RELEASE_ORIGIN`. The host keeps that
-   checkout at its clone path. The script fetches `origin/main` again before
-   accepting the requested full SHA. The default starts Dolt, core, automation
-   and a backup, and enables the nightly, reclaim, gate-alerts, handoff-wake,
-   activity-feed, ops-sync, weekly and auto-deploy timers
-   ([what each does unconfigured](core-setup.md#what-a-default-deploy-also-starts)).
-   The public unit is installed, stopped and disabled.
+`~/.config/beads-hub/cloud-hook-repos` lists each GitHub project using cloud
+bootstrap, one `owner/repo` per line. Use an empty file if there are no
+consumers. Include the hub repository itself when it consumes the hook. Keep the
+64 zeros in the setup template. Release preparation runs
+`scripts/refresh-installer.js` on the archived commit and records the final
+SHA-256 in `installer.sha256`. The installer names the `approval` mode from
+`enroll.json`, so changing it needs a newly prepared release. Auto-deploy then
+opens an auto-merging PR with the generated `.claude/hooks/beads-cloud.py` in
+each stale consumer, closes older generated PRs there and deploys once the hooks
+match. Before stopping services the deploy uses authenticated `gh api` to
+compare each consumer's main branch with the candidate. A stale hook or failed
+lookup stops the release. Rollbacks stay available.
 
-   ```bash
-   cd ~/code/beads-hub
-   git switch main
-   git fetch origin main
-   release_sha=$(git rev-parse origin/main)
-   git show "$release_sha:hub/deploy.sh" | bash -s -- deploy "$release_sha"
-   journalctl --user -u beads-hub-backup.service -n 15
-   jq -r .project_id ~/.local/state/beads-hub/workspace/.beads/metadata.json
-   ```
+### Auto-deploy
 
-   After this first deploy the hub deploys itself. `beads-hub-autodeploy.timer`
-   checks `origin/main` every five minutes and runs the same command for a new
-   commit, so merging is the only decision. deploy.sh health-checks the new
-   release and restores the previous one if a check fails. Exit codes tell the
-   timer what to do: 75 (sync window, conflicting deploy, stale consumer hook)
-   retries on the next run, and files a bead once deferrals last longer than
-   `BEADS_DEPLOY_DEFER_ALERT_SECONDS` (default an hour); 3 (schema migrations
-   pending) opens a human gate; any other failure files a bead with the log,
-   labelled by `BEADS_DEPLOY_FAILURE_LABELS` in deploy.env (default `ops`), so
-   whatever dispatches those labels to agents picks it up. Either way that
-   commit is held until main moves. Logs:
-   `journalctl --user -u beads-hub-autodeploy.service`. Revisit if a merge needs
-   a staged rollout: hold that commit with
-   `echo <sha> > ~/services/beads-hub/autodeploy.held`.
+After the first deploy the hub deploys itself. `beads-hub-autodeploy.timer`
+([schedule](core-setup.md#what-a-default-deploy-also-starts)) checks
+`origin/main` and runs the [deploy command](core-setup.md#steps) for a new
+commit, so merging is the only decision. deploy.sh health-checks the new release
+and restores the previous one if a check fails. Exit codes tell the timer what
+to do: 75 (sync window, conflicting deploy, stale consumer hook) retries on the
+next run, and files a bead once deferrals last longer than
+`BEADS_DEPLOY_DEFER_ALERT_SECONDS` (default an hour); 3 (schema migrations
+pending) opens a human gate; any other failure files a bead with the log,
+labelled by `BEADS_DEPLOY_FAILURE_LABELS` in deploy.env (default `ops`), so
+whatever dispatches those labels to agents picks it up. Either way that commit
+is held until main moves. Logs:
+`journalctl --user -u beads-hub-autodeploy.service`. Revisit if a merge needs a
+staged rollout: hold that commit with
+`echo <sha> > ~/services/beads-hub/autodeploy.held`.
 
-   Auto-deploy runs only a main commit whose signature `git verify-commit`
-   accepts against keys the operator names in deploy.env. With none named it
-   refuses and tracks one open bead per failure condition, so a push to main
-   alone never runs code on the hub. The running release is untouched either
-   way: the merge that introduced this check still deploys under the previous
-   release's auto-deploy, and later merges wait until signers are configured.
-   GitHub signs the merges it makes with its web-flow GPG key, so trusting that
-   key accepts anything merged through GitHub by an account with merge rights;
-   for the owner's own key only, merge locally with a signed commit and push.
+Auto-deploy runs only a main commit whose signature `git verify-commit` accepts
+against keys the operator names in deploy.env. With none named it refuses and
+tracks one open bead per failure condition, so a push to main alone never runs
+code on the hub. The running release is untouched either way: the merge that
+introduced this check still deploys under the previous release's auto-deploy,
+and later merges wait until signers are configured. GitHub signs the merges it
+makes with its web-flow GPG key, so trusting that key accepts anything merged
+through GitHub by an account with merge rights; for the owner's own key only,
+merge locally with a signed commit and push.
 
-   ```bash
-   umask 077
-   export GNUPGHOME="$HOME/.config/beads-hub/deploy-gnupg"
-   mkdir -p "$GNUPGHOME"
-   curl -fsSL https://github.com/web-flow.gpg | gpg --import
-   echo "BEADS_DEPLOY_GNUPGHOME=$GNUPGHOME" >> ~/.config/beads-hub/deploy.env
-   rm -f ~/services/beads-hub/autodeploy.held
-   ```
+```bash
+umask 077
+export GNUPGHOME="$HOME/.config/beads-hub/deploy-gnupg"
+mkdir -p "$GNUPGHOME"
+curl -fsSL https://github.com/web-flow.gpg | gpg --import
+echo "BEADS_DEPLOY_GNUPGHOME=$GNUPGHOME" >> ~/.config/beads-hub/deploy.env
+rm -f ~/services/beads-hub/autodeploy.held
+```
 
-   For SSH-signed commits set `BEADS_DEPLOY_ALLOWED_SIGNERS` to an
-   allowed-signers file (`ssh-keygen -Y verify` format) instead or as well.
+For SSH-signed commits set `BEADS_DEPLOY_ALLOWED_SIGNERS` to an allowed-signers
+file (`ssh-keygen -Y verify` format) instead or as well.
 
-   A deploy also ships the client: each connected machine updates itself at its
-   next `dibs` command, and `/admin` lists machines still behind. Approving a
-   deploy approves that. Revisit if a bad release reaches machines before anyone
-   notices: add a soak period before clients follow.
+A deploy also ships the client: each connected machine updates itself at its
+next `dibs` command, and `/admin` lists machines still behind. Approving a
+deploy approves that. Revisit if a bad release reaches machines before anyone
+notices: add a soak period before clients follow.
 
-   When the pinned Beads version brings schema migrations, the deploy stops
-   before switching and says so. Migrating is one-way: the previous release
-   cannot serve a migrated database, so rollback after that point is a fix
-   forward or a restore. Rerun with `--migrate` to consent; the deploy stops
-   core, takes a backup, migrates every hub database, then starts the release.
-   Revisit if: deploys are rerun with `--migrate` by reflex, without anyone
-   reading why they stopped. Then the stop is ceremony: migrate after the backup
-   automatically and keep only the no-rollback warning.
+### Schema migrations
 
-4. After loopback checks pass, compare `tailscale serve status` with the port
-   table and add the private routes. On the hub host, the route changes required
-   `sudo -n` because the unprivileged user lacked permission.
+When the pinned Beads version brings schema migrations, the deploy stops before
+switching and says so. Migrating is one-way: the previous release cannot serve a
+migrated database, so rollback after that point is a fix forward or a restore.
+Rerun with `--migrate` to consent; the deploy stops core, takes a backup,
+migrates every hub database, then starts the release. Revisit if: deploys are
+rerun with `--migrate` by reflex, without anyone reading why they stopped. Then
+the stop is ceremony: migrate after the backup automatically and keep only the
+no-rollback warning.
 
-   ```bash
-   sudo -n tailscale serve --bg --https=10000 "unix:$HOME/.config/beads-hub/serve.sock"
-   sudo -n tailscale serve --bg --https=10443 http://127.0.0.1:18133
-   tailscale serve status
-   ```
+### Roll back
 
-   Verify off-tailnet that 10000 and 10443 are unreachable. From the tailnet,
-   connect with the project pin, make a disposable issue and check its history.
-   Check that the read-only automation token gets 403 for a write.
+Run this from the same `main` checkout. The target must already be prepared and
+be an ancestor of this repo’s `origin/main`; for a tagged release use
+`git fetch origin main --tags` and `"$(git rev-parse 'v0.1.0^{commit}')"` as the
+SHA. Read [schema migrations](#schema-migrations) first.
 
-5. For explicit code rollback run
-   `bash ~/services/beads-hub/current/hub/deploy.sh rollback <prior-full-sha>`
-   from the same `main` checkout. The target must already be prepared and be an
-   ancestor of this repo’s `origin/main`. Database and OAuth state stay outside
-   release rollback. Public OAuth stores its local client, consent, and token
-   state in `~/.local/state/beads-hub/oauth/oauth.sqlite`. The same explicit
-   public flag is required to keep MCP enabled on rollback. An activation
-   failure restores the prior public unit state and the prior release’s reclaim
-   timer. Rolling back to a release before the timer removes its units.
+```bash
+bash ~/services/beads-hub/current/hub/deploy.sh rollback <prior-full-sha>
+```
 
-The reclaim timer checks every two minutes. It runs
-`bd reclaim --older-than 10m` against the hub workspace. Claims have a
+Add `--enable-public` if the hub serves the public listener; without it the
+rollback stops and disables the public unit. Database and OAuth state stay
+outside release rollback. Public OAuth stores its local client, consent, and
+token state in `~/.local/state/beads-hub/oauth/oauth.sqlite`. An activation
+failure restores the prior public unit state and the prior release’s reclaim
+timer. Rolling back to a release before the timer removes its units.
+
+## Claims
+
+The reclaim timer ([schedule](core-setup.md#what-a-default-deploy-also-starts))
+runs `bd reclaim --older-than 10m` against the hub workspace. Claims have a
 five-minute lease, then a ten-minute grace period before they are eligible to
 return to open. The service loads `deploy.env`, so the timer honors the same
 optional `BEADS_SYNC_WINDOWS_UTC`, `BEADS_SYNC_LOCK` and `BEADS_SYNC_UNIT`
@@ -221,8 +170,11 @@ take a shared lock on the release lock and any configured lock file. Check it
 with `systemctl --user list-timers beads-hub-reclaim.timer` and
 `journalctl --user -u beads-hub-reclaim.service`.
 
+### Release an abandoned claim
+
 To release an abandoned claim without waiting for it to lapse, there are two
-paths (decision 0004).
+paths. Why they work this way:
+[decision 0004](decisions/0004-claims-follow-activity.md).
 
 From a phone or any browser, open `/admin` → Claimed work. Held beads are listed
 stalest first, with the holder, when the claim started and when its lease was
@@ -488,25 +440,12 @@ reopening ingress. Keep the displaced directory until verified.
 
 ## Optional public CLI installation
 
-Reserve Funnel port 443 for either this installer or the OAuth MCP service. Keep
-Serve port 10000 private and mapped to the service socket as shown above. On
-upgrade, repeat the port 10000 command after deployment. Keep the configuration
-directory mode 0700. TCP approval attempts are refused. Only Tailscale Serve may
-supply the Tailscale-User-Login header there. Protect the service account. Never
+[Core setup](core-setup.md#steps) writes `enroll.json` (step 4) and adds the
+Serve and Funnel routes (step 6). Keep the configuration directory mode 0700.
+TCP approval attempts are refused. Only Tailscale Serve may supply the
+Tailscale-User-Login header on port 10000. Protect the service account. Never
 forward a public proxy to that port. For a hub without Tailscale, follow
 [Without Tailscale](#without-tailscale) instead.
-
-Create a mode 0600 `~/.config/beads-hub/enroll.json` with the hub DNS name and
-the owner's exact Tailscale login. Initialize `cli.json` to `{}` with mode 0600
-only if it does not exist. Deploy normally, then enable the separate listener.
-
-```json
-{ "host": "hub.example.test", "owner": "operator@example.test" }
-```
-
-```sh
-tailscale funnel --bg --https=443 http://127.0.0.1:18135
-```
 
 Give clients one link, `https://<your-host>/join`. It serves the
 [client guide](client.md) with your host filled in. **Copy invite for an agent**
@@ -535,28 +474,12 @@ keeps the same ports, 443 for the installer and 10000 for owner approval, so
 clients and the installer work unchanged. Approval then uses an owner key
 instead of a Tailscale login.
 
-1. Point a public DNS name at the host and set it as `BEADS_EXPECTED_HOST`. Add
-   `BEADS_FRONT_DOOR=proxy` to `deploy.env`.
-2. Make the owner key on the hub host. Save the key in your password manager;
-   the hub keeps only its digest.
-
-   ```sh
-   key=$(openssl rand -hex 32); echo "$key"
-   printf %s "$key" | sha256sum | cut -d' ' -f1
-   ```
-
-3. Write `enroll.json` (mode 0600) with the digest. Deploy refuses
-   `BEADS_FRONT_DOOR=proxy` with any other approval.
-
-   ```json
-   {
-     "host": "hub.example.test",
-     "approval": "owner-key",
-     "owner_key_sha256": "<64 lowercase hex characters>"
-   }
-   ```
-
-4. Install Caddy and use this profile. Caddy gets certificates automatically and
+1. Follow [core setup](core-setup.md#steps) steps 1 to 4 with their **Proxy**
+   options: a public DNS name as `BEADS_EXPECTED_HOST`,
+   `BEADS_FRONT_DOOR=proxy`, and the owner key whose digest goes in
+   `enroll.json`. Deploy refuses `BEADS_FRONT_DOOR=proxy` with any other
+   approval.
+2. Install Caddy and use this profile. Caddy gets certificates automatically and
    replaces client `X-Forwarded-*` headers, which the per-network limits rely
    on. Only approval paths go through on 10000; core, Dolt and the CLI and
    automation listener get no route. Replace `<owner-cidr>` with the owner's
@@ -606,16 +529,16 @@ instead of a Tailscale login.
    Then apply it with `sudo systemctl reload caddy`. A failed reload keeps the
    previous config running; `journalctl -u caddy` shows why it failed.
 
-5. Deploy, open `https://<host>:10000/admin`, sign in with the key and approve
+3. Deploy, open `https://<host>:10000/admin`, sign in with the key and approve
    the hub host's own machine from `/join`; auto-deploy files its beads through
    it ([Enroll the hub host's own `dibs`](#enroll-the-hub-hosts-own-dibs)).
    Sessions last 12 hours. On `/admin`, choose **Sign out all devices** to end
    all owner sessions immediately, including this one, without restarting. The
    owner key and registered passkeys still work. Restarting the automation
-   service also ends all sessions. To rotate the key, replace the digest and
-   restart `beads-hub-automation.service`.
+   service also ends all sessions. To rotate the key, follow
+   [Lost owner key](recovery.md#access-incidents).
 
-6. Optional, recommended: add a passkey. Signed in with the key, open
+4. Optional, recommended: add a passkey. Signed in with the key, open
    **Passkeys** on `/admin` and add one on each device you approve from. The
    sign-in page then offers **Sign in with a passkey**; the key stays as
    recovery and is the only way to add or remove a passkey. Passkeys live in
@@ -625,11 +548,11 @@ instead of a Tailscale login.
 
 With a private CA instead of ACME (Caddy's internal CA, step-ca, a `.lan` name),
 give each client the root certificate and its SHA-256 out of band; see
-[Private CA](client.md#private-ca). Add `"private_ca": true` to `enroll.json`
-and restart `beads-hub-automation.service`, so `/join` leads with the pinned-CA
-install block; the hub never serves the CA itself. Chat apps need a publicly
-trusted certificate ([ChatGPT and Claude](#chatgpt-and-claude)). For Caddy's
-internal CA, put this global options block first in the Caddyfile above:
+[Private CA](client.md#private-ca). Set `"private_ca": true` in `enroll.json`
+([core setup, step 4](core-setup.md#steps)) and restart
+`beads-hub-automation.service`. Chat apps need a publicly trusted certificate
+([ChatGPT and Claude](#chatgpt-and-claude)). For Caddy's internal CA, put this
+global options block first in the Caddyfile above:
 
 ```caddyfile
 {
@@ -799,11 +722,9 @@ directly to `/tools/<name>` under that base.
 For to-dos, send `due_at` (native Beads deadline) or `remind_at` (Dibs inbox)
 with a time zone, for example `2027-01-03T17:00:00+01:00`. Set either field to
 `null` in an update to clear it. Filter by `due_before` and `due_after`. Project
-tools also accept deadlines on create, update and list. The automation service
-scans open personal reminders every ten seconds and on startup. The versioned
-metadata change moves the reminder into the inbox. Use `list_items` with
-`{"inbox":true}` to read delivered entries. Closing an item or changing its
-reminder removes the previous entry.
+tools also accept deadlines on create, update and list. Use `list_items` with
+`{"inbox":true}` to read delivered entries. How delivery works:
+[deadlines and reminders](chat.md#deadlines-and-reminders).
 
 For both lists, pass `next_cursor` back as `cursor` until absent, including
 after an empty filtered page. Shopping entries with an `id` can be marked done
@@ -844,8 +765,9 @@ CLI scopes. For chat apps over OAuth, see
 On the Linux hub, choose a unique lowercase alphanumeric name (2–20 characters,
 starting with a letter), an unused loopback port from 18200 through 18299 and a
 subset of either the project tools or the personal tools. Check the slice budget
-first. Each new core has a 128 MiB ceiling. This command creates a new database,
-starts the service and restarts automation, expiring pending requests.
+first: each new core is a `beads-hub-space@` unit
+([unit resources](core-setup.md#unit-resources)). This command creates a new
+database, starts the service and restarts automation, expiring pending requests.
 
 ```bash
 cd ~/services/beads-hub/current
@@ -882,14 +804,11 @@ To let a connected machine use the space from the command line, run on the hub:
 ~/services/beads-hub/current/hub/grant-space.sh --revoke <machine> garden
 ```
 
-The grant takes effect on the next request. On that machine,
-`dibs --space garden ready` (or any native command) works in a workspace of its
-own, connected once to `/garden` on whichever hub endpoint the machine uses (the
-private listener or the installer's public one). The machine's work credential
-is reused; the grant decides what it may do in the space, capped by the space's
+The grant takes effect on the next request. The machine's work credential is
+reused; the grant decides what it may do in the space, capped by the space's
 tools (see `spaceOperations` in `hub/cli.js` for the CLI operations each tool
-allows). The work write policy does not apply to spaces. `dibs health` lists
-every space and whether the machine may use it.
+allows). The work write policy does not apply to spaces. Using a space from that
+machine: [client guide](client.md#spaces).
 
 Inspect `systemctl --user status beads-hub-space@garden` and the private
 `~/.local/state/beads-hub/spaces/garden` directory if creation fails. Keep
@@ -916,19 +835,14 @@ closes its ask.
 `beads-hub-gate-alerts.service` applies answers directly to the local core with
 the hub's `gateway-token`, so answers need no client on the hub host.
 Auto-deploy does: it files its failure and deferral beads through `dibs` in the
-hub user's `~/.local/bin`. So, once, as the hub user on the hub host:
-
-1. Run the install block from the [client guide](client.md) with
-   `BEADS_HUB_HOST` set to the hub's own DNS name. On a private-CA hub use the
-   [Private CA](client.md#private-ca) block with `BEADS_HUB_CA` and
-   `BEADS_HUB_CA_SHA256`.
-2. It exits 75. Approve the printed code on the owner page with the work scopes,
-   write included, then run the same block again.
-3. Check with `dibs health`: `connected=true`, `read=ok` and `write=ok`.
+hub user's `~/.local/bin`. Enroll it once with write access, as
+[core setup, step 7](core-setup.md#steps) describes, and check that
+`dibs health` there shows `write=ok`.
 
 ### Timer
 
-`beads-hub-gate-alerts.timer` syncs open gates every 20 seconds. Without channel
+`beads-hub-gate-alerts.timer` syncs open gates
+([schedule](core-setup.md#what-a-default-deploy-also-starts)). Without channel
 configuration it logs the required files and sends nothing. Check
 `journalctl --user -u beads-hub-gate-alerts` for errors. The admin page lists
 open gates under “Needs your answer”.
@@ -1070,13 +984,12 @@ it in `hub/channels.js` and pass `channelContract` from `hub/inbox-contract.js`.
 
 ## Wake an agent for its handoffs
 
-`beads-hub-handoff-wake.timer` checks every minute for open, unclaimed beads
-labelled `handoff-<agent>` and POSTs `{"label", "ids"}` to that agent's webhook.
-The agent then reads and claims the beads with its own `dibs` credentials, so
-the payload carries no bead content and no secret. A bead still unclaimed an
-hour later is sent again, and a failed webhook is retried on the next run.
-Configure `~/.config/beads-hub/handoff-wake.json` (mode 600; the URL is the only
-secret):
+`beads-hub-handoff-wake.timer` checks for open, unclaimed beads labelled
+`handoff-<agent>` and POSTs `{"label", "ids"}` to that agent's webhook. The
+agent then reads and claims the beads with its own `dibs` credentials, so the
+payload carries no bead content and no secret. A bead still unclaimed an hour
+later is sent again, and a failed webhook is retried on the next run. Configure
+`~/.config/beads-hub/handoff-wake.json` (mode 600; the URL is the only secret):
 
 ```json
 {
@@ -1120,11 +1033,11 @@ Without `handoff-wake.json` the timer logs once per run and sends nothing. Check
 
 ## Post an activity feed
 
-`beads-hub-activity-feed.timer` checks every minute for beads whose status
-changed and posts one message per change: claimed, blocked, closed or reopened.
-Other edits post nothing. Messages carry the bead's id, title, status, previous
-status, actor and time, never its description, notes or any gate. The first run
-only records what exists, so enabling the feed posts no backlog. Configure
+`beads-hub-activity-feed.timer` checks for beads whose status changed and posts
+one message per change: claimed, blocked, closed or reopened. Other edits post
+nothing. Messages carry the bead's id, title, status, previous status, actor and
+time, never its description, notes or any gate. The first run only records what
+exists, so enabling the feed posts no backlog. Configure
 `~/.config/beads-hub/activity-feed.json` (mode 600; webhook URLs are secrets):
 
 ```json
@@ -1180,10 +1093,12 @@ the duplicate. `watch.json` rejects any other key, naming it. Start from
 
 ## Wake ops-sync from GitHub
 
-By default the ten-minute timer does everything, so a green PR can wait up to
-ten minutes for its `codex-review` status and auto-merge. A webhook receiver
-wakes two fast passes instead, and the timer keeps running as the safety net and
-for everything else (dispatch waits, deploy lag, other sources, the heartbeat).
+By default the ops-sync timer
+([schedule](core-setup.md#what-a-default-deploy-also-starts)) does everything,
+so a green PR can wait a whole timer period for its `codex-review` status and
+auto-merge. A webhook receiver wakes two fast passes instead, and the timer
+keeps running as the safety net and for everything else (dispatch waits, deploy
+lag, other sources, the heartbeat).
 
 - **Landing pass** (`sync.py --pr-only`): pull requests opened, pushed to or
   marked ready; reviews submitted; comments on pull requests; check suites
@@ -1231,14 +1146,16 @@ with `journalctl --user -u beads-hub-ops-sync`.
 ## Host and backup incidents
 
 Enable the optional `host_health` section of `~/.config/beads-hub/ops.json`
-using `ops/ops.json.example`. The ten-minute sync reads the local root
-filesystem and the last vps-health CSV sample (UTC timestamp, four resource
-fields plus disk level, status, failures). A sample older than 45 minutes, a
-failed check, or root usage above 90% opens one ops task per host (labels `ops`,
-`vps-health`, `needs:host`; never dispatched).
+using `ops/ops.json.example`. Each ops-sync run reads the local root filesystem
+and the last vps-health CSV sample (UTC timestamp, four resource fields plus
+disk level, status, failures). A sample older than 45 minutes, a failed check,
+or root usage above 90% opens one ops task per host (labels `ops`, `vps-health`,
+`needs:host`; never dispatched).
 
 Set `read_last_success` to an operator-controlled argument list for a read-only
 command through the backup relay. Its first output field must be an ISO 8601
 timestamp with timezone. A marker older than 26 hours or an unreadable probe
 (including the 20-second timeout) keeps the same task active. Only a fresh
-successful sample, healthy disk and current marker together close it.
+successful sample, healthy disk and current marker together close it, and only
+while the task is open and unassigned: assigned, blocked and recovering work is
+left alone. Dispatch never takes these tasks.
