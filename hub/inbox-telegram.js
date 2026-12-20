@@ -1,8 +1,8 @@
 // Telegram decision channel: each gate is a message from the hub's own bot to
 // the approvers' chat, with one button per option. A button press or a reply
 // to the message is the answer. Answers are read by polling getUpdates, so the
-// hub needs no public endpoint. Every run is a new process, so the update
-// offset and unread answers live on disk in the channel's state directory.
+// hub needs no public endpoint. The listener alone writes updates.json.
+// Gate alerts alone writes state.json, including the offset it has consumed.
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -26,7 +26,7 @@ export function botApi(token, send = fetch) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
       redirect: 'error',
-      signal: AbortSignal.timeout(10000)
+      signal: AbortSignal.timeout(method === 'getUpdates' ? 60000 : 10000)
     });
     if (!result.ok)
       throw new Error(`Telegram refused ${method}: ${result.status}`);
@@ -192,7 +192,82 @@ export function renderTelegram(id, ask, legacy) {
 }
 
 /**
- * @param {NonNullable<Awaited<ReturnType<typeof telegramConfig>>>} config
+ * @typedef {NonNullable<Awaited<ReturnType<typeof telegramConfig>>>} TelegramConfig
+ */
+
+const queue = z.object({
+  offset: z.number().int().default(0),
+  pending: z.array(update).default([])
+});
+
+/** @param {string} file */
+async function load(file) {
+  const text = await readFile(file, 'utf8').catch((error) => {
+    if (error.code !== 'ENOENT') throw error;
+    return '{}';
+  });
+  return JSON.parse(text);
+}
+
+/** @param {string} directory - @param {string} name - @param {unknown} value */
+async function save(directory, name, value) {
+  const file = join(directory, name);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  await writeFile(file + '.next', JSON.stringify(value), { mode: 0o600 });
+  await rename(file + '.next', file);
+}
+
+/**
+ * One long poll. Only the listener advances Telegram's offset. Retain each
+ * update until gate-alerts has atomically committed its reading and offset.
+ *
+ * @param {TelegramConfig} config
+ * @param {string} stateDir
+ * @param {typeof fetch} [send]
+ */
+export async function listenOnce(config, stateDir, send = fetch) {
+  const bot = botApi(config.token, send);
+  const backlog = queue.parse(await load(join(stateDir, 'updates.json')));
+  const consumed = state.parse(await load(join(stateDir, 'state.json'))).offset;
+  const offset = Math.max(consumed, backlog.offset);
+  const updates = z.array(update).parse(
+    await bot('getUpdates', {
+      offset,
+      timeout: 50,
+      allowed_updates: ['callback_query', 'message']
+    })
+  );
+  /** @param {z.output<typeof update>} u */
+  const listed = (u) => {
+    const message = u.callback_query?.message ?? u.message;
+    const sender = u.callback_query?.from ?? u.message?.from;
+    return (
+      String(message?.chat.id) === config.chat &&
+      config.approvers.has(String(sender?.id))
+    );
+  };
+  for (const u of updates) {
+    const press = u.callback_query;
+    // A slow or expired callback must not delay another tap or the next poll.
+    // Only listed approvers see a toast: an unlisted tap answers nothing.
+    if (press)
+      void bot('answerCallbackQuery', {
+        callback_query_id: press.id,
+        text: listed(u) ? 'Tap received' : undefined
+      }).catch(() => console.warn('Telegram callback acknowledgement failed'));
+  }
+  const pending = backlog.pending.filter((u) => u.update_id >= consumed);
+  if (!updates.length && pending.length === backlog.pending.length) return;
+  for (const u of updates) {
+    backlog.offset = Math.max(backlog.offset, u.update_id + 1);
+    if (listed(u) && (u.callback_query || u.message?.reply_to_message))
+      pending.push(u);
+  }
+  await save(stateDir, 'updates.json', { offset: backlog.offset, pending });
+}
+
+/**
+ * @param {TelegramConfig} config
  * @param {string} stateDir
  * @param {typeof fetch} [send]
  * @returns {import('./inbox.js').DecisionChannel}
@@ -200,19 +275,7 @@ export function renderTelegram(id, ask, legacy) {
 export function telegramChannel(config, stateDir, send = fetch) {
   const file = join(stateDir, 'state.json');
   const bot = botApi(config.token, send);
-  async function load() {
-    const text = await readFile(file, 'utf8').catch((error) => {
-      if (error.code !== 'ENOENT') throw error;
-      return '{}';
-    });
-    return state.parse(JSON.parse(text));
-  }
-  /** @param {z.output<typeof state>} value */
-  async function save(value) {
-    await mkdir(stateDir, { recursive: true, mode: 0o700 });
-    await writeFile(file + '.next', JSON.stringify(value), { mode: 0o600 });
-    await rename(file + '.next', file);
-  }
+  const current = async () => state.parse(await load(file));
   /** @param {string} ref */
   const link = (ref) => `telegram:${config.chat}/${ref}`;
   /** @param {string} ref - @param {string} note */
@@ -229,24 +292,17 @@ export function telegramChannel(config, stateDir, send = fetch) {
       reply_parameters: { message_id: Number(ref) }
     });
   }
-  /** Drain new updates into durable readings before acknowledging taps. */
+  /** Apply a snapshot without waiting for Telegram or the listener. */
   async function pull() {
-    const s = await load();
-    const updates = z.array(update).parse(
-      await bot('getUpdates', {
-        offset: s.offset,
-        timeout: 0,
-        allowed_updates: ['callback_query', 'message']
-      })
+    const s = await current();
+    const { offset, pending } = queue.parse(
+      await load(join(stateDir, 'updates.json'))
     );
-    const accepted = new Set();
-    /** @type {string[]} */
-    const acks = [];
-    for (const u of updates) {
-      s.offset = Math.max(s.offset, u.update_id + 1);
+    if (offset <= s.offset) return s;
+    for (const u of pending) {
+      if (u.update_id < s.offset) continue;
       const press = u.callback_query;
       if (press?.message) {
-        acks.push(press.id);
         // Telegram message IDs are unique only within a chat.
         if (String(press.message.chat.id) !== config.chat) continue;
         const by = String(press.from.id);
@@ -271,7 +327,6 @@ export function telegramChannel(config, stateDir, send = fetch) {
         };
         // An approver's answer is final for this message, even in this batch.
         message.open = false;
-        accepted.add(press.id);
       }
       const reply = u.message;
       if (reply?.reply_to_message && reply.from && reply.text) {
@@ -290,14 +345,8 @@ export function telegramChannel(config, stateDir, send = fetch) {
         s.messages[ref].open = false;
       }
     }
-    // Save before confirming: once the next getUpdates passes this offset,
-    // Telegram forgets these updates, so they must already be on disk.
-    await save(s);
-    for (const id of acks)
-      await bot('answerCallbackQuery', {
-        callback_query_id: id,
-        text: accepted.has(id) ? 'Got it' : undefined
-      }).catch(() => undefined);
+    s.offset = offset;
+    await save(stateDir, 'state.json', s);
     return s;
   }
   /** @type {Promise<z.output<typeof state>>|undefined} */
@@ -305,12 +354,12 @@ export function telegramChannel(config, stateDir, send = fetch) {
   return {
     name: 'telegram',
     approvers: { allows: (id) => id !== undefined && config.approvers.has(id) },
-    async open(id, ask, legacy) {
+    async open(id, ask, legacy, prompt = '') {
       const { text, choices } = renderTelegram(id, ask, legacy);
       const sent = z.object({ message_id: z.number() }).parse(
         await bot('sendMessage', {
           chat_id: config.chat,
-          text,
+          text: prompt + text,
           reply_markup: {
             inline_keyboard: choices.map((label, i) => [
               { text: label, callback_data: String(i) }
@@ -319,13 +368,13 @@ export function telegramChannel(config, stateDir, send = fetch) {
         })
       );
       const ref = String(sent.message_id);
-      const s = await load();
+      const s = await current();
       s.messages[ref] = { choices, open: true };
-      await save(s);
+      await save(stateDir, 'state.json', s);
       return ref;
     },
     async read(ref) {
-      // One getUpdates per run, shared by every gate this run reads.
+      // One queue snapshot per run, shared by every gate this run reads.
       const s = await (pulled ??= pull());
       const reading = s.readings[ref];
       return reading?.closed
@@ -346,20 +395,20 @@ export function telegramChannel(config, stateDir, send = fetch) {
       await settle(ref, `Recorded: ${id} ${choice}`);
     },
     async reopen(ref) {
-      const s = await load();
+      const s = await current();
       const reading = s.readings[ref];
       if (reading)
         s.readings[ref] = { replies: reading.replies, closed: false };
       if (s.messages[ref]) s.messages[ref].open = true;
-      await save(s);
+      await save(stateDir, 'state.json', s);
       pulled = undefined;
     },
     async retire(ref) {
-      const s = await load();
+      const s = await current();
       const wasOpen = s.messages[ref]?.open;
       delete s.messages[ref];
       delete s.readings[ref];
-      await save(s);
+      await save(stateDir, 'state.json', s);
       if (wasOpen)
         await settle(ref, 'Answered elsewhere. Nothing to do here.').catch(
           () => undefined

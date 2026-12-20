@@ -58,11 +58,14 @@ function call(port, path, { method = 'GET', headers = {}, body } = {}) {
   });
 }
 
-/** @param {TestContext} t */
-async function ownerKeyHub(t) {
+/** @param {TestContext} t
+ * @param {unknown} [team] */
+async function ownerKeyHub(t, team) {
   const directory = await mkdtemp(join(tmpdir(), 'owner-key-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   await writeFile(join(directory, 'cli.json'), '{}');
+  if (team)
+    await writeFile(join(directory, 'people.json'), JSON.stringify(team));
   const clock = { time: 0 };
   const privateApp = createGatewayApp();
   privateApp.locals.coreVersion = '1.4.0';
@@ -97,7 +100,13 @@ async function ownerKeyHub(t) {
       },
       body: new URLSearchParams({ key: given, next: link.pathname }).toString()
     });
-  return { port, path: link.pathname, signIn, clock };
+  return {
+    port,
+    path: link.pathname,
+    signIn,
+    clock,
+    approval: enroll.approval
+  };
 }
 
 test('owner-key approval refuses requests without the owner key', async (t) => {
@@ -305,4 +314,107 @@ test('a Tailscale hub keeps its Tailscale wording', async (t) => {
     open: 'Keep this tab open. On the owner’s phone, turn on Tailscale and open the Dibs alert or the private admin bookmark.',
     here: 'If this is the owner’s Tailscale device'
   });
+});
+
+test('named sessions require two distinct people approving identical connector tools', async (t) => {
+  const other = 'second-example-key';
+  const { port, signIn, approval } = await ownerKeyHub(t, {
+    owner: { name: 'alex' },
+    members: [
+      {
+        name: 'sam',
+        key_sha256: createHash('sha256').update(other).digest('hex')
+      }
+    ],
+    approvals_required: 2
+  });
+  const digest = 'b'.repeat(64);
+  const url = approval.start(LOOPBACK, digest, 'work');
+  assert(url);
+  const path = new URL(url).pathname;
+  /** @param {string} password */
+  const session = async (password) => {
+    const login = await signIn(password);
+    assert.equal(login.status, 303);
+    return {
+      Cookie: String(login.headers['set-cookie']?.[0]).split(';')[0],
+      'X-Forwarded-Host': authority,
+      Origin: origin
+    };
+  };
+  const alex = await session(key);
+  const sam = await session(other);
+  assert.equal(
+    (
+      await call(port, '/admin', {
+        method: 'POST',
+        headers: sam,
+        body: 'action=release&confirm=yes'
+      })
+    ).status,
+    403
+  );
+  assert.match(
+    (await call(port, '/admin', { headers: sam })).body,
+    /Signed in as sam/
+  );
+  assert.equal(
+    (await call(port, '/admin/passkey', { headers: sam })).status,
+    403
+  );
+  assert.equal(
+    (
+      await call(port, path, {
+        headers: { ...sam, Cookie: sam.Cookie.replace('.sam.', '.alex.') }
+      })
+    ).status,
+    303
+  );
+  /** @param {typeof sam} headers
+   * @param {string} [tool] */
+  const vote = async (headers, tool = 'list') =>
+    (await call(port, path, { headers, method: 'POST', body: 'work=' + tool }))
+      .status;
+  assert.equal(await vote(sam), 202);
+  assert.equal(await vote(await session(other)), 409);
+  assert.equal(await vote(alex, 'show'), 409);
+  assert.deepEqual(approval.consume(digest), { url });
+  assert.match(
+    (await call(port, path, { headers: alex })).body,
+    /First approval by sam/
+  );
+  assert.equal(await vote(alex), 200);
+  const grant = approval.consume(digest);
+  assert(grant && 'actor' in grant);
+  assert.match(grant.actor, /^oauth-sam\.alex-/);
+  assert.deepEqual(grant.tools, ['work/list']);
+});
+
+test('a member can approve their own connector under the default rule', async (t) => {
+  const personal = 'personal-example-key';
+  const { port, signIn, approval } = await ownerKeyHub(t, {
+    owner: { name: 'alex' },
+    members: [
+      {
+        name: 'sam',
+        key_sha256: createHash('sha256').update(personal).digest('hex')
+      }
+    ]
+  });
+  const url = approval.start(LOOPBACK, 'c'.repeat(64), 'work');
+  assert(url);
+  const login = await signIn(personal);
+  const response = await call(port, new URL(url).pathname, {
+    method: 'POST',
+    headers: {
+      Cookie: String(login.headers['set-cookie']?.[0]).split(';')[0],
+      'X-Forwarded-Host': authority,
+      Origin: origin
+    },
+    body: 'work=list'
+  });
+  assert.equal(response.status, 200);
+  const grant = approval.consume('c'.repeat(64));
+  assert(grant && 'actor' in grant);
+  assert.match(grant.actor, /^oauth-sam-/);
 });

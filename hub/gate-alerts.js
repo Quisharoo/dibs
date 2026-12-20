@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { configuredChannels, missingChannelsMessage } from './channels.js';
 import { openHumanGates } from './gates.js';
 import { resolveWithCore, syncInbox } from './inbox.js';
+import { people } from './people.js';
 
 /**
  * @param {object} options
@@ -36,6 +37,7 @@ export async function gateAlerts({
     return 0;
   }
   const [opened, answered] = await syncInbox({
+    team: people(directory),
     channels,
     open: await openHumanGates(directory, core, send),
     stateFile: inboxFile,

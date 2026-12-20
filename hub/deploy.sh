@@ -377,7 +377,8 @@ all_units=(beads-hub.slice "${services[@]}" "$public_unit" "$backup_unit" "$time
 jobs=(beads-hub-reclaim beads-hub-gate-alerts beads-hub-handoff-wake beads-hub-activity-feed beads-hub-ops-sync beads-hub-weekly)
 # Auto-deploy runs this script, so a deploy never stops it, only (re)enables it.
 autodeploy=beads-hub-autodeploy
-release_units=("${jobs[@]/%/.timer}" "${jobs[@]/%/.service}" beads-hub-household.service beads-hub-space@.service
+telegram=beads-hub-telegram.service
+release_units=("$telegram" "${jobs[@]/%/.timer}" "${jobs[@]/%/.service}" beads-hub-household.service beads-hub-space@.service
   "$autodeploy.timer" "$autodeploy.service")
 prior_public_active=0
 prior_public_enabled=0
@@ -443,12 +444,21 @@ stop_jobs() {
   for job in "${jobs[@]}"; do
     [[ -f $units/$job.timer ]] || continue
     systemctl --user disable --now "$job.timer" || return
-    systemctl --user stop "$job.service" || return
+    # Let running oneshots finish unless they could hold the old schema open.
+    if (( ${#pending[@]} )); then
+      systemctl --user stop "$job.service" || return
+    fi
   done
+  if [[ -f $units/$telegram ]]; then
+    systemctl --user disable --now "$telegram" || return
+  fi
 }
 
 start_jobs() {
   local job
+  if [[ -f $units/$telegram ]]; then
+    systemctl --user enable --now "$telegram" || return
+  fi
   for job in "${jobs[@]}"; do
     [[ -f $units/$job.timer ]] || continue
     systemctl --user enable --now "$job.timer" || return

@@ -8,6 +8,7 @@ import { syncInbox } from './inbox.js';
 
 /**
  * @typedef {object} Harness
+ * @property {()=>Promise<void>} [beforeSync] - Deliver pending events from a separate listener.
  * @property {()=>import('./inbox.js').DecisionChannel} channel - A new channel
  * instance. The hub builds one per timer run, so anything a channel keeps
  * only in memory (an update offset, a button press) is gone by the next run.
@@ -50,6 +51,7 @@ export async function channelContract(make) {
     const refs = {};
     const stateFile = join(directory, 'inbox.json');
     const sync = async () => {
+      await h.beforeSync?.();
       const before = h.posted();
       const result = await syncInbox({
         // A fresh instance every run: answers must survive a restart.
