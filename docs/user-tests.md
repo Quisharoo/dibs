@@ -45,15 +45,16 @@ answered on a phone.
 
 ## Results
 
-| Date       | Tester                   | Verdict                  | Deal-breakers                                                                                    |
-| ---------- | ------------------------ | ------------------------ | ------------------------------------------------------------------------------------------------ |
-| 2026-12-20 | Sam (persona)            | No: stopped in 5 minutes | Mac trial downloads Linux binaries (hub-s9qzm)                                                   |
-| 2026-12-20 | Priya (persona)          | Only with help           | No path without a server or a technical helper (hub-2e5w3)                                       |
-| 2026-12-20 | Marcus (persona)         | Not ready for a team     | No GitHub import (hub-58zm5), one owner only (hub-72q9a)                                         |
-| 2026-12-20 | Lena (persona)           | Trial yes, production no | Backups stay on the host (hub-p0id7), owner page public (hub-ky4wk)                              |
-| 2026-12-20 | Tom (persona)            | Not usable yet           | Reminders never reach a phone (hub-itlnf)                                                        |
-| 2026-12-20 | Sam (agent, URL only)    | Stopped at core start    | Trial state under /tmp refused late, error hidden in log (hub-18i5x)                             |
-| 2026-12-20 | Priya (agent, URL only)  | Only with help           | No hosted hub (hub-2e5w3); README had no "no hub yet" route                                      |
-| 2026-12-20 | Marcus (agent, URL only) | Not ready for a team     | Two-approver rule bypassable by direct writes; offboarding manual (hub-72q9a)                    |
-| 2026-12-20 | Lena (agent, URL only)   | Trial yes, production no | Owner key echoed to the terminal (hub-ecd7n); clients follow upstream merges (hub-4b1ql)         |
-| 2026-12-20 | Tom (agent, URL only)    | Not usable yet           | Reminder alert goes to one channel, without the task name (hub-ysbol); no hosted hub (hub-2e5w3) |
+| Date       | Tester                     | Verdict                      | Deal-breakers                                                                                       |
+| ---------- | -------------------------- | ---------------------------- | --------------------------------------------------------------------------------------------------- |
+| 2026-12-20 | Sam (persona)              | No: stopped in 5 minutes     | Mac trial downloads Linux binaries (hub-s9qzm)                                                      |
+| 2026-12-20 | Priya (persona)            | Only with help               | No path without a server or a technical helper (hub-2e5w3)                                          |
+| 2026-12-20 | Marcus (persona)           | Not ready for a team         | No GitHub import (hub-58zm5), one owner only (hub-72q9a)                                            |
+| 2026-12-20 | Lena (persona)             | Trial yes, production no     | Backups stay on the host (hub-p0id7), owner page public (hub-ky4wk)                                 |
+| 2026-12-20 | Tom (persona)              | Not usable yet               | Reminders never reach a phone (hub-itlnf)                                                           |
+| 2026-12-20 | Sam (agent, URL only)      | Stopped at core start        | Trial state under /tmp refused late, error hidden in log (hub-18i5x)                                |
+| 2026-12-20 | Priya (agent, URL only)    | Only with help               | No hosted hub (hub-2e5w3); README had no "no hub yet" route                                         |
+| 2026-12-20 | Marcus (agent, URL only)   | Not ready for a team         | Two-approver rule bypassable by direct writes; offboarding manual (hub-72q9a)                       |
+| 2026-12-20 | Lena (agent, URL only)     | Trial yes, production no     | Owner key echoed to the terminal (hub-ecd7n); clients follow upstream merges (hub-4b1ql)            |
+| 2026-12-20 | Tom (agent, URL only)      | Not usable yet               | Reminder alert goes to one channel, without the task name (hub-ysbol); no hosted hub (hub-2e5w3)    |
+| 2026-12-20 | Bare task id (blind agent) | Yes: first call `work__show` | Given Dibs, GitHub and Linear connectors and only `hub-os8q0`, it read the task first (hub-39zd9.9) |
