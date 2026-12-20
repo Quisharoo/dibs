@@ -1,0 +1,16 @@
+[Unit]
+Description=Dibs assigned task reader
+After=beads-hub-automation.service
+PartOf=beads-hub-automation.service
+ConditionPathExists=%h/.config/beads-hub/cloud-read.json
+
+[Service]
+WorkingDirectory=%h/services/beads-hub/current
+ExecStart=%h/services/beads-hub/current/node %h/services/beads-hub/current/hub/cloud-read.js
+NoNewPrivileges=yes
+Restart=on-failure
+UMask=0077
+MemoryMax=128M
+
+[Install]
+WantedBy=beads-hub-automation.service
