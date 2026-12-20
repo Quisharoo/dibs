@@ -568,14 +568,19 @@ instead of a Tailscale login.
 4. Install Caddy and use this profile. Caddy gets certificates automatically and
    replaces client `X-Forwarded-*` headers, which the per-network limits rely
    on. Only approval paths go through on 10000; core, Dolt and the CLI and
-   automation listener get no route.
+   automation listener get no route. Replace `<owner-cidr>` with the owner's
+   source address or trusted network as seen by Caddy, such as a WireGuard
+   subnet. Keep the public installer on 443 accessible to joining devices.
 
    ```caddyfile
    hub.example.test {
      reverse_proxy 127.0.0.1:18135
    }
    hub.example.test:10000 {
-     @owner path /admin /admin/login /admin/login/* /admin/passkey /admin/passkey/* /approve/*
+     @owner {
+       remote_ip <owner-cidr>
+       path /admin /admin/login /admin/login/* /admin/passkey /admin/passkey/* /approve/*
+     }
      handle @owner {
        reverse_proxy 127.0.0.1:18133
      }
@@ -583,8 +588,10 @@ instead of a Tailscale login.
    }
    ```
 
-   If the owner reaches the hub over a LAN or WireGuard, also limit 10000 with a
-   `remote_ip` matcher.
+   Remove the `remote_ip` line only if you deliberately want approvals from any
+   network. On an internet-facing host this exposes the sign-in page and
+   approval routes to everyone. Anyone with a stolen owner key or valid session
+   cookie can then approve requests from anywhere.
 
    Caddy listens on 443 and 10000 on every address, so its reload fails with
    `bind: address already in use` if any other program listens on either port,
@@ -611,9 +618,11 @@ instead of a Tailscale login.
 5. Deploy, open `https://<host>:10000/admin`, sign in with the key and approve
    the hub host's own machine from `/join`; decision answers run through it
    ([Enroll the hub host's own `dibs`](#enroll-the-hub-hosts-own-dibs)).
-   Sessions last 12 hours and end when the automation service restarts. To
-   rotate the key, replace the digest and restart
-   `beads-hub-automation.service`.
+   Sessions last 12 hours. On `/admin`, choose **Sign out all devices** to end
+   all owner sessions immediately, including this one, without restarting. The
+   owner key and registered passkeys still work. Restarting the automation
+   service also ends all sessions. To rotate the key, replace the digest and
+   restart `beads-hub-automation.service`.
 
 6. Optional, recommended: add a passkey. Signed in with the key, open
    **Passkeys** on `/admin` and add one on each device you approve from. The

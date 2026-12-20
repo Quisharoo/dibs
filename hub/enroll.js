@@ -375,7 +375,7 @@ export async function renderJoin(host, privateCa = false) {
 export function ownerKey(config, now, directory) {
   const expected = Buffer.from(config.owner_key_sha256, 'hex');
   const origin = 'https://' + config.host + ':10000';
-  const secret = randomBytes(32);
+  let secret = randomBytes(32);
   const keys = passkeys(directory, config.host, origin, now);
   /** @type {Map<string,number[]>} */
   const failures = new Map();
@@ -562,7 +562,16 @@ export function ownerKey(config, now, directory) {
     if (!(await keys.remove(form.get('id') ?? ''))) return res.sendStatus(410);
     return res.redirect(303, '/admin/passkey');
   }
-  return { signedIn, login, manage };
+  /** @param {import('express').Response} res */
+  function signOutAll(res) {
+    secret = randomBytes(32);
+    res.set(
+      'Set-Cookie',
+      `${SESSION}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict`
+    );
+    return res.redirect(303, '/admin/login');
+  }
+  return { signedIn, login, manage, signOutAll };
 }
 
 /**
@@ -902,7 +911,7 @@ export function enrollment(
         (req.method !== 'POST' || req.get('origin') !== origin)
       )
         return res.sendStatus(403);
-      return admin.handle(req, res, Boolean(signIn), invite);
+      return admin.handle(req, res, signIn?.signOutAll, invite);
     }
     const id = req.params.id;
     const entry = pending.get(id);
