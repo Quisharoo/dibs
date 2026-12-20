@@ -747,6 +747,36 @@ class AutoMerge(unittest.TestCase):
             self.assertEqual([(w["state"], w["context"]) for w in writes], [(expected, "codex-review")],
                              (review, threads, more))
 
+    def test_failed_earlier_review_requests_once_per_head(self):
+        candidate = pr(headRefOid="new", baseRefName="main", author={"login": sync.AUTO_MERGE_AUTHOR})
+        for asked in ((), ("new",)):
+            _, writes, _, _ = self.gh([candidate], review="failed", reviewed="old", asked=asked)
+            sync.review_status("o/r", True)
+            asks = [w["body"] for w in writes if "body" in w]
+            self.assertEqual(len(asks), 0 if asked else 1)
+            if asks:
+                self.assertIn(sync.REVIEW_REQUEST.format(sha="new"), asks[0])
+            self.assertEqual([w["state"] for w in writes if "state" in w], ["pending"])
+
+    @patch.object(sync, "HUB_REPOSITORY", "o/r")
+    def test_failed_head_review_passes_the_turn_and_flags_a_quiet_pr(self):
+        failed = pr(headRefOid="abc", baseRefName="main", author={"login": sync.AUTO_MERGE_AUTHOR},
+                    autoMergeRequest={"mergeMethod": "SQUASH"})
+        _, writes, _, _ = self.gh([failed], review="failed")
+        sync.review_status("o/r", True)
+        status, = writes
+        self.assertEqual((status["context"], status["state"], status["description"]),
+                         ("codex-review", "failure", "#7: Codex could not complete the review"))
+        failed["statusCheckRollup"].append(status)
+        self.assertEqual(sync.stuck_reasons(failed, {"validation", "codex-review"}, NOW),
+                         ["required checks failed: codex-review"])
+        waiting = pr(number=8, headRefOid="next", baseRefName="main", mergeStateStatus="BEHIND")
+        for state in ("BLOCKED", "BEHIND"):
+            _, writes, _, arm = self.gh([dict(failed, mergeStateStatus=state), waiting], strict=True)
+            with arm:
+                sync.auto_merge("o/r", True)
+            self.assertEqual(writes, [{"expected_head_sha": "next"}])
+
     def test_a_clean_re_review_resolves_the_findings_it_did_not_raise_again(self):
         # beads-hub#139: a worker fixed the P1 but cannot resolve threads, so the gate stayed red.
         pr = {"number": 7, "headRefOid": "abcdef1234", "author": {"login": "Quisharoo"}}
