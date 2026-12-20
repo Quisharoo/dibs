@@ -112,3 +112,24 @@ then audit, list and retrieve by ID and compare SHA-256 before resuming writes.
 A missing object disappears from listings. Use the backup inventory to locate
 its key and restore a verified version. Never replace missing content with an
 expired source link.
+
+## Local two-client drill
+
+Install FFmpeg, OpenSSL, Pillow and Moto with its server extra in an isolated
+test environment. Start a disposable emulator with
+`moto_server -H 127.0.0.1 -p 19877`. In another shell run
+`DIBS_TEST_MOTO=1 node --test hub/attachments.spec.js`. The test uses temporary
+machine credentials, a generated CLI wrapper and a loopback MCP gateway with a
+simulated task backend. It imports a synthetic JPEG via a simulated ChatGPT
+download, revokes the source credential and retrieves it via the CLI. The
+reverse path covers JPEG, PDF, WAV, MP4, log and CSV. It compares SHA-256,
+backdates a signed link, checks a fresh signature, sweeps abandoned staging and
+restores a copy to a second bucket. Moto does not prove provider enforcement of
+expiry or bucket policy. Live ChatGPT file selection and provider access still
+need an approved test deployment. Check the actual file host and grant before
+enabling import.
+
+The gateway buffers one upload at a time per process. Retry HTTP 429 with
+backoff. Allow headroom above the service baseline for up to 32 MiB plus SDK and
+networking buffers. Check gateway and slice memory limits under load before
+enabling attachments on a constrained host.
