@@ -238,7 +238,8 @@ class Pulls(unittest.TestCase):
         self.assertFalse(hub.writes)
         sync.close_merged_claims("o/r", prs, hub.beads, True)
         self.assertEqual(hub.matching("bdh", "close"), [
-            ("bdh", "close", "--if-revision", "-42", "--reason", "Merged o/r#7 (Bead: hub-x.2)", "--", "hub-x.2")])
+            ("bdh", "close", "--force", "--if-revision", "-42", "--reason", "Merged o/r#7 (Bead: hub-x.2)", "--",
+             "hub-x.2")])
 
     def test_merge_requires_explicit_line_and_rechecks_current_work(self):
         row = dict(id="hub-x", status="open", revision=42)
@@ -273,7 +274,7 @@ class Pulls(unittest.TestCase):
     def test_revision_conflict_does_not_prevent_other_closures(self):
         rows = [dict(id=ident, status="open", revision=42) for ident in ("hub-x", "hub-y")]
         sync.command = hub = Hub(rows)
-        hub.reply("bdh", "close", "--if-revision", "42", "--reason", "Merged o/r#7 (Bead: hub-x)",
+        hub.reply("bdh", "close", "--force", "--if-revision", "42", "--reason", "Merged o/r#7 (Bead: hub-x)",
                   value=RuntimeError("revision changed"))
         merged = pr(body="Bead: hub-x\nBead: hub-y", mergedAt=QUIET, isCrossRepository=False)
         self.assertEqual(sync.close_merged_claims("o/r", [merged], hub.beads, True), 1)
