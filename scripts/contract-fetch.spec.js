@@ -249,6 +249,37 @@ test('a stale pin stops --prebuilt with the fix and without downloading', (t) =>
   assert.deepEqual(f.downloads(), []);
 });
 
+test('macOS trial stops before npm or downloads and points to Docker', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'mac-trial-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const out = join(dir, 'out');
+  writeFileSync(
+    join(dir, 'uname'),
+    '#!/bin/sh\ncase "$1" in -s) echo Darwin;; -m) echo arm64;; esac\n',
+    { mode: 0o755 }
+  );
+  for (const tool of ['npm', 'curl']) {
+    writeFileSync(
+      join(dir, tool),
+      '#!/bin/sh\ntouch "$HOME/called"\nexit 1\n',
+      { mode: 0o755 }
+    );
+  }
+  for (const args of [
+    ['scripts/setup-local.sh', out],
+    ['scripts/contract/fetch.sh', out, '--prebuilt']
+  ]) {
+    const result = spawnSync('/bin/bash', args, {
+      encoding: 'utf8',
+      env: { HOME: dir, PATH: dir + ':' + process.env.PATH }
+    });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Linux or Docker only.*try-docker-compose/);
+    assert.equal(existsSync(join(dir, 'called')), false);
+    assert.equal(existsSync(out), false);
+  }
+});
+
 test('local setup overlaps installs, waits for both and propagates either failure', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'trial-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -261,7 +292,7 @@ test('local setup overlaps installs, waits for both and propagates either failur
   );
   writeFileSync(
     join(root, 'scripts/contract/fetch.sh'),
-    'echo "$1 $2" >> calls\necho done > signal\nexit "$FETCH"\n'
+    'if [[ $1 == --check-platform ]]; then exit 0; fi\necho "$1 $2" >> calls\necho done > signal\nexit "$FETCH"\n'
   );
   for (const [packages, fetch] of [
     [0, 0],

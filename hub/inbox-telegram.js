@@ -9,6 +9,35 @@ import { z } from 'zod';
 
 const api = 'https://api.telegram.org/bot';
 
+/** A bot token as BotFather issues it. */
+export const BOT_TOKEN = /^\d+:[\w-]{20,}$/;
+
+/**
+ * Calls one Bot API method. Errors never echo the URL: it carries the token.
+ *
+ * @param {string} token
+ * @param {typeof fetch} send
+ * @returns {(method:string, body:Record<string, unknown>) => Promise<unknown>}
+ */
+export function botApi(token, send = fetch) {
+  return async (method, body) => {
+    const result = await send(api + token + '/' + method, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      redirect: 'error',
+      signal: AbortSignal.timeout(10000)
+    });
+    if (!result.ok)
+      throw new Error(`Telegram refused ${method}: ${result.status}`);
+    const json = z
+      .object({ ok: z.boolean(), result: z.unknown() })
+      .parse(await result.json());
+    if (!json.ok) throw new Error(`Telegram refused ${method}`);
+    return json.result;
+  };
+}
+
 /**
  * Read telegram.env, or null when Telegram is not set up.
  * TELEGRAM_BOT_TOKEN: a bot used only by the hub (getUpdates fails while the
@@ -36,7 +65,7 @@ export async function telegramConfig(directory) {
   );
   const parsed = z
     .object({
-      TELEGRAM_BOT_TOKEN: z.string().regex(/^\d+:[\w-]{20,}$/),
+      TELEGRAM_BOT_TOKEN: z.string().regex(BOT_TOKEN),
       TELEGRAM_CHAT_ID: z.string().regex(/^-?\d+$/),
       TELEGRAM_APPROVERS: z
         .string()
@@ -170,24 +199,7 @@ export function renderTelegram(id, ask, legacy) {
  */
 export function telegramChannel(config, stateDir, send = fetch) {
   const file = join(stateDir, 'state.json');
-  /** @param {string} method - @param {Record<string, unknown>} body */
-  async function bot(method, body) {
-    const result = await send(api + config.token + '/' + method, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      redirect: 'error',
-      signal: AbortSignal.timeout(10000)
-    });
-    // Never echo the URL: it carries the bot token.
-    if (!result.ok)
-      throw new Error(`Telegram refused ${method}: ${result.status}`);
-    const json = z
-      .object({ ok: z.boolean(), result: z.unknown() })
-      .parse(await result.json());
-    if (!json.ok) throw new Error(`Telegram refused ${method}`);
-    return json.result;
-  }
+  const bot = botApi(config.token, send);
   async function load() {
     const text = await readFile(file, 'utf8').catch((error) => {
       if (error.code !== 'ENOENT') throw error;

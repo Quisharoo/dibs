@@ -110,7 +110,7 @@ test('owner-key approval refuses requests without the owner key', async (t) => {
     anonymous.headers.location,
     '/admin/login?next=' + encodeURIComponent(path)
   );
-  for (const route of [path, '/admin'])
+  for (const route of [path, '/admin', '/admin/telegram'])
     assert.equal(
       (
         await call(port, route, {
@@ -131,6 +131,13 @@ test('owner-key approval refuses requests without the owner key', async (t) => {
     spoofed.status,
     303,
     'Owner-key approval must ignore Tailscale-User-Login (decision 0007)'
+  );
+
+  const telegram = await call(port, '/admin/telegram', { headers: forwarded });
+  assert.equal(telegram.status, 303, 'The Telegram page is owner-only');
+  assert.equal(
+    telegram.headers.location,
+    '/admin/login?next=' + encodeURIComponent('/admin/telegram')
   );
 
   const forged = await call(port, '/admin', {

@@ -650,43 +650,67 @@ RESOLVE_THREAD = """mutation($id: ID!) { resolveReviewThread(input: {threadId: $
 CLEAN_RECEIPT = re.compile(r"codex-review-receipt:v1.*?Didn't find any major issues.*?\*\*Reviewed commit:\*\* `([0-9a-f]{7,40})`", re.S)
 
 
-def pr_diff(repo, base, sha):
-    """The PR's full diff at `sha` against its merge base with `base`, or None
-    when GitHub cannot serve it. The raw diff keeps hunk positions, file modes
-    and blob hashes, so a moved, re-moded or binary change is a different change."""
+def patch_series(repo, base, head):
+    """Return the full head SHA and ordered stable patch IDs, or None if incomplete."""
     try:
-        return command("gh", "api", "-H", "Accept: application/vnd.github.diff",
-                       f"repos/{repo}/compare/{base}...{sha}", parse=False)
-    except RuntimeError:
-        return None  # Too large or unavailable: an unseen difference must not pass.
+        comparison = command("gh", "api", f"repos/{repo}/compare/{base}...{head}")
+        commits = comparison["commits"]
+        # GitHub can truncate the comparison. Merge diffs and empty patches
+        # also cannot establish a one-to-one sequence of reviewed changes.
+        if not commits or len(commits) != comparison["total_commits"] or not commits[-1]["sha"].startswith(head):
+            return None
+        ids = []
+        for commit in commits:
+            if len(commit["parents"]) != 1:
+                return None
+            # --verbatim keeps whitespace: in a string or Python indentation it is behaviour.
+            diff = command("gh", "api", "-H", "Accept: application/vnd.github.diff",
+                           f"repos/{repo}/commits/{commit['sha']}", parse=False)
+            result = subprocess.run(["git", "patch-id", "--verbatim"], input=diff, text=True,
+                                    capture_output=True, check=True, timeout=55, cwd="/")
+            fields = result.stdout.split()
+            if len(fields) != 2:
+                return None
+            ids.append(fields[0])
+        return commits[-1]["sha"], ids
+    except (RuntimeError, OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError):
+        return None
 
 
 def review_blockers(repo, number, head, base="main", apply=False):
-    """Why Codex's review of `head` keeps this PR from merging, or [] once it may."""
+    """Return blockers and the original SHA when carrying a clean review."""
     comments = command("gh", "api", "--paginate", "--slurp",
                        f"repos/{repo}/issues/{number}/comments?per_page=100")
-    states = [json.loads(match) for page in comments for comment in page
-              if (comment.get("user") or {}).get("login", "").startswith(CODEX)
-              for match in re.findall(r"codex-review-state:v1 (\{.*?\}) -->", comment.get("body") or "")]
-    receipts = [prefix for page in comments for comment in page
-                if (comment.get("user") or {}).get("login", "").startswith(CODEX)
-                for prefix in CLEAN_RECEIPT.findall(comment.get("body") or "")]
-    review = (states[-1].get("code_review") or {}) if states else {}
-    # A requested re-review answers with a clean receipt and no state marker,
-    # so a clean receipt naming the head is a finished review of the head.
-    if any(head.startswith(prefix) for prefix in receipts):
-        review = {"status": "completed", "commit_sha": head}
-    if review.get("status") != "completed":
-        return ["Codex review has not finished. Auto-merge waits for review."]
-    reviewed = review.get("commit_sha")
-    if reviewed != head:
-        # A clear review of an earlier commit says nothing about a change pushed
-        # since, but a rebase that leaves the PR's diff as reviewed needs no new one.
-        before = pr_diff(repo, base, reviewed) if reviewed else None
-        if before is None or before != pr_diff(repo, base, head):
-            return [STALE_REVIEW]
-    clean = any(reviewed.startswith(prefix) for prefix in receipts)
-    return thread_blockers(repo, number, settled=reviewed if clean else None, apply=apply)
+    review, receipt = {}, None
+    for page in comments:
+        for comment in page:
+            if not (comment.get("user") or {}).get("login", "").startswith(CODEX):
+                continue
+            body = comment.get("body") or ""
+            for state in re.findall(r"codex-review-state:v1 (\{.*?\}) -->", body):
+                review = json.loads(state).get("code_review") or {}
+                receipt = None
+            # A requested re-review can post only a receipt, leaving the
+            # original state marker pointing to a different commit.
+            for match in CLEAN_RECEIPT.finditer(body):
+                receipt = match.group(1)
+    reviewed = review.get("commit_sha") or ""
+    if receipt and head.startswith(receipt):
+        return thread_blockers(repo, number, settled=head, apply=apply), None
+    # A receipt for another commit cannot override a failed review of
+    # this head, or a failed review of the proposed source itself.
+    same_review = receipt and reviewed.startswith(receipt)
+    if review.get("status") != "completed" and (not receipt or same_review or reviewed == head):
+        return ["Codex review has not finished. Auto-merge waits for review."], None
+    if reviewed == head:
+        return thread_blockers(repo, number), None
+    if receipt:
+        before = patch_series(repo, base, reviewed if same_review else receipt)
+        after = patch_series(repo, base, head) if before else None
+        if after and before[1] == after[1]:
+            # Never resolve findings based on a review of a different SHA.
+            return thread_blockers(repo, number), before[0]
+    return [STALE_REVIEW], None
 
 
 def thread_blockers(repo, number, settled=None, apply=False):
@@ -815,16 +839,19 @@ def review_status(repo, apply):
     verdicts, scopes = {}, {}
     for pr in prs:
         sha, author = pr["headRefOid"], (pr.get("author") or {}).get("login", "")
-        base = pr.get("baseRefName") or "main"
+        base = pr.get("baseRefOid") or pr.get("baseRefName") or "main"
         if author in REVIEW_EXEMPT:
             verdict = ("success", f"{author}: Codex does not review this author")
         else:
             generated = generated_hook(repo, pr)
             required = not generated and needs_review(repo, pr.get("baseRefOid"), sha, scopes)
-            blockers = (review_blockers(repo, pr["number"], sha, base, apply) if required
-                        else thread_blockers(repo, pr["number"]))
-            clear = ("Codex review finished with no open threads" if required
-                     else f"#{pr['number']}: changes no path listed in {REVIEW_SCOPE}")
+            if required:
+                blockers, carried = review_blockers(repo, pr["number"], sha, base, apply)
+                clear = (f"Identical patches to Codex-reviewed {carried}" if carried
+                         else "Codex review finished with no open threads")
+            else:
+                blockers = thread_blockers(repo, pr["number"])
+                clear = f"#{pr['number']}: changes no path listed in {REVIEW_SCOPE}"
             if generated:
                 clear = f"#{pr['number']}: exact generated hook from prepared main release"
             stale = blockers == [STALE_REVIEW]
