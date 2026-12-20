@@ -48,6 +48,10 @@ what counts as the public interface.
 
 ### Changed
 
+- A tap on a Telegram decision removes the buttons at once, before the answer is
+  recorded. The listener's CPU ceiling rises from 15% to 100% of one core,
+  because the old ceiling delayed the toast by seconds. Nothing to do.
+
 - The `create` tool description and the default `dibs conventions` page state
   the acceptance and project-label rules only when `policy.json` enforces them
   (`require_acceptance`, `projects`), in the words of the refusal. A hub with no

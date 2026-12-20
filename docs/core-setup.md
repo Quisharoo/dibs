@@ -262,7 +262,7 @@ Every hub unit runs in `beads-hub.slice`. Read from `hub/units`:
 | `beads-hub-public.service`           |       192M |      25% |
 | `beads-hub-reclaim.service`          |       128M |      15% |
 | `beads-hub-space@.service`           |       128M |      25% |
-| `beads-hub-telegram.service`         |       128M |      15% |
+| `beads-hub-telegram.service`         |       128M |     100% |
 | `beads-hub-weekly.service`           | slice only |     none |
 | `beads-hub-workflow-webhook.service` | slice only |     none |
 

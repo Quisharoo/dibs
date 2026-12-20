@@ -250,11 +250,26 @@ export async function listenOnce(config, stateDir, send = fetch) {
     const press = u.callback_query;
     // A slow or expired callback must not delay another tap or the next poll.
     // Only listed approvers see a toast: an unlisted tap answers nothing.
-    if (press)
-      void bot('answerCallbackQuery', {
-        callback_query_id: press.id,
-        text: listed(u) ? 'Tap received' : undefined
-      }).catch(() => console.warn('Telegram callback acknowledgement failed'));
+    if (!press) continue;
+    const tapped = performance.now();
+    void bot('answerCallbackQuery', {
+      callback_query_id: press.id,
+      text: listed(u) ? 'Tap received' : undefined
+    })
+      .then(() => {
+        const took = Math.round(performance.now() - tapped);
+        if (took > 1000)
+          console.warn('Telegram tap acknowledgement took %dms', took);
+      })
+      .catch(() => console.warn('Telegram callback acknowledgement failed'));
+    // The buttons go at once, so a tap never looks ignored while gate-alerts
+    // records it. Cosmetic: the queued update below is what answers the gate.
+    if (listed(u) && press.message)
+      void bot('editMessageReplyMarkup', {
+        chat_id: config.chat,
+        message_id: press.message.message_id,
+        reply_markup: { inline_keyboard: [] }
+      }).catch(() => undefined);
   }
   const pending = backlog.pending.filter((u) => u.update_id >= consumed);
   if (!updates.length && pending.length === backlog.pending.length) return;

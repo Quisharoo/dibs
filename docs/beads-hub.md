@@ -1023,9 +1023,10 @@ Each decision arrives with one button per option, recommended first, and a "None
 of these" button that declines. A task arrives with Done and Not done. Reply to
 the message to answer in your own words. Presses and replies from anyone not in
 `TELEGRAM_APPROVERS` never answer. Only `beads-hub-telegram.service` long-polls
-`getUpdates`. It acknowledges taps immediately and queues answers on disk for
-the next gate-alerts run. The toast confirms receipt of the tap. Gate-alerts
-checks the approver and applies the answer. No public address is needed.
+`getUpdates`. It acknowledges taps immediately, removes the buttons and queues
+answers on disk for the next gate-alerts run. The toast confirms receipt of the
+tap. Gate-alerts checks the approver and applies the answer. No public address
+is needed.
 
 ### Matrix
 
