@@ -1,5 +1,13 @@
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import {
+  NodeStreamableHTTPServerTransport,
+  toNodeHandler,
+  toWebRequest
+} from '@modelcontextprotocol/node';
+import {
+  McpServer,
+  createMcpHandler,
+  isLegacyRequest
+} from '@modelcontextprotocol/server';
 
 const MAX_POOLED_KEYS = 64;
 const MAX_IDLE_PER_KEY = 4;
@@ -75,6 +83,7 @@ export async function serveMcp(
   pool,
   instructions
 ) {
+  response.locals.mcpStart = performance.now();
   if (request.method !== 'POST') {
     response.set('Allow', 'POST').status(405).end();
     return;
@@ -92,13 +101,30 @@ export async function serveMcp(
     });
     return;
   }
+  // Use SDK classification for single-request clients. Keep
+  // the JSON response transport for legacy clients.
+  if (!(await isLegacyRequest(await toWebRequest(request, body), body))) {
+    response.locals.mcp = 'modern';
+    const handler = createMcpHandler(
+      () => acquireServer(undefined, undefined, register, instructions),
+      {
+        legacy: 'reject',
+        responseMode: 'json',
+        onerror: () => {
+          response.locals.reason = 'mcp_request_error';
+        }
+      }
+    );
+    return toNodeHandler(handler)(request, response, body);
+  }
+  response.locals.mcp = 'legacy';
   const server = await acquireServer(
     pool?.owner,
     pool?.key,
     register,
     instructions
   );
-  const transport = new StreamableHTTPServerTransport({
+  const transport = new NodeStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
     enableJsonResponse: true
   });

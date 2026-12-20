@@ -172,11 +172,18 @@ export function createGatewayApp({
             ? 'bearer_rejected'
             : 'no_bearer'
           : undefined);
+      // Separate time before MCP dispatch (body, authentication and grants)
+      // from handling the RPC. Never log client metadata or tool arguments.
+      const end = performance.now();
+      const timing = response.locals.mcp
+        ? ` mcp=${response.locals.mcp} pre_ms=${(response.locals.mcpStart - now).toFixed(2)} rpc_ms=${(end - response.locals.mcpStart).toFixed(2)}`
+        : '';
       console.info(
-        'request method=%s path=%s status=%s%s',
+        'request method=%s path=%s status=%s%s%s',
         request.method,
         logSafe(request.path),
         response.statusCode,
+        timing,
         reason ? ' reason=' + logSafe(reason) : ''
       );
     });
