@@ -5,7 +5,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { get, request } from 'node:http';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { createAutomationApp } from './automation.js';
 import { assertInlineAllowed } from './csp-fixture.js';
@@ -966,6 +966,7 @@ for (const mode of ['project', 'read', 'parallel', 'reconnect']) {
                   ? (unified
                       ? 'household=list_items&work=show'
                       : 'garden=show') +
+                      (mode === 'reconnect' ? '&work=create&work=claim' : '') +
                       (parallel
                         ? '&work=claim&work=heartbeat&work=comment'
                         : '')
@@ -1024,7 +1025,19 @@ for (const mode of ['project', 'read', 'parallel', 'reconnect']) {
           },
           path
         );
-        assert.match((await spaces.json()).result.content[0].text, /work/);
+        const discoveryInfo = JSON.parse(
+          (await spaces.json()).result.content[0].text
+        );
+        assert(discoveryInfo.spaces.includes('work'));
+        const release = dirname(import.meta.dirname);
+        const sha = basename(release);
+        assert.equal(
+          discoveryInfo.commit,
+          basename(dirname(release)) === 'releases' &&
+            /^[a-f0-9]{40}$/.test(sha)
+            ? sha
+            : null
+        );
       }
       const token = await exchange(flow, { resource });
       assert.equal(token.status, 200, await token.clone().text());
@@ -1069,8 +1082,11 @@ for (const mode of ['project', 'read', 'parallel', 'reconnect']) {
         ),
         unified
           ? [
-              ...(parallel ? ['work__start_session'] : []),
+              ...(parallel || mode === 'reconnect'
+                ? ['work__start_session']
+                : []),
               'work__show',
+              ...(mode === 'reconnect' ? ['work__create', 'work__claim'] : []),
               ...(parallel
                 ? ['work__claim', 'work__heartbeat', 'work__comment']
                 : []),
@@ -1085,7 +1101,9 @@ for (const mode of ['project', 'read', 'parallel', 'reconnect']) {
           ? {
               work: parallel
                 ? ['show', 'claim', 'heartbeat', 'comment']
-                : ['show']
+                : mode === 'reconnect'
+                  ? ['show', 'claim', 'create']
+                  : ['show']
             }
           : {}),
         ...(unified ? { household: ['list_items'] } : { garden: ['show'] })
@@ -1099,6 +1117,27 @@ for (const mode of ['project', 'read', 'parallel', 'reconnect']) {
         assert.equal(reply.status, 200);
         return (await reply.json()).result;
       };
+      if (mode === 'reconnect') {
+        const created = await call('work__create', {
+          title: 'Example',
+          session_id: 'new'
+        });
+        const { session_id, actor, body } = JSON.parse(created.content[0].text);
+        assert.match(session_id, /^[a-f0-9]{32}$/);
+        assert.equal(actor, grant.actor);
+        assert.equal(
+          body.actor,
+          grant.actor + '/mcp/' + session_id.slice(0, 12)
+        );
+        assert.equal(body.owner, body.actor);
+        assert(!('session_id' in body));
+        const claim = await call('work__claim', { id: 'hub-1', session_id });
+        assert.equal(JSON.parse(claim.content[0].text).body.actor, body.actor);
+        assert(
+          (await call('work__claim', { id: 'hub-2', session_id: 'new' }))
+            .isError
+        );
+      }
       let first;
       if (parallel) {
         const sessions = await Promise.all(

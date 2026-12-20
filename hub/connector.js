@@ -1,6 +1,13 @@
 import { registerItems, usesItems } from './item-tools.js';
 import { registerTools } from './tools.js';
 
+// deploy.sh installs hub/ under releases/<commit>. Use this loaded module's
+// path so a switch of the current symlink cannot relabel a running process.
+const commit =
+  new URL(import.meta.url).pathname.match(
+    /\/releases\/([a-f0-9]{40})\/hub\/connector\.js$/
+  )?.[1] ?? null;
+
 /** @param {string} space
  * @param {string[]} tools */
 export function decodeGrant(space, tools) {
@@ -45,7 +52,7 @@ export async function registerSpaces(server, spaces, actor, grants, sessions) {
     'list_spaces',
     {
       description:
-        'Show authorized Dibs spaces and current UTC time. Use the space prefix on tools. Ask which space if unclear.',
+        'Show authorized Dibs spaces and current UTC time and deployed commit. Use the space prefix on tools. Ask which space if unclear.',
       inputSchema: {},
       annotations: { readOnlyHint: true }
     },
@@ -55,6 +62,7 @@ export async function registerSpaces(server, spaces, actor, grants, sessions) {
           type: 'text',
           text: JSON.stringify({
             spaces: visible,
+            commit,
             now: new Date().toISOString()
           })
         }
