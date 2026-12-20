@@ -1199,6 +1199,17 @@ test('the hub serves its own join guide and owner conventions', async (t) => {
   );
   assert.match(defaults, /"kind":"decision"/);
   assert.match(defaults, /"kind":"task"/);
+  assert.doesNotMatch(defaults, /project label/);
+  await writeFile(
+    join(directory, 'policy.json'),
+    JSON.stringify({ projects: ['team:*', 'shared'] })
+  );
+  const configured = await fetch(gateway + '/conventions', { headers });
+  assert.equal(configured.status, 200);
+  assert.match(
+    await configured.text(),
+    /project label.*exactly one of team:\*, shared/
+  );
   await copyFile(
     new URL('conventions.md.example', import.meta.url),
     join(directory, 'conventions.md')

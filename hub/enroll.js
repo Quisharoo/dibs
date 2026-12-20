@@ -32,6 +32,7 @@ import {
 import { html, layout, styleHash } from './page.js';
 import { passkeyScript, passkeyScriptHash, passkeys } from './passkey.js';
 import { people, signIns } from './people.js';
+import { loadPolicy, projectLabelRule } from './policy.js';
 import { telegramPairing } from './telegram-pairing.js';
 import { ACTOR, workReadTools, workTools } from './tools.js';
 
@@ -299,7 +300,9 @@ export function conventionsRoute(app, directory, automationFile) {
       if (error.code !== 'ENOENT') throw error;
     });
     if (text === undefined)
-      return res.type('text/markdown').send(await defaultConventions());
+      return res
+        .type('text/markdown')
+        .send(await defaultConventions(directory));
     return res.type('text/markdown').send(text);
   });
 }
@@ -310,10 +313,12 @@ export const NO_CONVENTIONS =
 const GATE_SECTION = '## Needing the owner';
 
 /**
- * What a hub without conventions.md serves: the notice, then how to raise a
- * human gate, taken from conventions.md.example so the syntax has one source.
+ * Include the hub's project rule and the gate syntax from conventions.md.example.
+ *
+ * @param {string} directory
  */
-export async function defaultConventions() {
+export async function defaultConventions(directory) {
+  const { projects } = await loadPolicy(join(directory, 'policy.json'));
   const example = await readFile(
     new URL('conventions.md.example', import.meta.url),
     'utf8'
@@ -327,6 +332,7 @@ export async function defaultConventions() {
   return (
     NO_CONVENTIONS +
     '\nEvery create needs `--acceptance "<done when>"`.\n\n' +
+    (projects ? projectLabelRule(projects) + '\n\n' : '') +
     example.slice(start, end < 0 ? undefined : end + 1)
   );
 }
