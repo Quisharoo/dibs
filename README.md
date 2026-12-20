@@ -52,7 +52,7 @@ Pick one way in:
 | ------------------------------------- | --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | **Use an existing hub from chat**     | [Connect a workspace](docs/chat.md#connect-a-workspace), once per workspace | An app with custom MCP connectors and owner approval.                                                       |
 | **Join an existing hub from a shell** | [Quickstart](docs/quickstart.md)                                            | Trusted discovery or an invite from the hub's owner, then owner approval.                                   |
-| **Try an empty list locally**         | [Local trial](docs/core-setup.md#try-it-on-one-machine), minutes            | macOS requires Docker. On Linux, use Docker or Node.js. No invitation, domain or public server.             |
+| **Try an empty list locally**         | [Local trial](docs/core-setup.md#try-it-on-one-machine), minutes            | macOS or Linux with Node.js, or Docker. No invitation, domain or public server.                             |
 | **Share a hub with other machines**   | [Core setup](docs/core-setup.md#what-you-need), a few hours                 | An always-on Linux computer, Tailscale or a domain with a reverse proxy, and you approve each machine once. |
 
 ## Details
