@@ -1013,6 +1013,17 @@ anyone else. Tokens are minted per run, scoped to the inbox repo and issues.
 
 ### Telegram
 
+From a phone: sign in to the owner page, follow **Get these on your phone:
+connect Telegram** (`/admin/telegram`), paste a new bot's token, open the bot
+from the link and press Start, then press Check. The link carries a one-time
+code, so only the account that opens it becomes the approver. The hub writes
+`telegram.env`, then lists `telegram` first in `channels.json` (keeping any
+channel already listed, or GitHub if it was in use) and sends a test message.
+The page connects one bot; to change it, remove `telegram.env` first. The hub
+host still needs its [own `dibs`](#enroll-the-hub-hosts-own-dibs).
+
+By hand:
+
 1. Create a bot with BotFather and keep it for the hub alone. Telegram hands
    each update to one reader, and a bot with a webhook can't be polled.
 2. Send the bot any message from your account, so it may write to you. Your

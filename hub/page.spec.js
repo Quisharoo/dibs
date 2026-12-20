@@ -120,6 +120,7 @@ test('each owner page sends exactly its policy and runs only hashed code', async
     ['/admin/login', {}, CSP.passkey, 1],
     ['/admin/passkey', session, CSP.passkey, 1],
     ['/admin', session, CSP.invite, 1],
+    ['/admin/telegram', session, CSP.plain, 0],
     [path, session, CSP.plain, 0]
   ];
   for (const [page, headers, policy, scripts] of pages) {

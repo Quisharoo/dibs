@@ -24,6 +24,8 @@ function fakeTelegram() {
   let next = 1;
   /** @type {string[]} */
   const calls = [];
+  /** @type {string[]} */
+  const toasts = [];
   /** @type {typeof fetch} */
   const send = async (url, init) => {
     const [, path] = String(url).split('/bot');
@@ -54,13 +56,17 @@ function fakeTelegram() {
       messages[body.message_id - 1].keyboard = [];
       return ok(true);
     }
-    if (method === 'answerCallbackQuery') return ok(true);
+    if (method === 'answerCallbackQuery') {
+      if (body.text) toasts.push(body.text);
+      return ok(true);
+    }
     return new Response('', { status: 404 });
   };
   return {
     send,
     messages,
     calls,
+    toasts,
     /** @param {number} message - @param {number} from @param {number} index */
     press(message, from, index, chatId = Number(chat)) {
       updates.push({
@@ -148,6 +154,7 @@ test('unlisted presses cannot affect a same-batch reply', async (t) => {
   }
   for (const ref of ['1', '2']) {
     const answer = await channel.read(ref);
+    assert.deepEqual(h.api.toasts, []);
     assert.equal(answer.by, chat);
     assert.equal(answer.declined, undefined);
     assert.equal(answer.choice, undefined);
@@ -177,6 +184,8 @@ test('a decision posts its options as buttons, recommended first', async (t) => 
       open: [{ id: 'hub-t1', description }],
       stateFile: join(directory, 'inbox.json'),
       resolve: async (_id, reason) => {
+        assert.equal(h.api.messages.length, 1);
+        assert.deepEqual(h.api.toasts, ['Got it']);
         reasons.push(reason);
       }
     });
@@ -190,11 +199,12 @@ test('a decision posts its options as buttons, recommended first', async (t) => 
   h.api.press(1, 1001, 1);
   await sync();
   assert.equal(reasons.length, 1);
+  assert.equal(h.api.messages[1].text, 'Recorded: hub-t1 Briar');
   assert.match(reasons[0], /Owner chose: Briar\. Ship as Briar\./);
   assert.ok(!h.isOpen('1'), 'buttons removed once answered');
 });
 
-test('a press survives a crash between reading and resolving', async (t) => {
+test('a press gets one retry notice and confirmation only after resolution', async (t) => {
   const directory = await dir(t);
   const stateDir = join(directory, 'telegram');
   const h = telegramHarness(stateDir);
@@ -204,16 +214,21 @@ test('a press survives a crash between reading and resolving', async (t) => {
   const stateFile = join(directory, 'inbox.json');
   await syncInbox({ channels: [h.channel()], open, stateFile });
   h.api.press(1, 1001, 0);
-  await assert.rejects(
-    syncInbox({
-      channels: [h.channel()],
-      open,
-      stateFile,
-      resolve: async () => {
-        throw new Error('bdh down');
-      }
-    })
-  );
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await assert.rejects(
+      syncInbox({
+        channels: [h.channel()],
+        open,
+        stateFile,
+        resolve: async () => {
+          throw new Error('bdh down');
+        }
+      })
+    );
+    assert.deepEqual(h.api.toasts, ['Got it']);
+    assert.equal(h.api.messages.length, 2);
+    assert.match(h.api.messages[1].text, /hub-t2.*not recorded yet.*retry/i);
+  }
   /** @type {string[]} */
   const resolved = [];
   await syncInbox({
@@ -221,9 +236,11 @@ test('a press survives a crash between reading and resolving', async (t) => {
     open,
     stateFile,
     resolve: async (id) => {
+      assert.equal(h.api.messages.length, 2);
       resolved.push(id);
     }
   });
+  assert.equal(h.api.messages[2].text, 'Recorded: hub-t2 Accept');
   assert.deepEqual(resolved, ['hub-t2'], 'the confirmed update was on disk');
   assert.equal((await stat(join(stateDir, 'state.json'))).mode & 0o777, 0o600);
 });
