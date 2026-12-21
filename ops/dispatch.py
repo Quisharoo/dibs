@@ -521,16 +521,22 @@ def worker_argv(value, name):
 # its brief, so it is kept to the one kind of bead whose text ops-sync writes
 # from our own Actions run and whose checkout is reviewed main.
 HOST_WORKER = None
-HOST_ACCESS = """This run is on the dispatch host, not in a sandbox: reproduce the failure with its
-build tools and simulators, read the failing run and its logs with gh (read only), and
-leave the machine as you found it (no simulators, device locks or build output left behind).
+HOST_ACCESS = """This run is on the dispatch host, not in a sandbox: use its build tools and
+simulators, read Actions runs and their logs with gh (read only), and leave the machine as
+you found it (no simulators, device locks or build output left behind).
 No """
 
 
 def host_work(row):
-    return bool(HOST_WORKER and "github-actions" in (row.get("labels") or [])
-                and (row.get("external_ref") or "").startswith("github:")
-                and not row.get("repair") and not external_input(row))
+    """With a container, only a red CI job on main leaves it. Without one the
+    operator has chosen no sandbox, so every bead gets the host worker and the
+    brief that says where it runs."""
+    if not HOST_WORKER:
+        return False
+    return not CONTAINER or bool(
+        "github-actions" in (row.get("labels") or [])
+        and (row.get("external_ref") or "").startswith("github:")
+        and not row.get("repair") and not external_input(row))
 
 
 def parse_report(text):
