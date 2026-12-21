@@ -1,8 +1,9 @@
 from pathlib import Path
-import json
 import tempfile
 import unittest
 from unittest.mock import patch
+
+from fake_commands import Hub
 
 import weekly
 
@@ -14,6 +15,11 @@ def pr(number, author="Bot"):
                 mergedBy={"__typename": "User"}, autoMergeRequest=None if number == 1 else {"enabledAt": START.isoformat()},
                 reviews=dict(nodes=[dict(submittedAt=START.isoformat(),
                                          author={"__typename": author} if author else None)]))
+
+
+def run(at, conclusion, event="schedule", branch="main", title="CI"):
+    return dict(createdAt=at, conclusion=conclusion, event=event, headBranch=branch,
+                displayTitle=title, databaseId=1, url="u")
 
 
 class Evidence(unittest.TestCase):
@@ -28,74 +34,93 @@ class Evidence(unittest.TestCase):
         bugs.extend(dict(created_at=at, title="o/r#2") for at in
                     ["2026-12-14T00:00:01Z", "2026-12-06T23:59:59Z"])
         self.assertEqual(weekly.outcomes("o/r", prs, [commit], bugs),
-                         dict(merged=4, direct_user_merges=1, no_human_review=2,
-                              unknown_review=1, reverted=1, linked_bug=1, either=1))
+                         dict(merged=4, no_human_review=2, reverted=1, linked_bug=1, either=1))
 
-    def test_close_actors_are_classified(self):
-        def event(key, kind, seconds, actor="host/codex/session"):
-            return dict(issue_id=key, event_type=kind, actor=actor, label="",
-                        created_at=f"2026-12-07T00:00:{seconds:02}Z")
-        events = [event(1, "claimed", 1), event(2, "closed", 10),
-                  event(1, "closed", 11, "host/shell/s"), event(3, "closed", 12, "legacy")]
-        self.assertEqual(weekly.closes(events, START),
-                         dict(shell_closes=1, unclassified_closes=1))
+    def test_episodes_ignore_reruns_and_other_branches(self):
+        runs = [run("2026-12-07T03:00:00Z", "failure"), run("2026-12-08T03:00:00Z", "failure"),
+                run("2026-12-08T09:00:00Z", "success", event="workflow_dispatch"),   # manual rerun: ignored
+                run("2026-12-08T10:00:00Z", "success", branch="fix"),                # not main
+                run("2026-12-09T03:00:00Z", "failure"), run("2026-12-10T03:00:00Z", "success")]
+        self.assertEqual([(e["start"].day, e["end"].day, e["runs"]) for e in weekly.episodes(runs)], [(7, 10, 3)])
 
-    def test_flow_files_a_task_only_for_a_real_slowdown(self):
-        now = weekly.timestamp("2026-12-20T00:00:00Z")
-        def row(n, label, closed_days_ago, wait_h, total_h, kind="task"):
-            closed = now - weekly.timedelta(days=closed_days_ago)
-            created = closed - weekly.timedelta(hours=total_h)
-            return dict(id=f"{label}-{n}-{closed_days_ago}", issue_type=kind, label=label,
-                        created_at=created.isoformat(), closed_at=closed.isoformat(),
-                        started_at=(created + weekly.timedelta(hours=wait_h)).isoformat() if wait_h is not None else None)
-        rows = []
-        for n in range(10):
-            rows += [row(n, "dispatch", 1, 3, 4), row(n, "dispatch", 10, 0.5, 1)]   # wait 6x, +2.5h
-            rows += [row(n, "ci", 1, 0.2, 0.4), row(n, "ci", 10, 0.05, 0.1)]       # 4x, but under 1h
-            rows += [row(n, "repo:x", 1, 9, 9), row(n, "repo:x", 10, 0.1, 0.1)]    # where, not what
-        rows += [row(n, "app", 1, 9, 9) for n in range(9)] + [row(n, "app", 10, 0.1, 0.1) for n in range(10)]
-        rows.append(row(0, "dispatch", 40, 0.1, 0.1))                             # outside the baseline
-        stats = weekly.flow(rows, now)
-        self.assertEqual(stats["dispatch"]["week"], dict(done=10, wait=3, work=1, total=4))
-        self.assertEqual(stats["dispatch"]["before"]["done"], 10)
-        self.assertNotIn("repo:x", stats)
-        hits = weekly.slowdowns(stats)
-        self.assertEqual([(h["label"], h["metric"]) for h in hits],
-                         [("dispatch", "wait"), ("dispatch", "total")])
-        self.assertEqual(weekly.bottleneck(stats)[0], "dispatch", "waits 3h for 1h of work")
-        with patch.object(weekly, "select", side_effect=[rows, [], [{"id": "hub-x"}], []]), \
-                patch.object(weekly, "command") as command:
-            weekly.file_slowdowns(now)
-        self.assertEqual(command.call_count, 2, "an open task for the same slowdown is not repeated")
-        self.assertIn("flow:bottleneck:dispatch", command.call_args.args)
-        with patch.object(weekly, "select", side_effect=[rows, [], [], [{"id": "hub-y"}]]), \
-                patch.object(weekly, "command") as again:
-            weekly.file_slowdowns(now)
-        self.assertEqual(again.call_count, 2, "one bottleneck task open at a time")
-        args = command.call_args_list[0].args
-        self.assertIn("flow:dispatch:wait", args)
-        self.assertIn("ops,dispatch,repo:beads-hub", args)
-        self.assertEqual(args[2], "Flow: dispatch wait rose to 3.0h from 0.5h")
+    def test_budget_hold_is_neither_red_nor_green(self):
+        mode = dict(titles=["Eval"], held_suffix="(held)", file="eval.yml")
+        runs = [run("2026-12-07T03:00:00Z", "failure", event="workflow_dispatch", title="Eval"),
+                run("2026-12-08T03:00:00Z", "success", event="workflow_dispatch", title="Eval (held)"),
+                run("2026-12-09T03:00:00Z", "failure", event="workflow_dispatch", title="Eval"),
+                run("2026-12-09T04:00:00Z", "failure", event="workflow_dispatch", title="Other")]
+        self.assertEqual([(e["start"].day, e["end"], e["runs"]) for e in weekly.episodes(runs, mode)], [(7, None, 2)])
+
+    def test_still_red_reports_streak(self):
+        eps = weekly.episodes([run("2026-12-18T03:00:00Z", "failure"), run("2026-12-19T03:00:00Z", "timed_out")])
+        self.assertEqual(weekly.red_now(eps, weekly.timestamp("2026-12-21T03:00:00Z")),
+                         dict(since="2026-12-18T03:00:00+00:00", runs=2, hours=72.0))
+        self.assertIsNone(weekly.red_now(weekly.episodes([run("2026-12-18T03:00:00Z", "success")]), START))
+
+    def signal_week(self, unwatched=()):
+        config = dict(workflow_repo="o/app", workflows=["ci", "train", "coach"],
+                      workflow_modes=dict(coach=dict(titles=["coach"], file="coach.yml")), pr_repos=[])
+        hub = Hub()
+        hub.reply("gh", "run", "list", "-R", "o/app", "-w", "ci.yml", value=[        # 3-run streak, bead late
+            run("2026-12-07T03:00:00Z", "failure"), run("2026-12-08T03:00:00Z", "failure"),
+            run("2026-12-09T03:00:00Z", "failure"), run("2026-12-10T03:00:00Z", "success"),
+            run("2026-12-12T03:00:00Z", "failure"), run("2026-12-13T03:00:00Z", "success")])
+        hub.reply("gh", "run", "list", "-R", "o/app", "-w", "train.yml", value=[
+            run("2026-12-07T03:00:00Z", "success")])
+        hub.reply("gh", "run", "list", "-R", "o/app", "-w", "coach.yml", value=[
+            run("2026-12-07T03:00:00Z", "failure", event="workflow_dispatch", title="Coach")])
+        hub.reply("gh", "workflow", "list", value=[
+            dict(name="CI", path=".github/workflows/ci.yml", state="active"),
+            dict(name="App Store train", path=".github/workflows/release.yml", state="active"),
+            dict(name="Old", path=".github/workflows/old.yml", state="disabled_manually")])
+        ref = "github:o/app:ci:validation"
+        rows = [dict(id="late", external_ref=ref, status="closed", created_at="2026-12-07T07:00:00Z",
+                     closed_at="2026-12-10T05:00:00Z"),      # filed 4h late; closed, red again at 12-12
+                dict(id="held", external_ref=ref, status="closed", created_at="2026-12-12T03:30:00Z",
+                     closed_at="2026-12-13T05:00:00Z")]      # prompt; never recurred
+        return config, hub, rows
+
+    def test_signals_measure_red_time_coverage_and_fix_holds(self):
+        config, hub, rows = self.signal_week()
+        now = weekly.timestamp("2026-12-21T00:00:00Z")
+        with patch.object(weekly, "command", hub), patch.object(weekly, "load_config", return_value=config), \
+                patch.object(weekly, "beads", return_value=rows):
+            week = weekly.signals(START, now)
+        ci = week["workflows"]["ci"]
+        self.assertEqual(ci["red_hours"], 72 + 24)
+        self.assertEqual([(e["red_runs"], e["bead"]) for e in ci["episodes"]], [(3, False), (1, True)])
+        self.assertEqual((ci["closed"], ci["held"]), (2, 1), "recurred 2 days after the first close")
+        self.assertEqual((week["episodes"], week["detected"]), (3, 1), "coach red, never a bead")
+        self.assertEqual(week["workflows"]["train"]["episodes"], [])
+        self.assertEqual(week["unwatched"], ["App Store train"])
+
+    def test_red_alarm_files_one_task_without_an_open_bead(self):
+        config, hub, rows = self.signal_week()
+        now = weekly.timestamp("2026-12-21T00:00:00Z")   # coach red since 12-07: 14 days
+        with patch.object(weekly, "command", hub), patch.object(weekly, "load_config", return_value=config), \
+                patch.object(weekly, "select", side_effect=[[]]) as select:
+            weekly.file_red(now)
+        self.assertEqual(hub.matching("bdh", "create")[0][2], "coach red for 333h (1 runs) with no open bead")
+        self.assertIn("signal:red:o/app:coach", hub.matching("bdh", "create")[0])
+        self.assertEqual(len(hub.matching("bdh", "create")), 1)
+        hub.calls.clear()
+        with patch.object(weekly, "command", hub), patch.object(weekly, "load_config", return_value=config), \
+                patch.object(weekly, "select", return_value=[{"id": "hub-x"}]):
+            weekly.file_red(now)
+        self.assertEqual(hub.matching("bdh", "create"), [])
+        hub.calls.clear()
+        with patch.object(weekly, "command", hub), patch.object(weekly, "load_config", return_value=config), \
+                patch.object(weekly, "select") as quiet:
+            weekly.file_red(weekly.timestamp("2026-12-07T20:00:00Z"))    # under 48h
+        quiet.assert_not_called()
 
     @patch.object(weekly, "file_attention")
-    def test_flow_mode(self, attention_check):
-        with tempfile.TemporaryDirectory() as folder, patch.object(weekly, "STATE", Path(folder)), \
-                patch.object(weekly, "load_config", return_value={}) as config, \
-                patch.object(weekly, "record") as record, patch.object(weekly, "file_slowdowns") as dispatch, \
-                patch.object(weekly, "select", return_value=[dict(id="a", issue_type="task", label="small",
-                    created_at="2026-12-06T00:00:00Z", started_at=None, closed_at="2026-12-06T04:00:00Z")]):
+    def test_run_records_then_checks(self, attention_check):
+        with patch.object(weekly, "record") as record, patch.object(weekly, "file_red") as red:
             weekly.run(START)
-            dispatch.assert_called_once_with(START)
-            config.return_value = {"flow_mode": "measure"}
-            weekly.run(START)
-            report = json.loads((Path(folder) / "flow.json").read_text())
-            self.assertEqual(report["labels"]["small"]["week"], dict(done=1, total=4, wait=None, work=None))
-            self.assertEqual(record.call_count, 2)
-            self.assertEqual(attention_check.call_count, 2)
-            config.return_value = {"flow_mode": "typo"}
-            with self.assertRaises(ValueError):
-                weekly.run(START)
-            dispatch.assert_called_once()
+        record.assert_called_once()
+        red.assert_called_once_with(START)
+        attention_check.assert_called_once_with(START)
 
     def test_only_mature_weeks_once_and_catch_up_after_failure(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(weekly, "collect") as collect:
@@ -142,8 +167,8 @@ class Evidence(unittest.TestCase):
     def test_collect_records_merge_evidence(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(weekly, "CONFIG", Path(tmp) / "ops.json"):
             weekly.CONFIG.write_text('{"pr_repos":["o/r"]}')
-            with patch.object(weekly, "hub", return_value=([], [])), patch.object(
-                    weekly, "github", return_value=([pr(1)], [])):
+            with patch.object(weekly, "hub", return_value=[]), patch.object(weekly, "signals", return_value={}), \
+                    patch.object(weekly, "github", return_value=([pr(1)], [])):
                 row = weekly.collect(START)
             self.assertNotIn("median_dispatch_seconds", row, "queue wait is flow()'s")
             self.assertEqual(row["repos"]["o/r"]["merged"], 1)

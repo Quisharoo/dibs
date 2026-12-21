@@ -1,15 +1,12 @@
-"""One private JSON line per mature Monday UTC cohort, and a dispatch task for
-an agent when a label's flow slows. See docs/weekly.md."""
+"""One private JSON line per mature Monday UTC cohort: merge evidence and CI
+signal episodes (red time, detection, fix holds). See docs/weekly.md."""
 from datetime import datetime, timedelta, timezone
 import argparse
 import fcntl
-import tempfile
 import json
-from pathlib import Path
 import re
-from statistics import median
 
-from sync import CONFIG, HOME, command, load_config
+from sync import CONFIG, FAILURES, HOME, command, load_config, workflow_file
 
 WEEK = timedelta(days=7)
 STATE = HOME / ".local/state/beads-hub"
@@ -18,7 +15,7 @@ query($q:String!, $endCursor:String) {
   search(query:$q,type:ISSUE,first:50,after:$endCursor) {
     issueCount pageInfo { hasNextPage endCursor }
     nodes { ... on PullRequest {
-      number mergedAt mergedBy { __typename } autoMergeRequest { enabledAt }
+      number mergedAt
       mergeCommit { oid }
       reviews(first:100) {
         pageInfo { hasNextPage }
@@ -55,50 +52,25 @@ def select(query):
 
 
 def hub(start):
-    events = select(f"""SELECT issue_id, event_type, actor, created_at,
-        CASE WHEN event_type='label_removed' THEN old_value
-             WHEN event_type='label_added' THEN new_value ELSE '' END AS label
-        FROM events WHERE created_at < '{(start + WEEK).date()}'
-        AND event_type IN ('claimed','closed','label_added','label_removed')
-        AND issue_id IN (SELECT issue_id FROM events WHERE event_type IN ('claimed','closed')
-            AND created_at >= '{start.date()}' AND created_at < '{(start + WEEK).date()}')
-        ORDER BY created_at, event_type DESC""")
-    bugs = select(f"""SELECT created_at, title, description, external_ref FROM issues
+    return select(f"""SELECT created_at, title, description, external_ref FROM issues
         WHERE issue_type='bug' AND created_at >= '{start.date()}'
         AND created_at < '{(start + 2 * WEEK).date()}'""")
-    return events, bugs
-
-
-def closes(events, start):
-    # Queue wait per label, dispatch included, is flow()'s alone.
-    closures = {}
-    for event in events:
-        at = timestamp(event["created_at"])
-        if event["event_type"] == "closed" and start <= at < start + WEEK:
-            closures[event["issue_id"]] = event["actor"]
-    # Machine-only historical actors cannot distinguish an agent from a person.
-    return dict(shell_closes=sum("/shell/" in a for a in closures.values()),
-                unclassified_closes=sum("/" not in a for a in closures.values()))
 
 
 def outcomes(repo, prs, commits, bugs):
-    counts = dict(merged=len(prs), direct_user_merges=0, no_human_review=0,
-                  unknown_review=0, reverted=0, linked_bug=0, either=0)
+    counts = dict(merged=len(prs), no_human_review=0, reverted=0, linked_bug=0, either=0)
     reverts = [(timestamp(c["committer"]["date"]), c["message"]) for c in commits
                if re.search(r"(?im)^(?:revert\b|this reverts commit )", c["message"])]
     reports = [(timestamp(b["created_at"]), "\n".join(b.get(k) or "" for k in
                 ("title", "description", "external_ref"))) for b in bugs]
     for pr in prs:
         at = timestamp(pr["mergedAt"])
-        if not pr["autoMergeRequest"] and (pr["mergedBy"] or {}).get("__typename") == "User":
-            counts["direct_user_merges"] += 1
         authors = {(r["author"] or {}).get("__typename") for r in pr["reviews"]["nodes"]
                    if r["submittedAt"] and timestamp(r["submittedAt"]) <= at}
         if "User" in authors:
             continue
         if authors - {"Bot"}:
-            counts["unknown_review"] += 1
-            continue
+            continue  # Unknown reviewer identity: not counted as unreviewed.
         counts["no_human_review"] += 1
         number = pr["number"]
         sha = pr["mergeCommit"]["oid"]
@@ -114,8 +86,8 @@ def outcomes(repo, prs, commits, bugs):
 
 def collect(start):
     repos = load_config(CONFIG)["pr_repos"]
-    events, bugs = hub(start)
-    return dict(**closes(events, start),
+    bugs = hub(start)
+    return dict(signals=signals(start),
                 repos={repo: outcomes(repo, *github(repo, start), bugs) for repo in repos})
 
 
@@ -135,114 +107,145 @@ def record(path, now):
             start += WEEK
 
 
-BASELINE = 4 * WEEK
-SLOWER = 2       # this week against the four before
-MIN_HOURS = 1    # ignore slowdowns smaller than this
-MIN_DONE = 10    # per window, so one odd task cannot raise an alarm
+BASELINE = 4 * WEEK  # attention's comparison window
+MIN_HOURS = 1        # attention: ignore rises smaller than this
+RED_ALARM = 48       # hours red, with no open bead, before one task is filed
+LOOKBACK = 5 * WEEK  # run history per workflow: the oldest mature week plus a streak start
+RUN_LIMIT = 1000     # gh run list's cap; a busier workflow loses its oldest runs, never its newest
+DETECT = timedelta(hours=1)
+HOLD = WEEK          # a fix holds if the workflow is not red again within this
+SIGNAL_EVENTS = {"schedule", "push"}
+RUN_FIELDS = "databaseId,conclusion,createdAt,event,headBranch,displayTitle,url"
 
 
-def flow(rows, now):
-    """Median hours from created to claimed (wait) and to closed (total), per
-    label, for this week and the four before. Any process kept as beads is
-    measured once its beads carry a label; repo labels say where, not what."""
-    recent, start = now - WEEK, now - WEEK - BASELINE
-    windows = {}
-    for row in rows:
-        closed = timestamp(row["closed_at"])
-        label = "gates" if row["issue_type"] == "gate" else row.get("label") or ""
-        if closed < start or closed >= now or not label or label.startswith("repo:"):
+def watched(config):
+    return {w: (config.get("workflow_modes") or {}).get(w) for w in config["workflows"]}
+
+
+def counted(run, mode):
+    """Scheduled or default-branch push runs that finished success or red. Manual
+    dispatches are reruns, except for workflows run only by title (workflow_modes).
+    A success whose title carries held_suffix is a budget hold: not red, not green."""
+    if run["headBranch"] != "main" or run["conclusion"] not in FAILURES | {"success"}:
+        return False
+    title = (run.get("displayTitle") or "").casefold()
+    held = ((mode or {}).get("held_suffix") or "").casefold()
+    if held and run["conclusion"] == "success" and title.endswith(held):
+        return False
+    if mode:
+        return run["event"] == "workflow_dispatch" and title in {t.casefold() for t in mode["titles"]}
+    return run["event"] in SIGNAL_EVENTS
+
+
+def episodes(runs, mode=None):
+    """Red episodes, oldest first: first red run to the next green run (end None
+    while still red), with the red run count."""
+    found, current = [], None
+    for run in sorted((r for r in runs if counted(r, mode)), key=lambda r: r["createdAt"]):
+        at = timestamp(run["createdAt"])
+        if run["conclusion"] == "success":
+            if current:
+                current["end"] = at
+                found.append(current)
+                current = None
+        elif current:
+            current["runs"] += 1
+        else:
+            current = dict(start=at, end=None, runs=1)
+    return found + ([current] if current else [])
+
+
+def overlap(episode, begin, end):
+    stop = min(episode["end"] or end, end)
+    return max(0.0, (stop - max(episode["start"], begin)).total_seconds() / 3600)
+
+
+def red_now(eps, now):
+    last = eps[-1] if eps else None
+    if not last or last["end"]:
+        return None
+    return dict(since=last["start"].isoformat(), runs=last["runs"],
+                hours=round((now - last["start"]).total_seconds() / 3600, 1))
+
+
+def beads(repo, since):
+    return select(f"""SELECT id, external_ref, status, created_at, closed_at FROM issues
+        WHERE external_ref LIKE 'github:{repo}:%' AND (closed_at IS NULL OR closed_at >= '{since.date()}')""")
+
+
+def history(config, now):
+    """{workflow: episodes} for the watched workflows, and the repo's active
+    workflows that nothing watches."""
+    repo, modes = config["workflow_repo"], watched(config)
+    since = (now - LOOKBACK).date()
+    found = {w: episodes(command("gh", "run", "list", "-R", repo, "-w", workflow_file(w, modes),
+                                 "-s", "completed", "--created", f">={since}", "-L", str(RUN_LIMIT),
+                                 "--json", RUN_FIELDS), mode)
+             for w, mode in modes.items()}
+    files = {workflow_file(w, modes) for w in modes}
+    listed = command("gh", "workflow", "list", "-R", repo, "--json", "name,path,state")
+    # TODO: worker yield (publish/verified/blocked) needs dispatch outcomes the hub
+    # does not store; add it once dispatch writes them somewhere this job can read.
+    return found, sorted(w["name"] for w in listed
+                         if w["state"] == "active" and w["path"].rsplit("/", 1)[-1] not in files)
+
+
+def signals(start, now=None):
+    """One week's evidence from external signals only; closing or relabelling a
+    bead cannot move red time, and beads are joined by external_ref."""
+    config = load_config(CONFIG)
+    repo, end = config["workflow_repo"], start + WEEK
+    found, unwatched = history(config, now or datetime.now(timezone.utc))
+    rows = beads(repo, start - HOLD)
+    out, started, covered, closed, held = {}, 0, 0, 0, 0
+    for workflow, eps in found.items():
+        prefix = f"github:{repo}:{workflow}:"
+        mine = [b for b in rows if (b["external_ref"] or "").startswith(prefix)]
+        week = [e for e in eps if start <= e["start"] < end]
+        for e in week:
+            e["bead"] = any(timestamp(b["created_at"]) <= e["start"] + DETECT
+                            and (not b["closed_at"] or timestamp(b["closed_at"]) >= e["start"]) for b in mine)
+        shut = [timestamp(b["closed_at"]) for b in mine
+                if b["closed_at"] and start <= timestamp(b["closed_at"]) < end]
+        recurred = sum(any(e["start"] <= at + HOLD and (not e["end"] or e["end"] > at) for e in eps)
+                       for at in shut)
+        started, covered = started + len(week), covered + sum(e["bead"] for e in week)
+        closed, held = closed + len(shut), held + len(shut) - recurred
+        out[workflow] = dict(
+            red_hours=round(sum(overlap(e, start, end) for e in eps), 1),
+            episodes=[dict(first_red=e["start"].isoformat(), next_green=e["end"] and e["end"].isoformat(),
+                           red_runs=e["runs"], bead=e["bead"]) for e in week],
+            closed=len(shut), held=len(shut) - recurred)
+    return dict(workflows=out, episodes=started, detected=covered, closed=closed, held=held,
+                unwatched=unwatched)
+
+
+def current(now):
+    config = load_config(CONFIG)
+    found, unwatched = history(config, now)
+    return dict(as_of=now.isoformat(), unwatched=unwatched,
+                red={w: r for w, eps in found.items() if (r := red_now(eps, now))})
+
+
+def file_red(now, apply=True):
+    """At most one task per workflow red for RED_ALARM hours with no open bead."""
+    repo = load_config(CONFIG)["workflow_repo"]
+    for workflow, red in current(now)["red"].items():
+        ref = f"signal:red:{repo}:{workflow}"
+        if red["hours"] < RED_ALARM or select(
+                f"""SELECT id FROM issues WHERE status != 'closed' AND
+                (external_ref = '{ref}' OR external_ref LIKE 'github:{repo}:{workflow}:%')"""):
             continue
-        window = "week" if closed >= recent else "before"
-        windows.setdefault(label, {}).setdefault(window, {})[row["id"]] = row
-    hours = lambda a, b: (timestamp(b) - timestamp(a)).total_seconds() / 3600
-    stats = {}
-    for label, spans in windows.items():
-        for window, items in spans.items():
-            waits = [hours(i["created_at"], i["started_at"]) for i in items.values() if i.get("started_at")]
-            works = [hours(i["started_at"], i["closed_at"]) for i in items.values() if i.get("started_at")]
-            totals = [hours(i["created_at"], i["closed_at"]) for i in items.values()]
-            stats.setdefault(label, {})[window] = dict(
-                done=len(items), wait=median(waits) if waits else None,
-                work=median(works) if works else None, total=median(totals))
-    return stats
-
-
-def slowdowns(stats):
-    found = []
-    for label, spans in sorted(stats.items()):
-        week, before = spans.get("week"), spans.get("before")
-        if not week or not before or min(week["done"], before["done"]) < MIN_DONE:
-            continue
-        for metric in ("wait", "total"):
-            now_h, then_h = week[metric], before[metric]
-            if now_h is None or then_h is None:
-                continue
-            if now_h >= SLOWER * then_h and now_h - then_h >= MIN_HOURS:
-                found.append(dict(label=label, metric=metric, week=week, before=before))
-    return found
-
-
-def bottleneck(stats):
-    """The label whose beads wait longest before anyone starts them, when that
-    wait is at least an hour and outweighs the work itself: a steady queue a
-    week-on-week comparison never flags."""
-    best = None
-    for label, spans in sorted(stats.items()):
-        week = spans.get("week")
-        if not week or week["done"] < MIN_DONE or week["wait"] is None or week["work"] is None:
-            continue
-        if week["wait"] >= MIN_HOURS and week["wait"] >= SLOWER * week["work"]:
-            if not best or week["wait"] * week["done"] > best[1]["wait"] * best[1]["done"]:
-                best = (label, week)
-    return best
-
-
-def measure(now):
-    since = (now - WEEK - BASELINE).strftime("%Y-%m-%d")
-    rows = select(f"""SELECT i.id, i.issue_type, i.created_at, i.started_at, i.closed_at, l.label
-        FROM issues i LEFT JOIN labels l ON l.issue_id = i.id
-        WHERE i.status = 'closed' AND i.closed_at >= '{since}'""")
-    return dict(as_of=now.isoformat(), labels=flow(rows, now))
-
-
-def file_slowdowns(now, apply=True):
-    stats = measure(now)["labels"]
-    for hit in slowdowns(stats):
-        ref = f"flow:{hit['label']}:{hit['metric']}"
-        if select(f"SELECT id FROM issues WHERE external_ref = '{ref}' AND status != 'closed'"):
-            continue
-        week, before, metric = hit["week"], hit["before"], hit["metric"]
-        span = "created to claimed" if metric == "wait" else "created to closed"
-        title = f"Flow: {hit['label']} {metric} rose to {week[metric]:.1f}h from {before[metric]:.1f}h"
+        title = f"{workflow} red for {red['hours']:.0f}h ({red['runs']} runs) with no open bead"
         if not apply:
             print(title)
             continue
         command("bdh", "create", title, "--type", "task", "--priority", "2",
                 "--external-ref", ref, "--labels", "ops,dispatch,repo:beads-hub",
-                "-d", f"Median {span} for beads labelled {hit['label']}: {week[metric]:.1f}h over "
-                      f"{week['done']} closed this week, against {before[metric]:.1f}h over "
-                      f"{before['done']} in the four weeks before (ops/weekly.py flow). "
-                      "Find where the time goes and fix the cause.",
-                "--acceptance", "The cause is fixed or recorded, and the next weekly flow "
-                                "check shows the median back within twice its baseline.",
-                "--json")
-    found = bottleneck(stats)
-    if found and not select("SELECT id FROM issues WHERE external_ref LIKE 'flow:bottleneck:%' "
-                            "AND status != 'closed'"):
-        label, week = found
-        title = (f"Flow bottleneck: {label} waits {week['wait']:.1f}h to start, "
-                 f"then takes {week['work']:.1f}h of work")
-        if not apply:
-            print(title)
-            return
-        command("bdh", "create", title, "--type", "task", "--priority", "2",
-                "--external-ref", f"flow:bottleneck:{label}", "--labels", "ops,dispatch,repo:beads-hub",
-                "-d", f"Of {week['done']} beads labelled {label} closed this week, the median waited "
-                      f"{week['wait']:.1f}h from created to claimed and took {week['work']:.1f}h from "
-                      "claimed to closed (ops/weekly.py bottleneck). Waiting, not work, is where the "
-                      "time goes. Find why they are not picked up sooner and fix the cause.",
-                "--acceptance", "The cause is fixed or recorded, and a later run names a "
-                                "different bottleneck or none.",
+                "-d", f"{workflow} in {repo} has failed on every scheduled or main run since "
+                      f"{red['since']} and no open bead tracks it (ops/weekly.py signals).",
+                "--acceptance", "The workflow has a green scheduled or main run, and the cause is "
+                                "fixed or recorded.",
                 "--json")
 
 
@@ -310,28 +313,17 @@ def file_attention(now, apply=True):
 
 
 def run(now):
-    mode = load_config(CONFIG).get("flow_mode", "dispatch")
-    if mode == "measure":
-        # Publish independently of GitHub evidence collection, even if it fails.
-        with tempfile.TemporaryDirectory(dir=STATE) as folder:
-            snapshot = Path(folder) / "flow.json"
-            snapshot.write_text(json.dumps(measure(now)) + "\n")
-            snapshot.chmod(0o600)
-            snapshot.replace(STATE / "flow.json")
-    elif mode != "dispatch":
-        raise ValueError("ops.json flow_mode must be measure or dispatch")
     record(STATE / "weekly.jsonl", now)
-    if mode == "dispatch":
-        file_slowdowns(now)
+    file_red(now)
     file_attention(now)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--flow", action="store_true",
-                        help="Print current Flow medians in hours as JSON without writing files or creating tasks.")
+    parser.add_argument("--signals", action="store_true",
+                        help="Print workflows red now and unwatched workflows as JSON without writing files or creating tasks.")
     now = datetime.now(timezone.utc)
-    if parser.parse_args().flow:
-        print(json.dumps(measure(now)))
+    if parser.parse_args().signals:
+        print(json.dumps(current(now)))
     else:
         run(now)

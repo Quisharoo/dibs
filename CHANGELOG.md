@@ -21,9 +21,11 @@ what counts as the public interface.
 - Configure task spaces independently with `space-<name>-policy.json`. Gate
   instructions follow the active policy. Dispatch workers can opt into
   `read_gate` in `dispatch.json`.
-- Use `weekly.py --flow` for a read-only report or set `"flow_mode": "measure"`
-  in `ops.json` for scheduled snapshots without Flow tasks. Existing
-  installations keep automatic dispatch. Owner attention checks are independent.
+- The weekly row has a `signals` key: red time and episodes per watched
+  workflow, detection coverage, fix holds and unwatched workflows, from GitHub
+  Actions runs. `weekly.py --signals` prints what is red now. One P2 task is
+  filed for a workflow red 48 hours with no open bead. See
+  [Weekly delegation evidence](docs/weekly.md).
 
 - The MCP and HTTP `create` tool schema marks what the space's `policy.json`
   requires (acceptance criteria, a project label with its valid values), and a
@@ -33,6 +35,11 @@ what counts as the public interface.
 - Gateway request logs name the path and, for a refusal, the reason.
 
 ### Changed
+
+- The weekly job no longer files `flow:<label>` or `flow:bottleneck` tasks, and
+  `weekly.py --flow` and `"flow_mode"` in `ops.json` are gone (remove the
+  setting; it is ignored). The weekly row drops `direct_user_merges`,
+  `unknown_review`, `shell_closes` and `unclassified_closes`.
 
 - A holder’s `comment` or `update` on its own claimed task now renews the
   claim’s lease, so an MCP session that keeps working no longer shows an expired
