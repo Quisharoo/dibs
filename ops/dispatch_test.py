@@ -384,6 +384,19 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
                 self.assertIn("dispatch_attempts=0", hub.calls[-1])
                 self.assertEqual("dispatch_cycles=0" in hub.calls[-1], "dispatch_cycles" in meta)
 
+    def test_a_workers_bare_pr_numbers_become_urls_so_the_hub_accepts_the_gate(self):
+        row = task()
+        with patch.object(d, "WORKFLOW_REPO", "Quisharoo/dibs"), patch.object(d, "call", return_value=""):
+            gate = d.owner_gate(row, "Merged PRs #296 and #428 are present (see #7).")
+        text = " ".join(gate["details"])
+        self.assertNotRegex(text, r"(^|[\s(])#\d+")
+        self.assertIn("/pull/296 and", text)
+        script = ("import('./hub/human-gate.js').then(m => { const r = m.parseGate(process.argv[1]);"
+                  " console.log(JSON.stringify(r.error ?? 'ok')); })")
+        root = Path(__file__).resolve().parent.parent
+        out = subprocess.run(["node", "-e", script, json.dumps(gate)], cwd=root, capture_output=True, text=True)
+        self.assertEqual(out.stdout.strip(), '"ok"', out.stderr)
+
     def test_owner_gate_passes_the_hubs_gate_schema(self):
         with patch.object(d, "call", return_value=""):
             gate = d.owner_gate(task(), "Publication stopped: ValueError")
