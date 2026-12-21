@@ -633,13 +633,22 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
         hub.reply("gh", "workflow", "run", value="https://github.com/org/app/actions/runs/45")
         hub.reply("gh", "run", "view", "45", value=dict(status="completed", conclusion="success"))
         with hub.dispatch(d), patch.object(sync, "command", hub):
-            d.finish(task(), "org/app", Path("."), "abc", dict(action="ci", summary="verify on main"), "check.yml")
+            d.finish(task(), "Org/app", Path("."), "abc", dict(action="ci", summary="verify on main"), "check.yml")
+            self.assertFalse(hub.matching("bdh", "gate"))
             args = hub.calls[-1]
             linked = task(**json.loads(args[args.index("--metadata") + 1]))
             self.assertFalse(d.eligible(linked))
-            sync.resume_wait(linked, ["org/app"], True)
+            sync.resume_wait(linked, ["Org/app"], True)
             self.assertIn("dispatch", hub.calls[-1])
             self.assertIn("success", str(hub.calls[-1]))
+
+    def test_ci_without_run_url_recovers(self):
+        hub = Hub()
+        hub.reply("gh", "workflow", "run", value="")
+        with hub.dispatch(d):
+            d.finish(task(), "Org/app", Path("."), "abc", dict(action="ci", summary="verify on main"), "check.yml")
+        self.assertIn("Check run ID after workflow dispatch at abc", str(hub.matching("bdh", "gate", "create")))
+        self.assertFalse(any("--metadata" in args for args in hub.calls))
 
     def test_run_latest(self):
         with tempfile.TemporaryDirectory() as tmp:
