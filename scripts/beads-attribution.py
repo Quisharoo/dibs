@@ -1057,25 +1057,24 @@ def main(machine, binary, args):
                 return claim(binary, args, metadata, process)
     if args and args[0] in ("close", "done") and os.environ.get("BEADS_DIR"):
         return close_claims(binary, args)
-    if args[:1] in (["gate"], ["help"]) or any(arg in ("-h", "--help") for arg in args):
+    flags = args[:args.index("--")] if "--" in args else args
+    if args[:1] in (["gate"], ["help"]) or any(arg in ("-h", "--help") for arg in flags):
+        if args[:1] in (["create"], ["new"]) or args[:2] in (["help", "create"], ["help", "new"]):
+            print(GRAPH_HELP, flush=True)
         return relay(binary, args, rename=True)
     if args[:1] == ["ready"]:
         return relay(binary, args, rename=False)
     if args and args[0] in ("create", "new"):
-        flags = args[:args.index("--")] if "--" in args else args
-        if "--help" in flags or "-h" in flags:
-            print(GRAPH_HELP, flush=True)
-        else:
-            if sum(flag.partition("=")[0] == "--graph" for flag in flags) > 1:
-                print("Supply one --graph plan per transaction.", file=sys.stderr)
-                return 2
-            for index, flag in enumerate(flags):
-                if flag.partition("=")[0] == "--graph":
-                    try:
-                        return create_graph(binary, args, index, metadata)
-                    except (ValueError, KeyError, TypeError, AttributeError, IndexError, OSError) as error:
-                        print(f"Invalid graph: {error}", file=sys.stderr)
-                        return 2
+        if sum(flag.partition("=")[0] == "--graph" for flag in flags) > 1:
+            print("Supply one --graph plan per transaction.", file=sys.stderr)
+            return 2
+        for index, flag in enumerate(flags):
+            if flag.partition("=")[0] == "--graph":
+                try:
+                    return create_graph(binary, args, index, metadata)
+                except (ValueError, KeyError, TypeError, AttributeError, IndexError, OSError) as error:
+                    print(f"Invalid graph: {error}", file=sys.stderr)
+                    return 2
         try:
             args = create_arguments(args, metadata)
         except (ValueError, TypeError, AttributeError, IndexError, OSError):

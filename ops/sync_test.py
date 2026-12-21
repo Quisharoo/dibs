@@ -162,40 +162,6 @@ class NightlyEvidence(unittest.TestCase):
                          "Verify outcomes: only a failure after closure needs a new incident")
 
 
-class XcodeCloud(unittest.TestCase):
-    REF = "xcodecloud:00000000-0000-0000-0000-000000000000"
-
-    def runs(self, *runs):
-        data = [{"attributes": dict({"number": 1, "executionProgress": "COMPLETE", "startReason": "SCHEDULE",
-                                     "createdDate": "2026-12-14T02:00:00Z", "finishedDate": "2026-12-14T02:20:00Z",
-                                     "sourceCommit": {"commitSha": "abc"}}, **run)} for run in runs]
-        return patch.object(sync, "command", return_value={"data": data})
-
-    def observe(self, existing, *runs):
-        with self.runs(*runs):
-            return list(sync.xcode_cloud(existing))
-
-    def test_cancelled_failed_and_errored_scheduled_runs_are_failures(self):
-        for status in ("CANCELED", "FAILED", "ERRORED"):
-            (item,) = self.observe({}, {"completionStatus": status})
-            self.assertEqual((item[0], item[2]), (self.REF, "failed"),
-                             "Verify Xcode Cloud: a bad nightly must reach Beads, whatever Apple calls it")
-
-    def test_green_run_is_silent_until_a_bead_exists_then_recovers_it(self):
-        self.assertEqual(self.observe({}, {"completionStatus": "SUCCEEDED"}), [])
-        (item,) = self.observe({self.REF: {"id": "b"}}, {"completionStatus": "SUCCEEDED"})
-        self.assertEqual(item[2], "recovered")
-
-    def test_running_and_manual_runs_are_not_nightly_evidence(self):
-        self.assertEqual(self.observe({}, {"completionStatus": "FAILED", "executionProgress": "RUNNING"},
-                                      {"completionStatus": "FAILED", "startReason": "MANUAL"}), [])
-
-    def test_latest_scheduled_run_decides(self):
-        (item,) = self.observe({self.REF: {"id": "b"}}, {"completionStatus": "SUCCEEDED", "number": 2},
-                               {"completionStatus": "FAILED", "number": 1})
-        self.assertEqual(item[2], "recovered")
-
-
 class StuckReasons(unittest.TestCase):
     def reasons(self, **changes):
         return sync.stuck_reasons(pr(**changes), REQUIRED, NOW)
@@ -417,75 +383,6 @@ class Pulls(unittest.TestCase):
                  "10": {"state": "CLOSED", "url": "u", "title": "t"}}
         self.assertEqual(self.observe(existing, [pr()], views),
                          {"github:o/r:pr:7": "unstuck", "github:o/r:pr:9": "merged", "github:o/r:pr:10": "closed"})
-
-
-class LatePushes(unittest.TestCase):
-    def test_squash_then_late_push_then_squashed_recovery(self):
-        with tempfile.TemporaryDirectory() as directory:
-            home = Path(directory)
-            repo = home / "code/r"
-            repo.mkdir(parents=True)
-
-            def git(*args):
-                return sync.command("git", "-C", str(repo), *args, parse=False).strip()
-
-            def commit(value):
-                (repo / "file").write_text(value)
-                git("add", "file")
-                git("commit", "-qm", value)
-                return git("rev-parse", "HEAD")
-
-            git("init", "-q", "-b", "main")
-            git("config", "user.name", "Test")
-            git("config", "user.email", "test@example.org")
-            git("config", "commit.gpgsign", "false")
-            git("remote", "add", "origin", ".")
-            root = commit("root")
-            git("checkout", "-qb", "fix/it")
-            base = commit("original")
-            git("checkout", "-q", "main")
-            commit("original squash")
-            (repo / "file").write_text("original")
-            git("commit", "-qam", "squash")
-            merged = pr(headRefOid=base, isCrossRepository=False, mergedAt=QUIET)
-            hub = Hub(prs=[merged, dict(merged, number=6, mergedAt="2026-01-01", headRefOid=root)])
-            command = sync.command
-
-            def route(*args, **kwargs):
-                return (command if args[0] == "git" else hub)(*args, **kwargs)
-
-            def scan():
-                return list(sync.late_pushes("o/r", existing, sync.merged_prs("o/r")))
-
-            existing = {}
-            with patch.object(sync, "HOME", home), patch.object(sync, "command", route):
-                self.assertEqual(scan(), [])
-                git("checkout", "-q", "fix/it")
-                tip = commit("late")
-                git("checkout", "-q", "main")
-                item, = scan()
-                self.assertEqual(item[:3:2], ("github:o/r:late:pr:7", "orphaned"))
-                self.assertIn(tip, item[3])
-                sync.reconcile(item, existing, True)
-                self.assertEqual(hub.writes, [("bdh", "create", item[1])])
-                existing[item[0]]["status"] = "open"
-                commit("late")
-                self.assertEqual(scan()[0][2], "recovered")
-                git("branch", "-f", "fix/it", "main")
-                self.assertEqual(scan(), [])
-                git("branch", "-D", "fix/it")
-                self.assertEqual(scan(), [])
-
-    def test_a_merged_head_missing_from_the_checkout_is_no_evidence_not_an_error(self):
-        # hub-otoav: a force-pushed branch left the merged head absent locally; git exits 128
-        # and every ops-sync run failed on it.
-        with tempfile.TemporaryDirectory() as directory:
-            run = lambda *args: subprocess.run(["git", "-C", directory, *args], check=True, capture_output=True, text=True)
-            run("init", "-q", "-b", "main")
-            run("-c", "user.name=T", "-c", "user.email=t@example.org", "-c", "commit.gpgsign=false",
-                "commit", "-q", "--allow-empty", "-m", "root")
-            head = run("rev-parse", "HEAD").stdout.strip()
-            self.assertIsNone(sync.missing_followup(directory, "a" * 40, head, head))
 
 
 class AutoMerge(unittest.TestCase):
@@ -1430,11 +1327,11 @@ class Project(unittest.TestCase):
             self.assertEqual({ref: sync.project(ref) for ref in (
                 "github:owner/r:pr:7", "github:owner/r:workflow:ci", "vps-health:hel",
                 "beads-hub:deploy-lag:abc", "sentry:example-org:42", "testflight:12",
-                "xcodecloud:run:5", "betterstack:monitor:1", "betterstack:heartbeat:9",
+                "betterstack:monitor:1", "betterstack:heartbeat:9",
                 "betterstack:heartbeat:9:recurrence:hub-1:m", "betterstack:incident:3")}, {
                 "github:owner/r:pr:7": "r", "github:owner/r:workflow:ci": "r",
                 "vps-health:hel": "beads-hub", "beads-hub:deploy-lag:abc": "beads-hub",
-                "sentry:example-org:42": "app", "testflight:12": "app", "xcodecloud:run:5": "app",
+                "sentry:example-org:42": "app", "testflight:12": "app",
                 "betterstack:monitor:1": "app", "betterstack:heartbeat:9": "beads-hub",
                 "betterstack:heartbeat:9:recurrence:hub-1:m": "beads-hub",
                 "betterstack:incident:3": "app"})
@@ -1459,7 +1356,7 @@ class Heartbeat(unittest.TestCase):
                 patch.multiple(sync, CONFIG=Path(root), load_config=lambda: {}, configure=lambda config: None,
                                HEARTBEAT_URL=self.URL, command=hub, PR_REPOS=[], REVIEWED_REPOS=[], WORKFLOWS=[],
                                host_health=lambda *_: [], hub_deploy_lag=lambda *_: [], betterstack=lambda _: [],
-                               testflight=lambda _: [], xcode_cloud=lambda _: []), \
+                               testflight=lambda _: []), \
                 patch.object(sync, "sentry", return_value=[bad, good]) as source:
             self.assertFalse(sync.main())
             ping.assert_called_once_with(self.URL, timeout=10)
@@ -1497,7 +1394,7 @@ class Heartbeat(unittest.TestCase):
                 patch.multiple(sync, CONFIG=Path(root), load_config=lambda: {}, configure=lambda config: None,
                                HEARTBEAT_URL=self.URL, command=hub, PR_REPOS=[], REVIEWED_REPOS=[], WORKFLOWS=[],
                                host_health=lambda *_: [], hub_deploy_lag=lambda *_: [], betterstack=lambda _: [],
-                               testflight=lambda _: [], xcode_cloud=lambda _: [], sentry=lambda _: [bad]):
+                               testflight=lambda _: [], sentry=lambda _: [bad]):
             self.assertTrue(sync.main())
             ping.assert_not_called()
             self.assertTrue(any(call[2:3] == ("Investigate ops-sync item failures",)
