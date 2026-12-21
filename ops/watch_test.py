@@ -95,8 +95,8 @@ class Main(Base):
                    patch.object(sync, "github", lambda name, existing, apply=False: workflows.append(name) or []),
                    patch.object(sync, "finish", lambda errors, apply: errors),
                    *(patch.object(sync, name, nothing) for name in (
-                       "hub_deploy_lag", "sentry", "betterstack", "testflight", "xcode_cloud",
-                       "pulls", "late_pushes", "review_status", "auto_merge"))]
+                       "hub_deploy_lag", "sentry", "betterstack", "testflight",
+                       "pulls", "review_status", "auto_merge"))]
         for each in patches:
             each.start()
             self.addCleanup(each.stop)

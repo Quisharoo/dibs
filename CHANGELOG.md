@@ -137,6 +137,12 @@ what counts as the public interface.
 
 ### Removed
 
+- ops-sync no longer checks merged branches for late pushes (`late pushes`
+  beads, `github:<repo>:late:` references) or reads Xcode Cloud (`xcode_cloud`
+  in `ops.json` is ignored; delete it). The weekly row drops `no_human_review`:
+  `reverted`, `linked_bug` and `either` now count all merged PRs. Existing late
+  and Xcode Cloud beads can be closed by hand.
+
 - The legacy `/household/mcp` and `/household/tools/*` endpoints. Reconnect
   through [Dibs spaces](docs/chat.md#connect-a-workspace) and approve the
   existing space. Old credentials cannot be reused on the shared endpoint. Named
