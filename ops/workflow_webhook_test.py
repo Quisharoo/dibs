@@ -131,6 +131,7 @@ class Delivery(unittest.TestCase):
                 job = dict(id=number, name="Check", conclusion=result, steps=[], html_url=url + "/job")
                 hub.reply("gh", "api", f"repos/{REPO}/actions/runs/{number}/jobs?per_page=100&filter=latest",
                           value=[dict(jobs=[job])])
+                hub.reply("gh", "api", f"repos/{REPO}/actions/jobs/{number}/logs", value="")
                 self.assertEqual(sync.main(), 0)
                 if not hub.beads:
                     create, = hub.matching("bdh", "create")
