@@ -474,10 +474,12 @@ class AutoMerge(unittest.TestCase):
         self.assertEqual((enabled, hub.writes), ([7], []))
 
     def gh(self, prs, review="completed", threads=(), required=("validation", "codex-review"), more=False,
-           posted=(), reviewed="abc", diffs=None, merge_head=None, asked=(), scope=None, files=None, receipts=(), strict=False, classic=None):
+           posted=(), reviewed="abc", diffs=None, merge_head=None, series=None, asked=(), scope=None, files=None, receipts=(), strict=False, classic=None):
         """A fake gh: required checks, open PRs, Codex's summary and threads, commit statuses."""
         seen, writes = [], []
         state = '<!-- codex-review-state:v1 {"code_review":{"status":"%s","commit_sha":"%s"}} -->' % (review, reviewed)
+
+        patches = {}
 
         def command(*args, parse=True):
             seen.append(args)
@@ -493,6 +495,9 @@ class AutoMerge(unittest.TestCase):
                     raise RuntimeError("gh api exited 1")  # no such file
                 self.assertIn("?ref=base-sha", path)
                 return scope
+            if "/commits/" in path and not parse:
+                self.assertIn("Accept: application/vnd.github.diff", args)
+                return patches[path.rsplit("/", 1)[1]]
             if "/compare/" in path and diffs is not None:
                 head = path.rsplit("...", 1)[1]
                 if diffs.get(head) is None:
@@ -503,9 +508,15 @@ class AutoMerge(unittest.TestCase):
                     self.assertEqual(path, f"repos/o/r/compare/{ancestor}...{head}")
                     return diffs[head]
                 commits = [{"sha": head, "parents": [{}]}]
+                if series is not None:
+                    commits = []
+                    for i, diff in enumerate(series[head]):
+                        sha = head if i == len(series[head]) - 1 else f"{head}-{i}"
+                        patches[sha] = diff
+                        commits.append({"sha": sha, "parents": [{}]})
                 if head == merge_head:
-                    commits[0]["parents"].append({"sha": ancestor})
-                    commits.insert(0, {"sha": "reviewed", "parents": [{}]})
+                    commits[0]["parents"] = [{"sha": reviewed}, {"sha": ancestor}]
+                    commits.insert(0, {"sha": reviewed, "parents": [{}]})
                 return {"commits": commits, "total_commits": len(commits),
                         "merge_base_commit": {"sha": ancestor}}
             if "/compare/" in path:
@@ -913,6 +924,29 @@ class AutoMerge(unittest.TestCase):
             self.assertEqual(sum("body" in w for w in writes), int(expected == "pending"))
             if expected == "success":
                 self.assertIn(old, statuses[0]["description"])
+
+    def test_rebase_requires_same_ordered_patches_even_with_identical_net_diff(self):
+        old, new = "a" * 40, "b" * 40
+        pr = {"number": 7, "headRefOid": new, "author": {"login": sync.AUTO_MERGE_AUTHOR}}
+        first, second = self.patch("a.js", "+one"), self.patch("b.js", "+two")
+        net = first + second
+        for case, commits in [
+                ("shifted", [self.patch("a.js", "+one", at=40), second]),
+                ("changed", [self.patch("a.js", "+changed"), second]),
+                ("added", [first, second, self.patch("c.js", "+three")]),
+                ("dropped", [net]),
+                ("reordered", [second, first])]:
+            with self.subTest(case=case):
+                _, writes, _, _ = self.gh([pr], reviewed=old, receipts=[old[:10]],
+                                          diffs={old: net, new: net},
+                                          series={old: [first, second], new: commits})
+                sync.review_status("o/r", True)
+                statuses = [w for w in writes if "state" in w]
+                carried = case == "shifted"
+                self.assertEqual([w["state"] for w in statuses], ["success" if carried else "pending"])
+                self.assertEqual(sum("body" in w for w in writes), int(not carried))
+                if carried:
+                    self.assertIn(old, statuses[0]["description"])
 
     def test_requested_review_receipt_can_carry_after_another_rebase(self):
         old, new = "a" * 40, "b" * 40
