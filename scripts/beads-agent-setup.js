@@ -587,7 +587,7 @@ function runHook(agent, event) {
     if (event === 'SessionStart') {
       const moved = spawnSync(BDH_PATH, ['moved', '--one-line'], {
         encoding: 'utf8',
-        timeout: 2000
+        timeout: 4000
       });
       if (moved.status === 0 && moved.stdout.startsWith('Dibs moved '))
         progress = moved.stdout.trim() + '\n';
