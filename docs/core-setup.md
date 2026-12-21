@@ -285,7 +285,6 @@ Every hub unit runs in `beads-hub.slice`. Read from `hub/units`:
 | `beads-hub-automation.service`       |       128M |      25% |
 | `beads-hub-backup.service`           |       256M |      25% |
 | `beads-hub-core.service`             |       256M |      25% |
-| `beads-hub-digest.service`           | slice only |     none |
 | `beads-hub-dolt.service`             |       768M |      50% |
 | `beads-hub-gate-alerts.service`      |       128M |      15% |
 | `beads-hub-handoff-wake.service`     |       128M |      15% |
@@ -294,7 +293,6 @@ Every hub unit runs in `beads-hub.slice`. Read from `hub/units`:
 | `beads-hub-public.service`           |       192M |      25% |
 | `beads-hub-reclaim.service`          |       128M |      15% |
 | `beads-hub-space@.service`           |       128M |      25% |
-| `beads-hub-telegram.service`         |       128M |     100% |
 | `beads-hub-weekly.service`           | slice only |     none |
 | `beads-hub-workflow-webhook.service` | slice only |     none |
 
@@ -591,9 +589,7 @@ belong to features you can leave unconfigured.
 | `registry.npmjs.org`                                                  | Every release preparation (`npm ci`)                                                     | Locked gateway dependencies; every `resolved` URL in `hub/package-lock.json` is on this host        | No                                | Possibly through an npm registry mirror. Untested here.                                                       |
 | `api.github.com` (through `gh`)                                       | Deploy, only if `cloud-hook-repos` lists repos; auto-deploy                              | Compares each listed repo's cloud hook with this release's, and auto-deploy opens a PR to update it | Yes: a GitHub login for `gh`      | Yes: leave `cloud-hook-repos` empty and auto-deploy unconfigured. Optional.                                   |
 | `github.com/web-flow.gpg`                                             | Once, when you set up auto-deploy signers                                                | Imports GitHub's commit-signing key (runbook, step 3)                                               | No                                | Yes: auto-deploy is optional; name your own signers instead. Optional.                                        |
-| `api.github.com`, `github.com` (`hub/inbox-github.js`, ops-sync)      | Runtime                                                                                  | Decision inbox issues through a GitHub App; ops-sync reads PRs and CI through `gh`                  | Yes: a GitHub App, a private repo | Yes: pick another channel in `channels.json`, and leave `ops.json` absent. Optional.                          |
-| `api.telegram.org`                                                    | Runtime (`hub/inbox-telegram.js`)                                                        | Polls and posts the decision inbox through your bot                                                 | Yes: a Telegram bot token         | Yes. Optional.                                                                                                |
-| Your `MATRIX_HOMESERVER`                                              | Runtime (`hub/inbox-matrix.js`)                                                          | Posts decisions to and reads answers from your room                                                 | Yes: a Matrix account and token   | Yes. Optional.                                                                                                |
+| `api.github.com`, `github.com` (`hub/inbox-github.js`, ops-sync)      | Runtime                                                                                  | Decision inbox issues through a GitHub App; ops-sync reads PRs and CI through `gh`                  | Yes: a GitHub App, a private repo | Yes: answer on the owner page, and leave `ops.json` absent. Optional.                                         |
 | The HTTPS webhook URLs you list in `handoff-wake.json`                | Runtime (`hub/handoff-wake.js`)                                                          | POSTs to wake an agent when a handoff waits                                                         | Whatever that service needs       | Yes: the timer stays off without its config. Optional.                                                        |
 | The HTTPS URLs you list in `activity-feed.json`                       | Runtime (`hub/activity-feed.js`)                                                         | Posts bead status changes                                                                           | Whatever that service needs       | Yes: the timer stays off without its config. Optional.                                                        |
 | `api.github.com`, `github.com` (`hub/public.js`)                      | Runtime, only with `--enable-public`                                                     | GitHub OAuth sign-in for chat apps                                                                  | Yes: a GitHub OAuth app           | Yes: not part of the core path. Optional.                                                                     |
@@ -604,12 +600,11 @@ belong to features you can leave unconfigured.
 | Dolt usage metrics host (`eventsapi.dolthub.com`) and release check   | Off: deploy sets `metrics.disabled` and `versioncheck.disabled` in the hub's Dolt config | Dolt usage metrics and the "latest release" check                                                   | No                                | Already avoided under the hub's `DOLT_ROOT_PATH`. A `dolt` you run by hand elsewhere still has both on.       |
 
 Sources: `scripts/install-binary.sh`, `hub/prepare-core.sh`, `hub/deploy.sh`,
-`hub/autodeploy.sh`, `hub/inbox-github.js`, `hub/inbox-telegram.js`,
-`hub/inbox-matrix.js`, `hub/handoff-wake.js`, `hub/activity-feed.js`,
-`hub/public.js`, `ops/sync.py`, `hub/package-lock.json`. The two usage-metrics
-hostnames were seen in the binaries and in a blocked connection during a setup
-trial, not in this repo's code. Calls made by your OS package manager, or by the
-tools you install, are out of scope.
+`hub/autodeploy.sh`, `hub/inbox-github.js`, `hub/handoff-wake.js`,
+`hub/activity-feed.js`, `hub/public.js`, `ops/sync.py`, `hub/package-lock.json`.
+The two usage-metrics hostnames were seen in the binaries and in a blocked
+connection during a setup trial, not in this repo's code. Calls made by your OS
+package manager, or by the tools you install, are out of scope.
 
 ## What a default deploy also starts
 
@@ -621,17 +616,16 @@ disabled. Read from `hub/units`:
 
 <!-- generated:timers -->
 
-| Timer                           | Runs                               | Description                                          | On when this exists        |
-| ------------------------------- | ---------------------------------- | ---------------------------------------------------- | -------------------------- |
-| `beads-hub-activity-feed.timer` | 1 minute after the last run ends   | Check for bead status changes to post                | `activity-feed.json`       |
-| `beads-hub-autodeploy.timer`    | 5 minutes after the last run ends  | Check Beads Hub main for a new release               | Always                     |
-| `beads-hub-backup.timer`        | `OnCalendar=*-*-* 03:05:00 UTC`    | Nightly Beads Hub backup                             | Always                     |
-| `beads-hub-digest.timer`        | `OnCalendar=*-*-* 19:00:00 UTC`    | Send the evening dispatch digest                     | `telegram.env`, `ops.json` |
-| `beads-hub-gate-alerts.timer`   | 20 seconds after the last run ends | Check for new Beads human gates                      | Always                     |
-| `beads-hub-handoff-wake.timer`  | 1 minute after the last run ends   | Check for unclaimed agent handoffs                   | `handoff-wake.json`        |
-| `beads-hub-ops-sync.timer`      | `OnCalendar=*:0/10`                | Reconcile operational beads every ten minutes        | `ops.json`                 |
-| `beads-hub-reclaim.timer`       | 2 minutes after the last run ends  | Check for expired Beads Hub leases                   | Always                     |
-| `beads-hub-weekly.timer`        | `OnCalendar=*-*-* 04:15:00 UTC`    | Collect mature weekly cohorts and retry missed weeks | `ops.json`                 |
+| Timer                           | Runs                               | Description                                          | On when this exists  |
+| ------------------------------- | ---------------------------------- | ---------------------------------------------------- | -------------------- |
+| `beads-hub-activity-feed.timer` | 1 minute after the last run ends   | Check for bead status changes to post                | `activity-feed.json` |
+| `beads-hub-autodeploy.timer`    | 5 minutes after the last run ends  | Check Beads Hub main for a new release               | Always               |
+| `beads-hub-backup.timer`        | `OnCalendar=*-*-* 03:05:00 UTC`    | Nightly Beads Hub backup                             | Always               |
+| `beads-hub-gate-alerts.timer`   | 20 seconds after the last run ends | Check for new Beads human gates                      | Always               |
+| `beads-hub-handoff-wake.timer`  | 1 minute after the last run ends   | Check for unclaimed agent handoffs                   | `handoff-wake.json`  |
+| `beads-hub-ops-sync.timer`      | `OnCalendar=*:0/10`                | Reconcile operational beads every ten minutes        | `ops.json`           |
+| `beads-hub-reclaim.timer`       | 2 minutes after the last run ends  | Check for expired Beads Hub leases                   | Always               |
+| `beads-hub-weekly.timer`        | `OnCalendar=*-*-* 04:15:00 UTC`    | Collect mature weekly cohorts and retry missed weeks | `ops.json`           |
 
 <!-- /generated:timers -->
 
@@ -665,7 +659,7 @@ Skip them until the core works.
 | ops-sync       | A timer job that syncs PRs, CI and incidents into beads. Needs `ops.json`.                                  | [Where the watch list lives](beads-hub.md#where-the-watch-list-lives), `ops/`                                                        |
 | Auto-merge     | PRs from the owner merge themselves when checks pass. Armed by ops-sync, single author.                     | [Decision records](decisions/README.md)                                                                                              |
 | Codex review   | An automated review gate on pull requests.                                                                  | [Decision records](decisions/README.md)                                                                                              |
-| Decision inbox | Human decisions sent to GitHub issues, Telegram or Matrix. Needs the hub host's own `dibs` (step 7).        | [Human gate alerts](beads-hub.md#human-gate-alerts)                                                                                  |
+| Decision inbox | Human decisions sent to GitHub issues. Needs the hub host's own `dibs` (step 7).                            | [Human gate alerts](beads-hub.md#human-gate-alerts)                                                                                  |
 | Handoff wake   | The hub POSTs to an agent's HTTPS webhook when work is handed to it.                                        | [Wake an agent](beads-hub.md#wake-an-agent-for-its-handoffs)                                                                         |
 | Backup extras  | Off-host copies and host health incidents. Local backups already run in a default deploy.                   | [Revocation and recovery](beads-hub.md#revocation-and-recovery), [Host and backup incidents](beads-hub.md#host-and-backup-incidents) |
 | Chat apps      | ChatGPT and Claude connectors over MCP. Needs `oauth-signing-key` and callback URLs in `enroll.json`.       | [ChatGPT and Claude](beads-hub.md#chatgpt-and-claude)                                                                                |

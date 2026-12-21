@@ -7,8 +7,6 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { githubChannel, inboxConfig } from './inbox-github.js';
-import { matrixChannel, matrixConfig } from './inbox-matrix.js';
-import { telegramChannel, telegramConfig } from './inbox-telegram.js';
 
 /**
  * Build one channel from operator config, or null when it isn't set up.
@@ -23,48 +21,26 @@ export const decisionChannels = {
   github: async ({ directory, send }) => {
     const config = await inboxConfig(directory);
     return config && githubChannel(config, send);
-  },
-  telegram: async ({ directory, stateDir, send }) => {
-    const config = await telegramConfig(directory);
-    return config && telegramChannel(config, stateDir, send);
-  },
-  matrix: async ({ directory, stateDir, send }) => {
-    const config = await matrixConfig(directory);
-    return config && matrixChannel(config, stateDir, send);
   }
 };
 
 /** The files each channel reads from the hub configuration directory. */
 export const channelFiles = {
-  github: ['inbox-app.env', 'inbox-app.pem'],
-  telegram: ['telegram.env'],
-  matrix: ['matrix.env']
+  github: ['inbox-app.env', 'inbox-app.pem']
 };
 
 /**
- * One line saying how to set up a decision channel, naming any channel whose
- * file is present but that channels.json does not list.
+ * One line saying how to set up a decision channel.
  *
  * @param {string} directory
  */
-export async function missingChannelsMessage(directory) {
-  const present = [];
-  for (const [name, files] of Object.entries(channelFiles))
-    if (
-      name !== 'github' &&
-      (await readFile(join(directory, files[0])).then(
-        () => true,
-        () => false
-      ))
-    )
-      present.push(`${files[0]} is present, so list "${name}"`);
+export function missingChannelsMessage(directory) {
   const options = Object.entries(channelFiles)
     .map(([name, files]) => `${name} (${files.join(', ')})`)
     .join(', ');
   return (
-    `No decision channel is set up in ${directory}. Write channels.json ` +
-    `({"decisions": [...]}) naming one of ${options}; without it only github is tried.` +
-    (present.length ? ` ${present.join('; ')}.` : '')
+    `No decision channel is set up in ${directory}. Add the files for ${options}. ` +
+    'Gates still wait on the owner page.'
   );
 }
 

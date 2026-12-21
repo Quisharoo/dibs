@@ -406,11 +406,12 @@ backup_unit=beads-hub-backup.service
 timer=beads-hub-backup.timer
 all_units=(beads-hub.slice "${services[@]}" "$public_unit" "$backup_unit" "$timer")
 # Each is a .timer and the .service it starts. Older releases may lack some.
-jobs=(beads-hub-reclaim beads-hub-gate-alerts beads-hub-handoff-wake beads-hub-activity-feed beads-hub-ops-sync beads-hub-weekly beads-hub-digest)
+jobs=(beads-hub-reclaim beads-hub-gate-alerts beads-hub-handoff-wake beads-hub-activity-feed beads-hub-ops-sync beads-hub-weekly)
 # Auto-deploy runs this script, so a deploy never stops it, only (re)enables it.
 autodeploy=beads-hub-autodeploy
-telegram=beads-hub-telegram.service
-release_units=("$telegram" "${jobs[@]/%/.timer}" "${jobs[@]/%/.service}" beads-hub-household.service beads-hub-space@.service
+# No release ships these any more. A deploy stops them and removes their files.
+retired_units=(beads-hub-telegram.service beads-hub-digest.timer beads-hub-digest.service)
+release_units=("${retired_units[@]}" "${jobs[@]/%/.timer}" "${jobs[@]/%/.service}" beads-hub-household.service beads-hub-space@.service
   "$autodeploy.timer" "$autodeploy.service")
 prior_public_active=0
 prior_public_enabled=0
@@ -472,7 +473,7 @@ switch_release() {
 }
 
 stop_jobs() {
-  local job
+  local job unit
   for job in "${jobs[@]}"; do
     [[ -f $units/$job.timer ]] || continue
     systemctl --user disable --now "$job.timer" || return
@@ -481,9 +482,11 @@ stop_jobs() {
       systemctl --user stop "$job.service" || return
     fi
   done
-  if [[ -f $units/$telegram ]]; then
-    systemctl --user disable --now "$telegram" || return
-  fi
+  for unit in "${retired_units[@]}"; do
+    [[ -f $units/$unit ]] || continue
+    systemctl --user disable --now "$unit" || return
+    systemctl --user reset-failed "$unit" 2>/dev/null || true
+  done
 }
 
 # A timer names the configuration its job needs as ConditionPathExists lines.
@@ -499,9 +502,6 @@ job_configured() {
 
 start_jobs() {
   local job
-  if [[ -f $units/$telegram ]]; then
-    systemctl --user enable --now "$telegram" || return
-  fi
   for job in "${jobs[@]}"; do
     [[ -f $units/$job.timer ]] || continue
     job_configured "$job" || continue

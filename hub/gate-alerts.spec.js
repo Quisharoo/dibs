@@ -34,27 +34,9 @@ test('release symlink reports missing inbox config once before contacting core',
     assert.equal(run.stderr.trim().split('\n').length, 1);
     assert.match(
       run.stderr,
-      /No decision channel.*channels\.json.*github \(inbox-app\.env, inbox-app\.pem\), telegram \(telegram\.env\), matrix \(matrix\.env\)/
+      /No decision channel.*github \(inbox-app\.env, inbox-app\.pem\)/
     );
   }
-});
-
-test('the missing-config line names a channel file that channels.json leaves out (hub-utj99)', async (t) => {
-  const directory = await mkdtemp(join(tmpdir(), 'gates-telegram-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  await writeFile(join(directory, 'telegram.env'), 'TELEGRAM_BOT_TOKEN=x\n');
-  /** @type {string[]} */
-  const errors = [];
-  const original = console.error;
-  console.error = (/** @type {string} */ line) => errors.push(line);
-  try {
-    await gateAlerts({ directory, inboxFile: join(directory, 'inbox.json') });
-  } finally {
-    console.error = original;
-  }
-  assert.equal(errors.length, 1);
-  assert.match(errors[0], /telegram\.env is present, so list "telegram"/);
-  assert.doesNotMatch(errors[0], /matrix\.env is present/);
 });
 
 test('with the inbox set up, each external gate becomes one assigned issue and closing it answers the gate', async (t) => {

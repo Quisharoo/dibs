@@ -274,7 +274,7 @@ def file_attention(now, apply=True):
     path = STATE / "attention.jsonl"
     rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()] if path.exists() else []
     since = (now - WEEK - BASELINE).strftime("%Y-%m-%d")
-    # One per owner act: a release on the owner page, a gate answered in Telegram.
+    # One per owner act: a release on the owner page, a gate answered.
     events = select(f"""SELECT DATE_FORMAT(created_at, '%Y-%m-%d') AS day, COUNT(*) AS n
         FROM events WHERE created_at >= '{since}'
         AND ((actor = 'owner/admin' AND event_type = 'updated')

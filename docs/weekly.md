@@ -77,8 +77,8 @@ the machine, appended to `attention.jsonl` beside `weekly.jsonl` on the
 `log_archive` host from `dispatch.json`. Quiet days are sent as zeros.
 
 The daily run adds the owner's hub acts: releases on the owner page and gates
-answered in Telegram. Machines overlap, so a day's hours are its busiest
-machine's. When this week's mean rises to 1.25 times the four weeks before and
-by at least an hour, it files one P2 `dispatch` task (`attention:owner`) for an
-agent to find what pulled the owner in and fix the most frequent cause. Jobs
-that act for the hub write as their own actors, never `owner/admin`.
+answered. Machines overlap, so a day's hours are its busiest machine's. When
+this week's mean rises to 1.25 times the four weeks before and by at least an
+hour, it files one P2 `dispatch` task (`attention:owner`) for an agent to find
+what pulled the owner in and fix the most frequent cause. Jobs that act for the
+hub write as their own actors, never `owner/admin`.

@@ -7,6 +7,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  readdir,
   readlink,
   rm,
   stat,
@@ -892,6 +893,28 @@ test('a deploy turns on the optional jobs whose configuration exists', async (t)
     'beads-hub-reclaim.timer',
     'beads-hub-weekly.timer'
   ]);
+});
+
+test('a deploy stops and removes units no release ships any more', async (t) => {
+  const { home, release } = await firstDeploy(t);
+  const units = join(home, '.config/systemd/user');
+  await mkdir(units, { recursive: true });
+  const retired = [
+    'beads-hub-telegram.service',
+    'beads-hub-digest.timer',
+    'beads-hub-digest.service'
+  ];
+  for (const unit of retired) await writeFile(join(units, unit), '');
+
+  const result = await release();
+
+  assert.equal(result.status, 0, result.stderr);
+  const log = await readFile(join(home, 'systemctl.log'), 'utf8');
+  const left = await readdir(units);
+  for (const unit of retired) {
+    assert.match(log, new RegExp(`--user disable --now ${unit}`));
+    assert.ok(!left.includes(unit), unit + ' must not stay installed');
+  }
 });
 
 test('a first deploy initializes the workspace as Dolt root with the saved password', async (t) => {
