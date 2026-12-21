@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 import { readTokenFile } from './cache.js';
@@ -114,9 +115,11 @@ export function createGateway(tokenFile, project_id, port, policyFile) {
     const operation =
       method === 'POST' && path === '/issues'
         ? 'issues.create'
-        : method === 'PATCH' && /^\/issues\/[^/]+$/.test(path)
-          ? 'issues.update'
-          : undefined;
+        : name === 'create_batch' && path === '/issues:batchApply'
+          ? 'issues.batchApply'
+          : method === 'PATCH' && /^\/issues\/[^/]+$/.test(path)
+            ? 'issues.update'
+            : undefined;
     const rules = operation && (await policy());
     if (rules && operation) {
       const reason = refusal(rules, operation, body, actor);
@@ -582,7 +585,6 @@ export async function toolGuidance(gateway, space = 'work', show = 'show') {
  * still runs on every write; this only tells the client up front.
  *
  * @param {Gateway} gateway
- * @returns {Promise<Partial<Record<keyof typeof TOOLS, z.ZodObject>>>}
  */
 export async function toolSchemas(gateway) {
   const rules = await gateway.createPolicy?.().catch(() => undefined);
@@ -609,6 +611,128 @@ export async function toolSchemas(gateway) {
         : {})
     })
   };
+}
+
+const batchKey = z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,47}$/);
+/** @param {typeof TOOLS.create.schema | Awaited<ReturnType<typeof toolSchemas>>["create"]} [create] */
+function graphSchema(create = TOOLS.create.schema) {
+  return z.strictObject({
+    idempotency_key: z.string().trim().min(1).max(128),
+    items: z
+      .array(
+        create.omit({ parent: true }).extend({
+          key: batchKey.describe('Unique name within this batch.'),
+          parent_key: batchKey.optional(),
+          depends_on: z
+            .array(batchKey)
+            .max(49)
+            .default([])
+            .describe('Keys in this batch that must finish before this task.')
+        })
+      )
+      .min(1)
+      .max(50)
+  });
+}
+const batchSchema = graphSchema();
+
+/** @param {unknown} value */
+function digest(value) {
+  return createHash('sha256').update(JSON.stringify(value)).digest('hex');
+}
+
+/**
+ * The first ID fences the entire atomic write, including concurrent retries.
+ * A session is attribution, not retry identity. The approved actor survives reconnects.
+ *
+ * @param {Gateway} gateway
+ * @param {string} actor
+ * @param {string} holder
+ * @param {string} prefix
+ * @param {unknown} input
+ */
+export async function createBatch(gateway, actor, holder, prefix, input) {
+  const { idempotency_key, items } = batchSchema.parse(input);
+  const keys = new Set(items.map((item) => item.key));
+  if (keys.size !== items.length)
+    throw new ToolError('Use unique item keys.', 400);
+  const hash = digest(items);
+  const ids = items.map(
+    (_, i) => prefix + '-' + digest([actor, idempotency_key, i]).slice(0, 20)
+  );
+  const result = {
+    ids: Object.fromEntries(items.map(({ key }, i) => [key, ids[i]]))
+  };
+  const creates = [];
+  const edges = [];
+  for (const [
+    i,
+    { key, parent_key, depends_on, ...fields }
+  ] of items.entries()) {
+    creates.push({
+      kind: 'create',
+      create: {
+        ...fields,
+        key,
+        id: ids[i],
+        owner: holder,
+        ...(i === 0 ? { metadata: { dibs_batch: hash } } : {})
+      }
+    });
+    const refs = parent_key ? [parent_key, ...depends_on] : depends_on;
+    if (
+      new Set(refs).size !== refs.length ||
+      refs.some((ref) => ref === key || !keys.has(ref))
+    )
+      throw new ToolError(
+        'Use distinct keys of other items for parent_key and depends_on.',
+        400
+      );
+    for (const ref of refs)
+      edges.push({
+        kind: 'dep_add',
+        dep_add: {
+          source: { key },
+          target: { key: ref },
+          type: ref === parent_key ? 'parent-child' : 'blocks'
+        }
+      });
+  }
+  if (creates.length + edges.length > 1000)
+    throw new ToolError('At most 1000 tasks and links combined.', 400);
+  async function committed() {
+    let row;
+    try {
+      row = await gateway('show', actor, {
+        method: 'GET',
+        path: '/issues/' + ids[0]
+      });
+    } catch (error) {
+      if (error instanceof ToolError && error.status === 404) return false;
+      throw error;
+    }
+    const receipt = z.object({
+      id: z.literal(ids[0]),
+      metadata: z.object({ dibs_batch: z.literal(hash) })
+    });
+    if (!receipt.safeParse(row).success)
+      throw new ToolError(
+        'Batch key already used. Retry with the original items or choose a new key for new work.',
+        409
+      );
+    return true;
+  }
+  if (await committed()) return result;
+  try {
+    await gateway('create_batch', actor, {
+      method: 'POST',
+      path: '/issues:batchApply',
+      body: { actor: holder, items: [...creates, ...edges] }
+    });
+  } catch (error) {
+    if (!(await committed())) throw error;
+  }
+  return result;
 }
 
 /** @param {string} name
@@ -699,11 +823,34 @@ export async function registerTools(
       }
     );
   }
-  for (const [name, tool] of Object.entries(TOOLS)) {
-    if (!allowed.includes(name)) continue;
+  /** @type {Array<[string,{description:string,schema:z.ZodObject,execute:typeof TOOLS.create.execute}]>} */
+  const available = Object.entries(TOOLS).filter(([name]) =>
+    allowed.includes(name)
+  );
+  if (['create', 'dep_add', 'show'].every((name) => allowed.includes(name))) {
+    available.push([
+      'create_batch',
+      {
+        description:
+          'Create a whole graph atomically. Use a fresh idempotency_key per plan. Retry unchanged with the same key and connection to recover the key-to-ID map. Parent and blocker keys refer only to this batch.' +
+          (guidance.create ?? ''),
+        schema: graphSchema(schemas.create),
+        execute: (gateway, _name, actor, input, holder = actor) =>
+          createBatch(
+            gateway,
+            actor,
+            holder,
+            space === 'work' ? workPrefix : space,
+            input
+          )
+      }
+    ]);
+  }
+  for (const [name, tool] of available) {
+    const starts = name === 'create' || name === 'create_batch';
     const description = describeTool(name, tool.description, guidance);
     const schema =
-      schemas[/** @type {keyof typeof TOOLS} */ (name)] ?? tool.schema;
+      (name === 'create' ? schemas.create : undefined) ?? tool.schema;
     const scoped = !workReadTools.includes(name) ? sessions : undefined;
     /**
      * @param {unknown} input
@@ -721,7 +868,7 @@ export async function registerTools(
         ) {
           const { session_id, ...args } = input;
           input = args;
-          if (name === 'create' && session_id === 'new') {
+          if (starts && session_id === 'new') {
             started = scoped.start();
             holder = scoped.holder(started.session_id);
           } else if (session_id !== undefined)
@@ -752,11 +899,11 @@ export async function registerTools(
         ? {
             description:
               description +
-              (name === 'create'
+              (starts
                 ? ' For the first write, pass session_id "new" to start and create in one call. Reuse the returned session_id for subsequent writes. Otherwise pass your existing session_id.'
                 : ' Pass your session_id from ' + start + ' or create.'),
             inputSchema: schema.extend({
-              session_id: (name === 'create'
+              session_id: (starts
                 ? SESSION_ID.or(z.literal('new'))
                 : SESSION_ID
               ).optional()

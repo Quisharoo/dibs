@@ -207,6 +207,7 @@ test('a grant without gate or label gets neither, over HTTP or MCP', async (t) =
   const file = join(dir, 'automation.json');
   const reader = randomBytes(32).toString('hex');
   const writer = randomBytes(32).toString('hex');
+  const planner = randomBytes(32).toString('hex');
   /** @param {string} key */
   const digest = (key) => createHash('sha256').update(key).digest('hex');
   await writeFile(file, '{}');
@@ -216,7 +217,12 @@ test('a grant without gate or label gets neither, over HTTP or MCP', async (t) =
       reader: {
         sha256: digest(reader),
         tools: [],
-        grants: { garden: ['list', 'show'] }
+        grants: { garden: ['list', 'show', 'create'] }
+      },
+      planner: {
+        sha256: digest(planner),
+        tools: [],
+        grants: { garden: ['show', 'create', 'dep_add'] }
       },
       writer: {
         sha256: digest(writer),
@@ -230,9 +236,10 @@ test('a grant without gate or label gets neither, over HTTP or MCP', async (t) =
   const app = createAutomationApp(async () => assert.fail(), file);
   mountTasks(app, file, {
     name: 'garden',
-    tools: ['list', 'show', 'gate', 'label'],
+    tools: ['list', 'show', 'gate', 'label', 'create', 'dep_add'],
     gateway: async (name, actor) => {
       calls.push(name + ':' + actor);
+      if (name === 'show') throw new ToolError('absent', 404);
       return { id: 'hub-g1' };
     }
   });
@@ -281,6 +288,7 @@ test('a grant without gate or label gets neither, over HTTP or MCP', async (t) =
   /** @param {{tools: {name: string}[]}} result */
   const names = (result) => result.tools.map((tool) => tool.name).sort();
   assert.deepEqual(names((await rpc(reader, 'tools/list')).result), [
+    'create',
     'list',
     'show'
   ]);
@@ -310,6 +318,17 @@ test('a grant without gate or label gets neither, over HTTP or MCP', async (t) =
   );
   assert.equal((await post(writer, '/garden/tools/label', label)).status, 200);
   assert.deepEqual(calls, ['gate:writer', 'label:writer']);
+  const batch = {
+    name: 'create_batch',
+    arguments: {
+      idempotency_key: 'one',
+      items: [{ key: 'alpha', title: 'Work' }]
+    }
+  };
+  assert.equal((await rpc(reader, 'tools/call', batch)).error.code, -32602);
+  const reply = await rpc(planner, 'tools/call', batch);
+  assert.match(JSON.parse(reply.result.content[0].text).ids.alpha, /^garden-/);
+  assert.deepEqual(calls.slice(2), ['show:planner', 'create_batch:planner']);
 });
 
 test('bare ids point to the granted show tool for each task prefix', () => {
