@@ -6,7 +6,7 @@
 Starting from scratch? Dibs has no hosted sign-up yet. Someone needs to keep a
 computer running for your shared list (the **hub**). The one-computer trial has
 no phone inbox. If you have nobody to run a hub, you can still
-[see the two-agent example](../README.md#try-dibs) without installing anything.
+[read what Dibs does](../README.md) without installing anything.
 
 ## Forward this to whoever will run Dibs
 
@@ -39,17 +39,5 @@ Include these links for your helper —
    test. If the page directs you to another channel, ask your helper which app
    receives decisions.
 
-## Optional Telegram alerts
-
-To get a message when a decision arrives, tap **Connect Telegram** under **Needs
-your answer**. If the link is missing, ask your helper to check
-[Telegram setup](beads-hub.md#telegram).
-
-1. In Telegram, message **@BotFather**, send `/newbot` and follow the prompts to
-   name a new bot just for Dibs.
-2. Copy the token into **Bot token** on your private owner page and tap
-   **Continue**. Keep the token and the next link private.
-3. Tap **Open @yourbot in Telegram** (with your bot's name), tap **Start**, then
-   return to the browser and tap **Check** within 15 minutes.
-4. Look for the test message in Telegram. When a decision arrives, tap a choice
-   or reply directly to that message with your own answer.
+Dibs sends no phone notification. Open the page when you want to see what is
+waiting.

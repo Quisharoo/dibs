@@ -1,30 +1,18 @@
 # Dibs
 
-One shared [Beads](https://github.com/gastownhall/beads) task list for your
-AI agents. They claim work and hand it off. You answer decisions on your phone.
+A shared to-do list for you and your AI agents, so two agents never do the same task.
 
-## Try Dibs
+Agents claim tasks, hand them off and close them. When one needs a decision from
+you, the question waits on your owner page and you can answer from your phone.
+Built on [Beads](https://github.com/gastownhall/beads).
 
-**Two agents, one list.** Imagine the list says “Compare movers” and “Draft a
-packing list”. Both agents reach for the movers first. Who gets the job?
+## Try it
 
-<details>
-<summary>See the result in under a minute · no install</summary>
-
-The first agent claims “Compare movers”. Dibs refuses the second claim.
-The second agent sees only “Draft a packing list” ready and takes it.
-
-When the quotes come back, the first agent asks you “Which matters more,
-lowest price or a Saturday move?” You pick Saturday in your decision inbox.
-The agent can continue with your answer.
-
-</details>
-
-- [Start a local trial](docs/core-setup.md#try-it-on-one-machine) and
-  [run the two-agent demo](docs/core-setup.md#two-agents-on-one-trial-hub)
-  on one computer.
-- [For non-technical owners](docs/owners.md) gives you a setup request to
-  forward and walks you through your first decision on a phone.
+- **On your own computer:** [start a local trial](docs/core-setup.md#try-it-on-one-machine),
+  then [watch two agents go for the same task](docs/core-setup.md#two-agents-on-one-trial-hub).
+  The trial has no owner page.
+- **Not technical?** [For non-technical owners](docs/owners.md) has a setup
+  request to forward and the steps for your first decision on a phone.
 
 ## Agent: start here
 
