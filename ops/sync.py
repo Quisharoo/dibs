@@ -65,7 +65,7 @@ def hub_repository(config):
 
 def configure(config):
     """Set the watched repos, projects and workflows from ops.json."""
-    global HEARTBEAT_URL, APP_REPO, BETTERSTACK_REPOS, XCODE_CLOUD, REPO, WORKFLOWS, WORKFLOW_MODES, PR_REPOS, AUTO_MERGE_AUTHOR, REVIEWED_REPOS, REVIEW_EXEMPT, SENTRY_ORG, SENTRY_PROJECT, SENTRY_SEARCHES
+    global HEARTBEAT_URL, APP_REPO, BETTERSTACK_REPOS, REPO, WORKFLOWS, WORKFLOW_MODES, PR_REPOS, AUTO_MERGE_AUTHOR, REVIEWED_REPOS, REVIEW_EXEMPT, SENTRY_ORG, SENTRY_PROJECT, SENTRY_SEARCHES
     global HUB_REPOSITORY
     HUB_REPOSITORY = hub_repository(config)
     REPO = config["workflow_repo"]
@@ -82,9 +82,6 @@ def configure(config):
     REVIEWED_REPOS = tuple(config.get("reviewed_repos", ()))
     # PR authors Codex never reviews (Dependabot): their status passes, saying so.
     REVIEW_EXEMPT = tuple(config.get("review_exempt_authors", ()))
-    # Scheduled Xcode Cloud workflows to watch: {workflow id: name}. GitHub never
-    # sees these runs, so without this a failed nightly reaches nobody.
-    XCODE_CLOUD = config.get("xcode_cloud", {})
     # The timer heartbeat tracks completed passes. Item failures have their own bead.
     HEARTBEAT_URL = config.get("heartbeat_url")
     # Project labels for the incidents ops-sync files (hub-wide policy.json projects).
@@ -96,7 +93,7 @@ def configure(config):
 
 
 ITEM_ERRORS = "beads-hub:ops-sync:error:items"
-SOURCES = (ITEM_ERRORS, "vps-health:", "sentry:", "betterstack:", "github:", "testflight:", "xcodecloud:", "beads-hub:deploy-lag:")
+SOURCES = (ITEM_ERRORS, "vps-health:", "sentry:", "betterstack:", "github:", "testflight:", "beads-hub:deploy-lag:")
 FAILURES = {"failure", "timed_out", "startup_failure", "action_required"}
 # A PR nobody has touched for this long is stuck, not still being worked on.
 PR_QUIET = timedelta(minutes=20)
@@ -556,33 +553,6 @@ def pulls(repo, existing, by_id=None):
                           pr["url"], f"The PR is {state}.", done)
 
 
-def missing_followup(checkout, base, tip, main):
-    """Only consider descendants of the merged head. A reused branch can be unrelated."""
-    git = ("git", "-C", str(checkout))
-
-    def ancestor_of(ancestor, descendant):
-        result = subprocess.run([*git, "merge-base", "--is-ancestor", ancestor, descendant],
-                                check=False, timeout=15)
-        if result.returncode not in (0, 1):
-            raise RuntimeError(f"Cannot check ancestry of {ancestor} and {descendant}")
-        return result.returncode == 0
-
-    if subprocess.run([*git, "cat-file", "-e", f"{base}^{{commit}}"], check=False, timeout=15).returncode:
-        return None  # The merged head is gone (branch force-pushed): no evidence, and not an error.
-    if not ancestor_of(base, tip):
-        return None  # No evidence about a previous alert on this branch.
-    if ancestor_of(tip, main):
-        return False
-    # Squashes lose ancestry. Replay only the late delta against main, without
-    # touching the index or worktree. Conflicts also need investigation.
-    result = subprocess.run([*git, "merge-tree", "--write-tree", f"--merge-base={base}", main, tip],
-                            capture_output=True, text=True, timeout=30)
-    if result.returncode not in (0, 1):
-        raise RuntimeError(f"Cannot compare {tip} with {main}")
-    return result.returncode == 1 or result.stdout.strip() != command(
-        *git, "rev-parse", main + "^{tree}", parse=False).strip()
-
-
 def merge_completes(row, repo, merged):
     """Explicit waits and supervisor verification belong to resume_wait."""
     meta = row.get("metadata") or {}
@@ -657,37 +627,6 @@ def merged_prs(repo):
                   "number,headRefName,headRefOid,isCrossRepository,mergedAt,url,body")
     prs.sort(key=lambda p: p["mergedAt"], reverse=True)
     return prs
-
-
-def late_pushes(repo, existing, prs):
-    checkout = HOME / "code" / repo.split("/")[1]
-    git = ("git", "-C", str(checkout))
-    branches = {ref.removeprefix("refs/heads/"): sha for sha, ref in
-                map(str.split, command(*git, "ls-remote", "--heads", "origin", parse=False).splitlines())}
-    seen = set()
-    for pr in prs:
-        branch, base = pr["headRefName"], pr["headRefOid"]
-        if pr["isCrossRepository"] or branch in seen:
-            continue
-        seen.add(branch)
-        tip = branches.get(branch)
-        if not tip or tip == base:
-            continue
-        main = branches["main"]
-        command(*git, "fetch", "--no-tags", "--no-write-fetch-head", "--refmap=", "origin",
-                tip, main, parse=False)
-        ref = f"github:{repo}:late:pr:{pr['number']}"
-        title = f"Push after merge of {repo}#{pr['number']} on {branch}"
-        done = "Verify the follow-up is on main or document why it can be discarded."
-        missing = missing_followup(checkout, base, tip, main)
-        if missing is None:
-            continue
-        if missing:
-            details = (f"{branch} advanced after merge. Compare https://github.com/{repo}/compare/"
-                       f"{base}...{tip} against main before opening a recovery PR.")
-            yield observation(ref, title, "orphaned", pr["url"], details, done, tip)
-        elif ref in existing and existing[ref]["status"] != "closed":
-            yield observation(ref, title, "recovered", pr["url"], f"{tip} is covered by main at {main}.", done)
 
 
 CODEX = "chatgpt-codex-connector"
@@ -1190,38 +1129,6 @@ def testflight(existing):
                           "the exact candidate reaches IN_BETA_TESTING in App Store Connect.")
 
 
-def xcode_cloud(existing):
-    """The latest finished scheduled run of each watched Xcode Cloud workflow.
-    A cancelled run counts as a failure: nine in a row went unnoticed once."""
-    for workflow_id, name in XCODE_CLOUD.items():
-        ref = f"xcodecloud:{workflow_id}"
-        runs = command("asc", "xcode-cloud", "build-runs", "--workflow-id", workflow_id,
-                       "--sort", "-number", "--limit", "10")["data"]
-        run = next((r["attributes"] for r in runs if r["attributes"]["executionProgress"] == "COMPLETE"
-                    and r["attributes"].get("startReason") == "SCHEDULE"), None)
-        if not run:
-            continue
-        status = run.get("completionStatus")
-        finished = run.get("finishedDate") or run["createdDate"]
-        if status == "SUCCEEDED":
-            if ref not in existing:
-                continue
-            state, outcome = "recovered", "Scheduled run passed."
-        elif status in {"FAILED", "ERRORED", "CANCELED"}:
-            if ref not in existing and finished[:10] < CUTOFF:
-                continue
-            state, outcome = "failed", f"Scheduled run {status.lower()}."
-        else:
-            continue
-        commit = (run.get("sourceCommit") or {})
-        details = (f"{outcome} Run #{run['number']} on main at {commit.get('commitSha', 'unknown')}, "
-                   f"finished {finished}. Read it with: asc xcode-cloud doctor --run-id <id from "
-                   f"asc xcode-cloud build-runs --workflow-id {workflow_id} --sort -number --limit 1>.")
-        yield observation(ref, f"Xcode Cloud {name}: scheduled run {status.lower()}", state,
-                          commit.get("webUrl") or "https://appstoreconnect.apple.com/", details,
-                          "the cause is assessed and the next scheduled run succeeds.", run_updated=finished)
-
-
 def reconcile(item, existing, apply):
     ref, title, state, details, fingerprint, done, dispatch, run_updated, urgency = item
     bead = existing.get(ref)
@@ -1255,7 +1162,7 @@ def reconcile(item, existing, apply):
                         "--status", "open", *(("--add-label", "needs:host") if ref.startswith("vps-health:") else ()),
                         "--append-notes", f"[ops-sync {marker} {state}]\n{details}", "--json")
             return
-    if bead and bead["status"] != "closed" and state in CLEARED and ref.startswith(("github:", "testflight:", "xcodecloud:", "beads-hub:deploy-lag:")):
+    if bead and bead["status"] != "closed" and state in CLEARED and ref.startswith(("github:", "testflight:", "beads-hub:deploy-lag:")):
         # CI, PR and TestFlight beads clear themselves: the cleared state is their
         # acceptance. Sentry stays manual, since a resolved issue is not a verified fix.
         # Whoever holds the claim closes a claimed one.
@@ -1311,14 +1218,14 @@ def reconcile(item, existing, apply):
         # and dispatch then skips the bead. A fresh failure brings new evidence, so it
         # goes back to dispatch; attempts stay counted, and two misses open a gate.
         release = (["--remove-label", "needs:host"]
-                   if ref.startswith(("github:", "testflight:", "xcodecloud:")) and state not in CLEARED
+                   if ref.startswith(("github:", "testflight:")) and state not in CLEARED
                    and bead["status"] == "open" and not bead.get("assignee")
                    and "needs:host" in (bead.get("labels") or []) else [])
         command("bdh", "update", bead["id"], "--if-revision", str(bead["revision"]),
                 "--append-notes", note, *raise_to, *release, "--json")
     else:
         source = ref.split(":", 1)[0]
-        area = {"vps-health": "ops", "sentry": "app", "github": "ci", "testflight": "ci", "xcodecloud": "ci", "betterstack": "ops", "beads-hub": "ops"}[source]
+        area = {"vps-health": "ops", "sentry": "app", "github": "ci", "testflight": "ci", "betterstack": "ops", "beads-hub": "ops"}[source]
         label = ("github-pr" if ":pr:" in ref or ":claim:" in ref else "github-actions") if source == "github" else source
         if source == "beads-hub":
             label = "beads-hub"
@@ -1353,7 +1260,7 @@ def project(ref):
     if source == "betterstack":
         # Monitors cover several projects; ops.json says which, by monitor:<id> or heartbeat:<id>.
         return BETTERSTACK_REPOS.get(":".join(rest.split(":", 2)[:2]), APP_REPO)
-    return APP_REPO  # sentry, testflight, xcodecloud watch the app
+    return APP_REPO  # sentry and testflight watch the app
 
 
 def source_index(rows):
@@ -1607,7 +1514,6 @@ def main():
                               ("Better Stack", lambda: betterstack(existing)),
                               *ci_sources,
                               ("TestFlight", lambda: testflight(existing)),
-                              ("Xcode Cloud", lambda: xcode_cloud(existing)),
                               *((f"{repo} PRs", lambda repo=repo: pulls(repo, existing, by_id))
                                 for repo in PR_REPOS)], existing, conflicts, args.apply, failures)
         for repo in PR_REPOS:
@@ -1618,8 +1524,6 @@ def main():
                 print(f"{repo} merged PRs: {error}", file=sys.stderr)
                 continue
             close_merged_claims(repo, prs, by_id, args.apply, failures)
-            errors += collect_sources([(f"{repo} late pushes", lambda: late_pushes(repo, existing, prs))],
-                                      existing, conflicts, args.apply, failures)
         errors += landing_pass(args.apply)
         errors += report_items(failures, existing, conflicts, args.apply, complete=not errors)
         return finish(errors, args.apply)

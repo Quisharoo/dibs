@@ -11,19 +11,16 @@ The job uses the ops host's existing GitHub CLI access and reads the local hub
 workspace. Only aggregates go into the private file.
 
 - For each `pr_repos` entry in the ops config (`ops.json` or `watch.json`),
-  count all merged PRs and those with no GitHub User review submitted by merge
-  time. Bot reviews don't count. Missing reviewer identities are unknown unless
-  a user review is also present.
-- Within the latter cohort, count distinct PRs referenced by a default-branch
-  revert commit or a bug created in the next seven days, and the union
-  (`either`). Match a full merge SHA, PR URL or owner/repo#number in bug titles,
-  descriptions or external references. Revert messages can also use local
-  #numbers. Links indicate follow-up, not necessarily causation. Unlinked bugs
-  and unmarked rollbacks are invisible.
-- Merge evidence keeps `merged` and `no_human_review`, so the follow-up counts
-  above have a denominator. Direct user merges, shell closes, unclassified
-  closes and unknown reviews are gone: agents share user accounts, so none
-  proved human involvement.
+  count merged PRs and distinct PRs referenced by a default-branch revert commit
+  or a bug created in the next seven days (`reverted`, `linked_bug`), and the
+  union (`either`). Match a full merge SHA, PR URL or owner/repo#number in bug
+  titles, descriptions or external references. Revert messages can also use
+  local #numbers. Links indicate follow-up, not necessarily causation. Unlinked
+  bugs and unmarked rollbacks are invisible.
+- Review evidence is gone: PRs are not human-reviewed by design, so the "no
+  human review" cohort equalled `merged`. Direct user merges, shell closes,
+  unclassified closes and unknown reviews went earlier: agents share user
+  accounts, so none proved human involvement.
 
 ## Signals: did failing systems go green and stay green
 

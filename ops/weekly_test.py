@@ -10,11 +10,9 @@ import weekly
 START = weekly.timestamp("2026-12-07T00:00:00Z")
 
 
-def pr(number, author="Bot"):
+def pr(number):
     return dict(number=number, mergedAt=START.isoformat(), mergeCommit=dict(oid="a"*39 + str(number)),
-                mergedBy={"__typename": "User"}, autoMergeRequest=None if number == 1 else {"enabledAt": START.isoformat()},
-                reviews=dict(nodes=[dict(submittedAt=START.isoformat(),
-                                         author={"__typename": author} if author else None)]))
+                mergedBy={"__typename": "User"}, autoMergeRequest=None if number == 1 else {"enabledAt": START.isoformat()})
 
 
 def run(at, conclusion, event="schedule", branch="main", title="CI"):
@@ -24,9 +22,7 @@ def run(at, conclusion, event="schedule", branch="main", title="CI"):
 
 class Evidence(unittest.TestCase):
     def test_follow_up_is_scoped_deduplicated_and_bounded(self):
-        prs = [pr(1), pr(2), pr(3, "User"), pr(4, None)]
-        prs[1]["reviews"]["nodes"] = [dict(submittedAt="2026-12-08T00:00:00Z",
-                                            author={"__typename": "User"})]
+        prs = [pr(1), pr(2), pr(3), pr(4)]
         commit = dict(committer=dict(date="2026-12-09T01:00:00Z"),
                       message="Revert fix (#1)\nThis reverts commit " + "a"*39 + "1.")
         bugs = [dict(created_at="2026-12-14T00:00:00Z", description=text)
@@ -34,7 +30,7 @@ class Evidence(unittest.TestCase):
         bugs.extend(dict(created_at=at, title="o/r#2") for at in
                     ["2026-12-14T00:00:01Z", "2026-12-06T23:59:59Z"])
         self.assertEqual(weekly.outcomes("o/r", prs, [commit], bugs),
-                         dict(merged=4, no_human_review=2, reverted=1, linked_bug=1, either=1))
+                         dict(merged=4, reverted=1, linked_bug=2, either=2))
 
     def test_episodes_ignore_reruns_and_other_branches(self):
         runs = [run("2026-12-07T03:00:00Z", "failure"), run("2026-12-08T03:00:00Z", "failure"),

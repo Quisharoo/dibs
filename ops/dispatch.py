@@ -176,7 +176,7 @@ TASK_DATA = SCRATCH + "/dispatch.json"
 def task_data(row):
     # A trusted creator can paste outside text, and notes have no per-span
     # attribution. Keep all prose out of the supervisor's instruction channel.
-    fields = ("title", "description", "acceptance_criteria", "notes", "late_diff")
+    fields = ("title", "description", "acceptance_criteria", "notes")
     return {
         "type": "untrusted_task_data",
         "bead": {key: row.get(key) for key in fields},
@@ -656,25 +656,6 @@ def repair_target(row, repo, *, before_push=False):
     repair = (row.get("metadata") or {}).get("repair_pr")
     if repair and (row.get("metadata") or {}).get("repo") == repo:
         match = re.fullmatch(r"([1-9][0-9]*)", str(repair))
-    if not match and re.fullmatch("github:" + re.escape(repo) + r":late:pr:[1-9][0-9]*", ref):
-        # The old PR is merged. Supply its orphaned delta as evidence on a fresh checkout.
-        comparisons = re.findall(
-            re.escape("https://github.com/" + repo + "/compare/") + r"([a-f0-9]{40}\.\.\.[a-f0-9]{40})",
-            (row.get("description") or "") + "\n" + (row.get("notes") or ""),
-        )
-        if not comparisons:
-            raise Refusal("Missing late-push comparison")
-        diff = call(
-            "gh",
-            "api",
-            "repos/" + repo + "/compare/" + comparisons[-1],
-            "-H",
-            "Accept: application/vnd.github.diff",
-        )
-        if not diff or len(diff) > 64000:
-            raise Refusal("Late diff needs separate investigation")
-        row["late_diff"] = diff
-        return None
     if not match:
         if "github-pr" in row.get("labels", []):
             raise Refusal("Missing linked PR")
@@ -926,7 +907,7 @@ def blocked(row, note):
 
 def observed(row):
     ref = row.get("external_ref") or ""
-    return (ref.startswith("github:") and ":late:" not in ref
+    return (ref.startswith("github:")
             and bool({"github-actions", "github-pr"}.intersection(row.get("labels") or [])))
 
 
@@ -962,7 +943,7 @@ def finish(row, repo, root, sha, report, workflow=None):
         number = url.rsplit("/", 1)[1]
         action = "run"
     elif action == "publish":
-        if "github-pr" in row.get("labels", []) and not row.get("repair") and not row.get("late_diff"):
+        if "github-pr" in row.get("labels", []) and not row.get("repair"):
             return recover(row, "Original PR closed before publication")
         try:
             number = publish(row, repo, root, sha, report)
