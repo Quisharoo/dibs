@@ -1120,7 +1120,11 @@ export function enrollment(
       const grants = Object.fromEntries(
         Object.entries(choices).map(([name, tools]) => [
           name,
-          tools.filter((tool) => form.getAll(name).includes(tool))
+          tools.filter(
+            (tool) =>
+              form.getAll(name).includes(tool) &&
+              (form.get('access') !== 'view' || read(tool))
+          )
         ])
       );
       if (!Object.values(grants).some((tools) => tools.length))

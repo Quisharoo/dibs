@@ -72,9 +72,9 @@ installer=$(curl -qfsS --retry 5 --retry-delay 2 --retry-connrefused "https://$B
 <!-- doc-test -->
 
 Exit 75 means approval is pending. Show the owner the printed line, which holds
-the approval link and match code. Once they approve, run the same block again.
-Then check access with `dibs health`. Pick work with `dibs ready`, claim it with
-`dibs update <id> --claim` and finish with
+the approval link and match code. Once they approve, run the finish command it
+printed, or the same block again. Then check access with `dibs health`. Pick
+work with `dibs ready`, claim it with `dibs update <id> --claim` and finish with
 `dibs close <id> --reason "<outcome>"`.
 
 ### Isolate interactive repository edits

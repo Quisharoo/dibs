@@ -29,7 +29,7 @@ esac
 if [[ $mode == --dry-run ]]; then
   if [[ $setup_path == yes ]]; then echo 'Check bdh in a fresh interactive Bash or Zsh and update its rc file if needed.'; fi
   echo "Verify bd archive, disable bd usage metrics, reuse or request owner approval, connect and test one ready read."
-  echo "$config/{enrolling.token,<machine>.gateway.token} and temporary staging directory"
+  echo "$config/{enrolling.token,finish-pairing,<machine>.gateway.token} and temporary staging directory"
   echo "$client/{.beads,.git} and bd user metrics preference"
   echo "$bin/{dibs,bdh,bd-hub,beads-agent-setup.mjs,beads-attribution.py,beads-read.py,beads-task-hook}"
 fi
@@ -140,7 +140,13 @@ if [[ $status == 401 && $token_file == "$pending" ]]; then
   esac
   [[ $link == "https://$host:10000/approve/${link##*/}" && ${link##*/} =~ ^[0-9a-f]{32}$ ]] || { echo 'Unexpected approval link. Check the hub URL with the owner.' >&2; exit 1; }
   printf 'status=pending machine=%s approval_url=%s match_code=%.12s\n' "$machine" "$link" "$digest"
-  if [[ $mode == --no-wait ]]; then exit 75; fi
+  if [[ $mode == --no-wait ]]; then
+    # Keep this installer, so finishing after approval is one short command.
+    finish="$config/finish-pairing"
+    if [[ -n ${BASH_EXECUTION_STRING:-} ]]; then printf '%s\n' "$BASH_EXECUTION_STRING" > "$finish"; fi
+    if [[ -f $finish ]]; then echo "After the owner approves, finish with: bash $finish install $*" >&2; fi
+    exit 75
+  fi
   until_time=$((SECONDS+600))
   while [[ $status == 401 && $SECONDS -lt $until_time ]]; do
     sleep 4
@@ -171,6 +177,7 @@ if [[ $status != 200 ]]; then
   esac
   exit 1
 fi
+rm -f "$config/finish-pairing"
 read -r name project_id _ <<< "$(cat "$stage/identity")"
 [[ $name =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$ && -n $project_id ]] || { echo "Invalid identity response. Check the hub URL and cloud allowlist for $host." >&2; exit 1; }
 if [[ $kind == session && $name != "session-${digest:0:12}" ]]; then
