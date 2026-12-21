@@ -20,41 +20,40 @@ workspace. Only aggregates go into the private file.
   descriptions or external references. Revert messages can also use local
   #numbers. Links indicate follow-up, not necessarily causation. Unlinked bugs
   and unmarked rollbacks are invisible.
-- Intervention proxies have different units. `direct_user_merges` counts
-  user-account merges without GitHub auto-merge metadata across all PRs.
-  `shell_closes` counts distinct hub beads last closed that week by a shell
-  caller. Agents share user accounts and scripts can run in shells. Neither
-  proves human involvement. Bare legacy or service actors are unclassified.
+- Merge evidence keeps `merged` and `no_human_review`, so the follow-up counts
+  above have a denominator. Direct user merges, shell closes, unclassified
+  closes and unknown reviews are gone: agents share user accounts, so none
+  proved human involvement.
 
-## Flow
+## Signals: did failing systems go green and stay green
 
-From the hub workspace, run
-`python3 ~/services/beads-hub/current/ops/weekly.py --flow` for a read-only JSON
-report. No GitHub query or dispatch runs. Under `labels`, each available window
-(`week` or `before`) has a completion count (`done`) and median hours for
-waiting, work and total time. Records missing a start time contribute only to
-the count and total. Even one completion appears.
+Each row's `signals` key comes from GitHub Actions runs of the workflows in
+`ops.json` `workflows` (repo `workflow_repo`), never from bead state, so closing
+or relabelling a bead cannot move it. Only runs on `main` count: `schedule` and
+`push`, plus `workflow_dispatch` runs of a `workflow_modes` workflow whose title
+is in its `titles` (those workflows run only by dispatch). Other manual reruns
+are ignored. A success whose title ends with `held_suffix` is a budget hold:
+neither red nor green. Runs come from `gh run list` per workflow, newest 1000
+created in the last five weeks, so a busier workflow loses its oldest runs.
 
-For scheduled measurement without Flow tasks, set `"flow_mode": "measure"` in
-`ops.json`. Each run replaces `~/.local/state/beads-hub/flow.json` with the
-latest snapshot. Existing tasks and the weekly GitHub evidence job are
-unaffected. Omitting the setting or choosing `"dispatch"` retains the existing
-behaviour below.
+- `workflows.<name>.red_hours`: hours red inside the week. `episodes`: those
+  that began that week, each `first_red`, `next_green` (null while red),
+  `red_runs` and `bead` (a bead with external ref `github:<repo>:<name>:...`
+  existed within an hour of first red and was not closed before it).
+- `episodes`, `detected`: all workflows summed. `detected / episodes` is
+  detection coverage.
+- `closed`, `held`: beads with such a ref closed that week, and how many of
+  those saw the workflow green and not red again within seven days of close (a
+  close while still red is a recurrence). `held / closed` is the fix-hold rate.
+- `unwatched`: active workflows in the repo that `workflows` does not name.
+- Not done: worker yield (publish, verified, blocked). The dispatch outcomes are
+  not stored anywhere this job reads; it needs dispatch to write them first.
 
-### Automatic investigations
-
-The same run measures how long work takes for any process kept as beads. For
-each label (repo labels excluded; gates as one group) it takes the median hours
-from created to claimed (wait) and from created to closed (total), this week
-against the four weeks before. When either doubles and grows by at least an
-hour, with ten or more closed beads in each window, it files a P2 `dispatch`
-task with `--external-ref flow:<label>:<wait|total>` for an agent to find the
-cause. An open task for the same slowdown is not repeated. Each run also names
-the steady bottleneck: the label with ten or more closed beads whose median wait
-to be claimed is at least an hour and at least twice its median work, weighted
-by volume. It files one `flow:bottleneck:<label>` task, and no other while that
-one is open. Nothing is sent to the owner. Thresholds are the constants above
-`flow()` in `ops/weekly.py`.
+`python3 ~/services/beads-hub/current/ops/weekly.py --signals` prints the
+workflows red now (since, runs, hours) and the unwatched ones, writing nothing.
+The daily run files one P2 `dispatch` task (`signal:red:<repo>:<workflow>`) for
+a workflow red 48 hours or more when no open bead has its `github:` ref or this
+one.
 
 ## Owner attention, for agents
 
