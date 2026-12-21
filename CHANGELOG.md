@@ -13,6 +13,10 @@ what counts as the public interface.
 
 ### Added
 
+- Pairing with `--no-wait` keeps the installer and prints one short command that
+  finishes after approval (hub-el856).
+- The approval page has **Approve view only**: it grants the ticked view tools
+  and no change tool (hub-t3iqf).
 - Dispatch `host_worker`: a red CI job on main can run its worker on the
   dispatch Mac, where it can build, run simulators and read the failing run;
   every other bead keeps the sandbox (hub-jjg27).

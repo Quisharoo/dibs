@@ -381,8 +381,10 @@ esac
   );
   assert.match(agent.stdout, /connected=true/);
   assert.ok(existsSync(join(agentHome, '.local/bin/bdh')));
-  const pending = spawnSync('bash', ['-s', '--', 'install', '--no-wait'], {
-    input: script,
+  // Run as the join guide runs it, the installer keeps itself and names the
+  // one command that finishes pairing once the owner approves.
+  const finish = join(directory, '.config/beads-hub/finish-pairing');
+  const pending = spawnSync('bash', ['-c', script, 'install', '--no-wait'], {
     encoding: 'utf8',
     env
   });
@@ -391,11 +393,19 @@ esac
     pending.stdout,
     /^status=pending machine=workstation approval_url=\S+ match_code=[a-f0-9]{12}\n$/
   );
+  assert.ok(
+    pending.stderr.includes(
+      `After the owner approves, finish with: bash ${finish} install --no-wait\n`
+    ),
+    pending.stderr
+  );
   for (let i = 0; i < 2; i++) {
-    const run = spawnSync('bash', ['-c', script], {
-      encoding: 'utf8',
-      env
-    });
+    const run = spawnSync(
+      'bash',
+      i ? ['-c', script] : [finish, 'install', '--no-wait'],
+      { encoding: 'utf8', env }
+    );
+    assert.ok(!existsSync(finish), 'pairing finished, so the copy is gone');
     assert.equal(run.status, 0, run.stderr);
     assert.match(
       run.stdout,

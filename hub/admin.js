@@ -29,7 +29,7 @@ export function agentInvite(host, privateCa = false) {
       : []),
     `1. Open ${link} and run its first install block. You need no key or token from me.`,
     '2. It stops with a `status=pending` line. Send me that line, then wait while I match the code and approve.',
-    `3. Run the same block again, then run \`dibs ready --limit 1\` and tell me the task it lists.`,
+    '3. Run the finish command it printed (or the same block again), then run `dibs ready --limit 1` and tell me the task it lists.',
     `If a download is blocked, ask me to allow ${host}, github.com and release-assets.githubusercontent.com in your network settings.`
   ].join('\n');
 }

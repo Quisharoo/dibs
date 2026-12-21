@@ -74,7 +74,8 @@ function cliRows(tools, checked) {
 /**
  * The page the owner approves a request on. Field names and values are the
  * ones the POST reads: `<space>=<tool>` checkboxes, and a separate deny form
- * that posts `id` and `action=deny` to /admin.
+ * that posts `id` and `action=deny` to /admin. `access=view` (the second
+ * button) approves the ticked view tools and no change tool.
  *
  * The source network gets its own line, with how many other requests from it
  * wait, so a burst of look-alike names from one place stands out.
@@ -115,10 +116,12 @@ export function approvePage({
           return `${Object.keys(choices).length > 1 ? `<h2>${html(field)}</h2>` : ''}<div class="rows">${view.length ? row('Can view', false, field, view, checked) : ''}${change.length ? row('Can change', true, field, change, checked) : ''}</div>`;
         })
         .join('');
+  const all = Object.values(choices).flat();
+  const viewOnly = all.some(read) && !all.every(read);
   const caption = oauth
     ? 'It must match the code shown in the app.'
     : `It must match the code shown on ${html(actor)}.`;
-  const body = `<a class="back" href="/admin">← Requests</a><p class="over">${oauth ? 'An app wants access to' : (WHO[kind] ?? 'A client') + ' wants to connect'}</p><h1>${name}</h1><p class="meta">${kindLabel(kind)} · from ${html(source)} · ${when(created)}</p>${matchCode(digest.slice(0, 12), caption)}<p class="warn">Sent from <strong>${html(source)}</strong>${others > 0 ? `, with <strong>${count(others, 'other request')}</strong> from that network waiting` : ''}. Approve only if you started this request.</p>${notice ? '<p>' + html(notice) + '</p>' : ''}${kind === 'session' ? '<p class="note">Access expires 24 hours after approval. You can revoke it sooner under Saved access.</p>' : ''}<form method="post">${sections}<p class="note">Write tools change data. Nothing here can delete or sweep.</p><div class="actions"><button class="go block">Approve</button><button class="textbtn" form="deny" name="action" value="deny">Deny request</button></div></form><form id="deny" method="post" action="/admin"><input type="hidden" name="id" value="${html(id)}"></form><ul class="facts">${oauth ? '' : `<li>${html(actor)} made its own key. Approving shares no secret.</li>`}<li>You can revoke access later under Saved access.</li></ul>`;
+  const body = `<a class="back" href="/admin">← Requests</a><p class="over">${oauth ? 'An app wants access to' : (WHO[kind] ?? 'A client') + ' wants to connect'}</p><h1>${name}</h1><p class="meta">${kindLabel(kind)} · from ${html(source)} · ${when(created)}</p>${matchCode(digest.slice(0, 12), caption)}<p class="warn">Sent from <strong>${html(source)}</strong>${others > 0 ? `, with <strong>${count(others, 'other request')}</strong> from that network waiting` : ''}. Approve only if you started this request.</p>${notice ? '<p>' + html(notice) + '</p>' : ''}${kind === 'session' ? '<p class="note">Access expires 24 hours after approval. You can revoke it sooner under Saved access.</p>' : ''}<form method="post">${sections}<p class="note">Write tools change data. Nothing here can delete or sweep.</p><div class="actions"><button class="go block">Approve</button>${viewOnly ? '<button class="btn block" name="access" value="view">Approve view only</button>' : ''}<button class="textbtn" form="deny" name="action" value="deny">Deny request</button></div></form><form id="deny" method="post" action="/admin"><input type="hidden" name="id" value="${html(id)}"></form><ul class="facts">${oauth ? '' : `<li>${html(actor)} made its own key. Approving shares no secret.</li>`}<li>You can revoke access later under Saved access.</li></ul>`;
   return layout({
     title: oauth ? `Connect an app to ${space}` : `Connect ${actor}`,
     body,
@@ -148,7 +151,7 @@ export function approvedPage({ entry, grants, read, nav }) {
   return layout({
     title: `Approved ${actor}`,
     nav: { ...nav, current: 'admin' },
-    body: `<div class="done" role="status"><span class="check" aria-hidden="true"></span><div><h1>${html(actor)} is approved</h1><p class="meta">${kindLabel(kind)} · ${summary}</p></div></div><section class="card"><h2>What happens next</h2><ol><li>If the installer is still waiting, it finishes by itself within a few seconds.</li><li>If it already stopped (for example with <code class="nowrap">--no-wait</code>), run the install again on ${html(actor)}.</li></ol></section><div class="actions"><a class="btn go block" href="/admin">Back to requests</a></div>`
+    body: `<div class="done" role="status"><span class="check" aria-hidden="true"></span><div><h1>${html(actor)} is approved</h1><p class="meta">${kindLabel(kind)} · ${summary}</p></div></div><section class="card"><h2>What happens next</h2><ol><li>If the installer is still waiting, it finishes by itself within a few seconds.</li><li>If it already stopped (for example with <code class="nowrap">--no-wait</code>), run the finish command it printed on ${html(actor)}, or the install again.</li></ol></section><div class="actions"><a class="btn go block" href="/admin">Back to requests</a></div>`
   });
 }
 

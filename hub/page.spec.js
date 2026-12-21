@@ -165,6 +165,10 @@ test('the approve page keeps the fields the approval reads, and deny posts to /a
   assert.match(form, /<button class="go block">Approve<\/button>/);
   assert.match(
     form,
+    /<button class="btn block" name="access" value="view">Approve view only<\/button>/
+  );
+  assert.match(
+    form,
     /<button class="textbtn" form="deny" name="action" value="deny">Deny request<\/button>/
   );
   assert.ok(
@@ -248,7 +252,10 @@ test('the approval confirmation is a page with next steps and a way back', async
   );
   assert.match(page, /What happens next/);
   assert.match(page, /still waiting, it finishes by itself/);
-  assert.match(page, /--no-wait<\/code>\), run the install again on laptop-01/);
+  assert.match(
+    page,
+    /--no-wait<\/code>\), run the finish command it printed on laptop-01, or the install again/
+  );
   assert.match(
     page,
     /<a class="btn go block" href="\/admin">Back to requests<\/a>/
@@ -288,6 +295,16 @@ test('the approval confirmation is a page with next steps and a way back', async
   assert.match(done.body, /<h1>laptop-01 is approved<\/h1>/);
   assert.match(done.body, /2 tools: 1 view, 1 change/);
   assert.equal(csp(done), CSP.plain);
+
+  // The view-only button drops every change tool, ticked or not.
+  const second = await ownerKeyHub(t);
+  const viewOnly = await call(second.owner, second.path, {
+    method: 'POST',
+    headers: { ...second.session, Origin: origin },
+    body: 'work=context&work=issues.update&access=view'
+  });
+  assert.equal(viewOnly.status, 200, viewOnly.body);
+  assert.match(viewOnly.body, /1 tool: 1 view, 0 change/);
 });
 
 test('Tailscale owner pages carry no passkey link or script', async (t) => {
