@@ -700,8 +700,17 @@ RESOLVE_THREAD = """mutation($id: ID!) { resolveReviewThread(input: {threadId: $
 CLEAN_RECEIPT = re.compile(r"codex-review-receipt:v1.*?Didn't find any major issues.*?\*\*Reviewed commit:\*\* `([0-9a-f]{7,40})`", re.S)
 
 
-def net_patch(repo, base, head):
-    """Return the resolved head and patch ID of the PR's whole diff."""
+def patch_id(repo, path, mode):
+    diff = command("gh", "api", "-H", "Accept: application/vnd.github.diff",
+                   f"repos/{repo}/{path}", parse=False)
+    result = subprocess.run(["git", "patch-id", mode], input=diff, text=True,
+                            capture_output=True, check=True, timeout=55, cwd="/")
+    identity, _ = result.stdout.split()
+    return identity
+
+
+def review_patch(repo, base, head):
+    """Return the resolved head, net patch and ordered PR commits."""
     try:
         comparison = command("gh", "api", f"repos/{repo}/compare/{base}...{head}")
         commits = comparison["commits"]
@@ -713,15 +722,34 @@ def net_patch(repo, base, head):
         # A branch update merges the base into the PR. Compare only what
         # each head adds since its own merge base, independent of history.
         ancestor = comparison["merge_base_commit"]["sha"]
-        diff = command("gh", "api", "-H", "Accept: application/vnd.github.diff",
-                       f"repos/{repo}/compare/{ancestor}...{tip}", parse=False)
-        # --verbatim keeps whitespace: in a string or Python indentation it is behaviour.
-        result = subprocess.run(["git", "patch-id", "--verbatim"], input=diff, text=True,
-                                capture_output=True, check=True, timeout=55, cwd="/")
-        fields = result.stdout.split()
-        return (tip, fields[0]) if len(fields) == 2 else None
+        # Keep whitespace significant in the final diff, including indentation.
+        net = patch_id(repo, f"compare/{ancestor}...{tip}", "--verbatim")
+        series = []
+        shas = {commit["sha"] for commit in commits}
+        for commit in commits:
+            parents = commit["parents"]
+            if len(parents) == 1:
+                series.append(commit["sha"])
+            elif len(parents) != 2 or parents[0]["sha"] not in shas or parents[1]["sha"] in shas:
+                # Only a merge of base into the PR can be omitted from the series.
+                return None
+        return (tip, net, series) if series else None
     except (RuntimeError, OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError):
         return None
+
+
+def same_patches(repo, before, after):
+    _, old_net, old = before
+    _, new_net, new = after
+    if old_net != new_net or len(old) != len(new):
+        return False
+    if len(old) == 1 and old[0] == before[0] and new[0] == after[0]:
+        return True  # The net diffs already cover both single commits.
+    try:
+        return all(a == b or patch_id(repo, f"commits/{a}", "--stable") ==
+                   patch_id(repo, f"commits/{b}", "--stable") for a, b in zip(old, new))
+    except (RuntimeError, OSError, subprocess.SubprocessError, ValueError):
+        return False
 
 
 def review_blockers(repo, number, head, base="main", apply=False):
@@ -756,9 +784,9 @@ def review_blockers(repo, number, head, base="main", apply=False):
     if reviewed == head:
         return thread_blockers(repo, number), None
     if receipt:
-        before = net_patch(repo, base, reviewed if same_review else receipt)
-        after = net_patch(repo, base, head) if before else None
-        if after and before[1] == after[1]:
+        before = review_patch(repo, base, reviewed if same_review else receipt)
+        after = review_patch(repo, base, head) if before else None
+        if after and same_patches(repo, before, after):
             # Never resolve findings based on a review of a different SHA.
             return thread_blockers(repo, number), before[0]
     return [STALE_REVIEW], None
