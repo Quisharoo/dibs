@@ -1199,6 +1199,30 @@ Better Stack incident, and the next clean run resolves it. A missed ping is the
 signal, so the run doesn't fail when Better Stack is unreachable. Read the cause
 with `journalctl --user -u beads-hub-ops-sync`.
 
+## Infrastructure failures
+
+Code answers infrastructure failures before any worker is dispatched.
+
+- **Rerun once.** When a watched workflow fails on its first attempt and every
+  failed job never ran a test step (`startup_failure`, no step executed, or a
+  `select…runner` preflight job), an applied ops-sync run does
+  `gh run rerun <id> --failed` and appends the run to
+  `~/.local/state/beads-hub/infra-reruns.jsonl` (override with `OPS_RERUN_LOG`);
+  `wc -l` on it is the count. GitHub raises the attempt on a rerun, so a run is
+  never rerun twice. No bead opens for that run; a second failure opens one as
+  usual. Only ops-sync reruns, never a dispatched worker.
+- **Runner watchdog.** `ops/runner_watchdog.py` lists the repo's runners and
+  restarts a runner's launchd job (`launchctl kickstart -k`) once it has been
+  offline 15 minutes, then waits another 15. It is configured by
+  `~/.config/beads-hub/runner-watchdog.json`:
+  `{"repo": "owner/name", "runners": {"<runner name>": "<launchd label>"}}`.
+  Install on the runner Mac with `ops/install-launchd.sh runner-watchdog`, then
+  run the `launchctl bootstrap` line it prints. It needs `gh` signed in with
+  permission to list the repo's runners and a `runner-watchdog` entry in
+  `launchd-heartbeats.json` (the launcher pings it after each clean run).
+- **Disk cache clearing** is not scripted: which caches are safe to delete is
+  per host and the tracked beads give no common list.
+
 ## Host and backup incidents
 
 Enable the optional `host_health` section of `~/.config/beads-hub/ops.json`
