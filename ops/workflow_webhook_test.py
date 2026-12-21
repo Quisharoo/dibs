@@ -128,7 +128,7 @@ class Delivery(unittest.TestCase):
                 run = dict(databaseId=number, headSha=str(number), url=url, attempt=1,
                            conclusion=result, updatedAt=sync.CUTOFF + "T12:00:00Z")
                 hub.reply("gh", "run", "list", value=[run])
-                job = dict(id=number, name="Check", conclusion=result, steps=[], html_url=url + "/job")
+                job = dict(id=number, name="Check", conclusion=result, steps=[dict(name="Test", conclusion=result)], html_url=url + "/job")
                 hub.reply("gh", "api", f"repos/{REPO}/actions/runs/{number}/jobs?per_page=100&filter=latest",
                           value=[dict(jobs=[job])])
                 hub.reply("gh", "api", f"repos/{REPO}/actions/jobs/{number}/logs", value="")
