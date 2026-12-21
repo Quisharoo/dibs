@@ -6,7 +6,7 @@ import fcntl
 import json
 import re
 
-from sync import CONFIG, FAILURES, HOME, command, load_config, workflow_file
+from sync import CONFIG, FAILURES, HOME, command, hub_repository, load_config, workflow_file
 
 WEEK = timedelta(days=7)
 STATE = HOME / ".local/state/beads-hub"
@@ -215,6 +215,10 @@ def current(now):
                 red={w: r for w, eps in found.items() if (r := red_now(eps, now))})
 
 
+def alarm_labels():
+    return "ops,dispatch,repo:" + hub_repository(load_config(CONFIG)).rsplit("/", 1)[-1]
+
+
 def file_red(now, apply=True):
     """At most one task per workflow red for RED_ALARM hours with no open bead."""
     repo = load_config(CONFIG)["workflow_repo"]
@@ -229,7 +233,7 @@ def file_red(now, apply=True):
             print(title)
             continue
         command("bdh", "create", title, "--type", "task", "--priority", "2",
-                "--external-ref", ref, "--labels", "ops,dispatch,repo:beads-hub",
+                "--external-ref", ref, "--labels", alarm_labels(),
                 "-d", f"{workflow} in {repo} has failed on every scheduled or main run since "
                       f"{red['since']} and no open bead tracks it (ops/weekly.py signals).",
                 "--acceptance", "The workflow has a green scheduled or main run, and the cause is "
@@ -289,7 +293,7 @@ def file_attention(now, apply=True):
         print(title)
         return
     command("bdh", "create", title, "--type", "task", "--priority", "2",
-            "--external-ref", "attention:owner", "--labels", "ops,dispatch,repo:beads-hub",
+            "--external-ref", "attention:owner", "--labels", alarm_labels(),
             "-d", f"This week the owner averaged {week['hours']:.1f} active hours and {week['prompts']:.0f} "
                   f"typed prompts a day, plus {week['hub']:.1f} owner-page or gate writes, against "
                   f"{before['hours']:.1f}h, {before['prompts']:.0f} and {before['hub']:.1f} in the four weeks "
