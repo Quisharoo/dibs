@@ -382,7 +382,7 @@ def as_worker_user(args, env):
 # Optional dispatch.json "container" (hub-uzp4x): the whole worker runs in a
 # Docker container instead of Codex's Seatbelt over a host worktree. The
 # container has no host credentials and no route out but a proxy that tunnels
-# to the model API hosts only. Seatbelt stays the default until it is proven.
+# to the model API hosts only. Omitting container keeps the host fallback.
 #   image       built from ops/sandbox/ (Dockerfile, allowlist proxy)
 #   codex_home  folder holding a DEDICATED worker auth.json, never ~/.codex
 #   hosts       model API hostnames the proxy may tunnel to (port 443)
@@ -1394,7 +1394,12 @@ def positive(value, name, kind):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser = argparse.ArgumentParser(
+        description=__doc__, allow_abbrev=False,
+        epilog="If dispatch.json sets container, omit worker and worker_user. "
+               "Only the non-container fallback uses ops/install-dispatch-user.sh "
+               "to set up a separate account for worker_user.",
+    )
     parser.add_argument("--dry-run", metavar="BEAD", help="run one worker without claiming or publishing")
     bead = parser.parse_args(argv).dry_run
     if bead is not None and not re.fullmatch("[A-Za-z0-9][A-Za-z0-9._-]*", bead):
