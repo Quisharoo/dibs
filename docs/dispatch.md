@@ -149,8 +149,9 @@ One run starts at most 12 beads. Optional `dispatch.json` settings:
   returns it to draft and confirms the same head is still open as a draft.
   Review the new diff, then mark the draft ready or close it.
 
-- Only explicit merge-only reports use metadata.pr. Ops-sync checks all linked
-  PRs and skips assigned work and blocks outside dispatch.
+- Dispatch records published PRs in metadata.pr. Ops-sync closes the task when
+  the PR merges with required checks green. CI incidents still wait for the
+  matching job to pass on main.
 - For work outside supervisor waits, ops-sync reads standalone `Bead: hub-…`
   lines on same-repository PRs merged to main in the last seven days. It can
   close an open or in-progress task even while the holder is heartbeating.
@@ -159,13 +160,13 @@ One run starts at most 12 beads. Optional `dispatch.json` settings:
   recorded only in notes, goes into the worker's brief: the worker verifies it
   on main and changes code only for what is still missing.
 - Dispatch sets status to `blocked`, adds `parked` and clears the claim when
-  recording pr, verify_pr, dispatch_run, awaiting_source or recovery metadata.
+  recording pr, dispatch_run, awaiting_source or recovery metadata.
   ops-sync migrates existing open waits and restores `open` when the last wait
   clears. Blocks without the `parked` label belong to other workflows.
-- verify_pr and dispatch_run suppress dispatch until ops-sync sees the PR settle
+- pr and dispatch_run suppress dispatch until ops-sync sees the PR settle
   or the run complete. A closed unmerged PR goes back for repair.
-- Attempts survive restarts. Gates, green runs and merged verification PRs reset
-  the retry count but leave dispatch_cycles intact. Two unsuccessful attempts,
+- Attempts survive restarts. Gates and green runs reset the retry
+  count but leave dispatch_cycles intact. Two unsuccessful attempts,
   six total cycles without completion produce one inbox gate on the bead itself,
   with the reason; there is no recovery task. Closing the gate resets attempts
   (and cycles, if the cap was reached). Inspect the preserved changes and logs

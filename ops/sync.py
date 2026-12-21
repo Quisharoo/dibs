@@ -26,7 +26,7 @@ import tempfile
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-from dispatch import PARK, PARKED, UNPARK, repository, waiting
+from dispatch import PARK, PARKED, UNPARK, repository, waiting as dispatch_waiting
 
 HOME = Path.home()
 SENTRY = "https://sentry.io/api/0"
@@ -1309,6 +1309,11 @@ def source_index(rows):
     return existing, conflicts
 
 
+def waiting(meta, *, exclude=None):
+    # Keep legacy PR waits parked until resume_wait closes or repairs them.
+    return bool(meta.get("verify_pr")) or dispatch_waiting(meta, exclude=exclude)
+
+
 def managed(row):
     """Accept legacy open waits and dispatch-owned blocks only."""
     return (row.get("status") == "open" or
@@ -1337,7 +1342,7 @@ def park_label(row, apply):
 
 
 def resume_wait(row, repos, apply):
-    """Close merge-only waits or wake dispatch for verification and repair."""
+    """Close merged PR waits or wake dispatch for repair and completed runs."""
     if not managed(row) or row.get("assignee") not in (None, "") or row.get("issue_type") == "gate":
         return
     ident = row.get("id")
@@ -1386,7 +1391,18 @@ def resume_wait(row, repos, apply):
             state = pr["state"]
             if len(numbers) > 1 and state != "MERGED":
                 return  # A single repair cannot replace the other linked PRs.
-        if state == "MERGED" and key == "pr":
+        if state == "MERGED":
+            # Retire legacy verify_pr waits on merge, independent of later rule changes.
+            if key == "pr" and len(numbers) == 1 and meta.get("dispatch_owner") == "supervisor":
+                if not required_checks_pass(pr, required_checks(repo)):
+                    return
+            if "github-actions" in (row.get("labels") or []) and (row.get("external_ref") or "").startswith("github:"):
+                # Only the matching job on main can clear a CI incident.
+                if apply:
+                    command("bdh", "update", ident, "--if-revision", str(row["revision"]),
+                            "--unset-metadata", key, "--unset-metadata", "dispatch_owner",
+                            "--set-metadata", "awaiting_source=true", *PARK, parse=False)
+                return
             reason = f"Linked PRs merged: {number} ({repo})"
             print(f"close {ident}: {reason}")
             if apply:
@@ -1399,9 +1415,6 @@ def resume_wait(row, repos, apply):
                 return
             state = "blocked: " + safe("; ".join(reasons))
             progress = ["--set-metadata", "repair_pr="+number]
-        elif state == "MERGED" and key == "verify_pr":
-            if str(meta.get("last_merge")) != number:
-                progress = ["--set-metadata", "dispatch_attempts=0", "--set-metadata", "last_merge="+number]
         elif state != "CLOSED":
             return
         evidence = f"https://github.com/{repo}/pull/{number} {state}. Verify acceptance or repair."

@@ -328,8 +328,7 @@ Every install adds `beads-task-hook`, and `dibs` handles merge-only acceptance:
 - For merge-only acceptance, link with
   `dibs update <id> --set-metadata pr=123 --set-metadata repo=owner/project`.
   The hub checks every linked PR (comma-separated numbers) in an allowed
-  repository. Omitted repos use the workflow repository. Use `verify_pr` instead
-  if a follow-up check must run after merge.
+  repository. Omitted repos use the workflow repository.
 
 ## Bot handoffs
 
