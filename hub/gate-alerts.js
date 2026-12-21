@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { configuredChannels, missingChannelsMessage } from './channels.js';
-import { openHumanGates } from './gates.js';
+import { openHumanGates, withGateLock } from './gates.js';
 import { resolveWithCore, syncInbox } from './inbox.js';
 import { people } from './people.js';
 
@@ -36,21 +36,35 @@ export async function gateAlerts({
     console.error(await missingChannelsMessage(directory));
     return 0;
   }
+  const open = await openHumanGates(directory, core, send);
   const [opened, answered] = await syncInbox({
     team: people(directory),
     channels,
-    open: await openHumanGates(directory, core, send),
+    open,
     stateFile: inboxFile,
-    resolve:
-      resolve ??
-      ((id, reason, receipt, outcome) =>
-        resolveWithCore(
-          { directory, core, send },
-          id,
-          reason,
-          receipt,
-          outcome
-        ))
+    resolve: async (id, reason, receipt, outcome) => {
+      const applied = await withGateLock(directory, async () => {
+        const [fresh] = await openHumanGates(directory, core, send, id);
+        if (
+          !fresh ||
+          fresh.unavailable ||
+          fresh.description !== open.find((g) => g.id === id)?.description
+        )
+          return false;
+        if (resolve) await resolve(id, reason, receipt, outcome);
+        else
+          await resolveWithCore(
+            { directory, core, send },
+            id,
+            reason,
+            receipt,
+            outcome
+          );
+        return true;
+      });
+      if (!applied)
+        throw new Error('Gate changed or busy. Refresh on next sync.');
+    }
   });
   if (answered) console.info('answered human_gates=%d', answered);
   return opened;

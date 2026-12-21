@@ -97,11 +97,8 @@ const isExternal = (row) => row.metadata?.inbox_follow_up === 'external';
 /**
  * @param {GateTransport} core
  * @param {string} id
- * @param {string} reason
- * @param {string} [receipt] - Link and time of the observed inbox closure.
- * @param {Outcome} [outcome] - The answer settles the waiting work.
  */
-export async function resolveGate(core, id, reason, receipt, outcome) {
+export async function gateTargets(core, id) {
   // The waiting work may have lost its session: hand it to ops-dispatch with the answer.
   const ids = await core.blocked(id);
   // Dependency edges omit task metadata. Require the complete routing decision
@@ -113,9 +110,23 @@ export async function resolveGate(core, id, reason, receipt, outcome) {
       throw new Error('Missing inbox follow-up task. Retry before resolving.');
     for (const row of rows) if (row.external) external.add(row.id);
   }
+  return { ids, external };
+}
+
+/**
+ * @param {GateTransport} core
+ * @param {string} id
+ * @param {string} reason
+ * @param {string} [receipt] - Link and time of the observed inbox closure.
+ * @param {Outcome} [outcome] - The answer settles the waiting work.
+ */
+export async function resolveGate(core, id, reason, receipt, outcome) {
+  const { ids, external } = await gateTargets(core, id);
   // An external owner re-reads the issue at action time. A later comment
   // can change the decision, so never cache an approval for it.
-  const reference = receipt ?? 'See the linked decision inbox issue.';
+  if (external.size && !receipt)
+    throw new Error('External follow-up requires a channel receipt.');
+  const reference = receipt ?? reason;
   for (const bead of ids) {
     const managed = external.has(bead);
     if (outcome && !managed) {
@@ -204,7 +215,13 @@ export function resolveWithBdh(
   receipt,
   outcome
 ) {
-  return resolveGate(bdhTransport(run), id, reason, receipt, outcome);
+  return resolveGate(
+    bdhTransport(run),
+    id,
+    reason,
+    receipt ?? 'See the linked decision inbox issue.',
+    outcome
+  );
 }
 
 /**
@@ -383,7 +400,7 @@ const state = z.record(
  * @param {DecisionChannel['approvers']} approvers
  * @returns {{answer:string, who?:string, outcome?:Outcome}}
  */
-function answerOf(ask, reading, id, approvers) {
+export function answerOf(ask, reading, id, approvers) {
   const latest = (reading.replies ?? [])
     .filter((r) => approvers.allows(r.sender))
     .at(-1);
@@ -434,7 +451,7 @@ function answerOf(ask, reading, id, approvers) {
  * @param {object} options
  * @param {import('./people.js').People} [options.team]
  * @param {DecisionChannel[]} options.channels - The first posts new gates.
- * @param {{id:string,description?:string}[]} options.open - Open human gates.
+ * @param {{id:string,description?:string,channelOnly?:boolean}[]} options.open - Open human gates.
  * @param {string} options.stateFile - Gate id to {channel, ref}.
  * @param {(id:string, reason:string, receipt:string, outcome?:Outcome)=>Promise<void>} [options.resolve]
  */
@@ -515,7 +532,8 @@ export async function syncInbox({
   };
   for (const gate of open) {
     const { id } = gate;
-    if (posted[id]?.ref != null) continue;
+    // Page gates can still have outstanding cards from before the switch.
+    if (gate.channelOnly === false || posted[id]?.ref != null) continue;
     const { ask, legacy, question } =
       /** @type {NonNullable<ReturnType<typeof questions.get>>} */ (
         questions.get(id)

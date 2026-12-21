@@ -109,7 +109,7 @@ test('each channel gets its own state directory and must keep its name', async (
   );
 });
 
-test('a channel named in channels.json carries decisions with no GitHub set up', async (t) => {
+test('page gates stay silent and previously posted cards still resolve', async (t) => {
   const directory = await dir(t);
   await writeFile(join(directory, 'gateway-token'), 'token\n');
   await writeFile(
@@ -127,20 +127,28 @@ test('a channel named in channels.json carries decisions with no GitHub set up',
       resolve: async (id) => {
         resolved.push(id);
       },
-      send: async () =>
-        Response.json({
-          has_more: false,
-          items: [
-            {
-              id: 'hub-g1',
-              status: 'open',
-              await_type: 'human',
-              description: 'Reason: approval: ship it. Recommend: yes'
-            }
-          ]
-        })
+      send: async (url) =>
+        String(url).endsWith('?include_dependents=true')
+          ? Response.json({ dependents: [] })
+          : Response.json({
+              has_more: false,
+              items: [
+                {
+                  id: 'hub-g1',
+                  status: 'open',
+                  await_type: 'human',
+                  description: 'Reason: approval: ship it. Recommend: yes'
+                }
+              ]
+            })
     });
-  assert.equal(await run(), 1, 'posted to the chat channel');
+  assert.equal(await run(), 0);
+  assert.equal(posts.length, 0);
+  posts.push({ ref: '1', closed: false });
+  await writeFile(
+    join(directory, 'inbox.json'),
+    JSON.stringify({ 'hub-g1': { channel: 'chat', ref: '1' } })
+  );
   posts[0].closed = true;
   await run();
   assert.deepEqual(resolved, ['hub-g1']);

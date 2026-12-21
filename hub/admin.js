@@ -4,6 +4,9 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
+import { withGateLock } from './gates.js';
+import { parseGate } from './human-gate.js';
+import { answerOf, askOf, resolveWithCore } from './inbox.js';
 import { count, html, layout, when } from './page.js';
 import { ACTOR } from './tools.js';
 
@@ -68,13 +71,57 @@ const registry = z.record(
     grants: z.record(z.string(), z.array(z.string())).optional()
   })
 );
+/** @typedef {{id:string,description?:string,channelOnly?:boolean,unavailable?:boolean}} OpenGate */
+
+/** @param {OpenGate} gate */
+function gateVersion(gate) {
+  return createHash('sha256')
+    .update(JSON.stringify([gate.id, gate.description]))
+    .digest('hex');
+}
+
+/** @param {OpenGate} gate */
+function gateRow(gate) {
+  const ask = parseGate(gate.description).data;
+  const title =
+    ask?.kind === 'decision'
+      ? ask.question
+      : (ask?.what ?? askOf(gate.description));
+  const fields = `<input type="hidden" name="action" value="answer"><input type="hidden" name="id" value="${html(gate.id)}"><input type="hidden" name="version" value="${gateVersion(gate)}">`;
+  const context =
+    ask?.kind === 'decision'
+      ? [ask.why, ...(Array.isArray(ask.you_do) ? ask.you_do : [ask.you_do])]
+      : ask
+        ? [ask.when_where, ...ask.steps, 'Done when ' + ask.done_when]
+        : [];
+  const more = ask
+    ? `<details><summary>${ask.kind === 'decision' ? 'Why and steps' : 'Steps and completion check'}</summary>${[...context, ...(ask.details ?? [])].map((line) => `<p>${html(line)}</p>`).join('')}</details>`
+    : '';
+  const choices =
+    ask?.kind === 'decision'
+      ? ask.options
+          .map(
+            (o, i) =>
+              `<button class="${o.recommended ? 'go ' : ''}block" name="pick" value="${i}">${html(o.label)}${o.recommended ? ' · Recommended' : ''}</button><p class="meta">${html(o.outcome)}</p>`
+          )
+          .join('')
+      : `<button class="go block" name="pick" value="accept">${ask ? 'Mark done' : 'Accept recommendation'}</button>`;
+  const actions = gate.unavailable
+    ? '<p class="meta">Could not read the waiting work. Refresh to retry.</p>'
+    : gate.channelOnly
+      ? '<p class="meta">Answer through your configured decision channel.</p>'
+      : `<form method="post" class="actions">${fields}${choices}</form><form method="post">${fields}<label class="field">Your answer<textarea rows="2" class="block" name="comment" required maxlength="2000"></textarea></label><button class="block" name="pick" value="comment">${ask?.kind === 'task' ? 'Mark done with comment' : 'Answer with comment'}</button></form>`;
+  return `<li id="${html(gate.id)}"><div class="grow"><p class="title">${html(title)}</p>${more}${actions}</div></li>`;
+}
+
 /**
  * @param {string} directory
+ * @param {typeof resolveWithCore} [resolve]
  * @param {()=>Promise<string[]>} [inbox]
  * @param {Record<string,string[]>} spaces
  * @param {()=>{id:string,actor:string,kind:string,code:string}[]} pending
  * @param {(id:string)=>boolean} deny
- * @param {()=>Promise<{id:string,description?:string}[]>} gates - Open human gates.
+ * @param {(only?:string)=>Promise<OpenGate[]>} gates - Open human gates.
  * @param {()=>Promise<{actor:string,seen?:string}[]>} [behind] - Machines on another client.
  * @param {()=>Promise<import('./claims.js').Claim[]>} [claimed] - Held claims, stalest first.
  * @param {(choice:{id:string,holder:string,updated:string,reason?:string})=>Promise<'released'|'moved'|'missing'>} [release]
@@ -89,7 +136,8 @@ export function administration(
   behind = async () => [],
   claimed = async () => [],
   release = async () => 'missing',
-  inbox = async () => []
+  inbox = async () => [],
+  resolve = resolveWithCore
 ) {
   /** @type {OAuthAdmin|undefined} */
   let oauth;
@@ -140,7 +188,60 @@ export function administration(
       const action = form.get('action');
       if (member && action !== 'deny') return res.sendStatus(403);
       if (action === 'sign-out-all' && signOutAll) return signOutAll(res);
-      if (action === 'deny') {
+      if (action === 'answer') {
+        const applied = await withGateLock(directory, async () => {
+          const id = form.get('id');
+          if (!id) return false;
+          const gate = (await gates(id)).find((g) => g.id === id);
+          if (
+            !gate ||
+            gate.unavailable ||
+            gate.channelOnly ||
+            gateVersion(gate) !== form.get('version')
+          )
+            return false;
+          const ask = parseGate(gate.description).data;
+          const pick = form.get('pick');
+          const comment = form.get('comment')?.trim();
+          const choice =
+            ask?.kind === 'decision'
+              ? ask.options.find((_, i) => String(i) === pick)?.label
+              : undefined;
+          if (pick === 'comment') {
+            if (!comment || comment.length > 2000) return false;
+          } else if (
+            comment ||
+            (ask?.kind === 'decision' ? !choice : pick !== 'accept')
+          )
+            return false;
+          const owner = person ?? 'owner';
+          const { answer, outcome } = answerOf(
+            ask,
+            {
+              closed: true,
+              link: 'owner page',
+              choice,
+              replies: comment ? [{ sender: owner, text: comment }] : []
+            },
+            gate.id,
+            { allows: (sender) => sender === owner }
+          );
+          await resolve(
+            { directory },
+            gate.id,
+            answer + ' (answered by ' + owner + ')',
+            undefined,
+            outcome
+          );
+          return true;
+        });
+        if (!applied)
+          return res
+            .status(409)
+            .send(
+              'Could not apply that answer. Refresh the owner page and check the gate.'
+            );
+      } else if (action === 'deny') {
         if (!deny(form.get('id') ?? '')) return res.sendStatus(410);
       } else if (action === 'release' && form.get('confirm') === 'yes') {
         const outcome = await release({
@@ -195,13 +296,7 @@ export function administration(
     if (member)
       return res.type('html').send(layout({ title: 'Requests', body: header }));
     const gateRows = await gates().then(
-      (list) =>
-        list
-          .map(
-            (g) =>
-              `<li><span class="dot wait" aria-hidden="true"></span><div class="grow"><p class="title">${html(g.id)}</p><p class="ask">${html(g.description ?? '')}</p><p class="meta">${person ? 'Answer through your configured decision channel.' : 'Answer any agent, or run <code>dibs gate resolve ' + html(g.id) + '</code>'}</p></div></li>`
-          )
-          .join('') || empty('Nothing waiting'),
+      (list) => list.map(gateRow).join('') || empty('Nothing waiting'),
       () => empty('Could not read gates. Run <code>dibs gate list</code>.')
     );
     const ago = (/** @type {string|undefined} */ when) => {
@@ -245,7 +340,7 @@ export function administration(
     const telegram = await optional(join(directory, 'telegram.env'));
     const phone =
       telegram === undefined
-        ? '<p class="meta"><a href="/admin/telegram">Get these on your phone: connect Telegram</a></p>'
+        ? '<p class="meta"><a href="/admin/telegram">Connect Telegram</a></p>'
         : '';
     const saved = await access();
     const rows = saved
