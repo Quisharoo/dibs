@@ -213,7 +213,12 @@ def moved(binary, args):
         except (OSError, ValueError):
             pass
 
-    deadline = monotonic() + 1.7
+    # The session-start line must not hold a session up; a manual read can wait.
+    # A slow hub is reported as slow: the first version gave every read 1.7s in
+    # total, read every open bead (1.5 MB, 2.5s on the hub it shipped to) and
+    # called the timeout "hub unreachable" (hub-553fp).
+    budget = 3.5 if options.one_line else 10
+    deadline = monotonic() + budget
 
     def read(*command):
         return subprocess.run(command, timeout=max(0, deadline - monotonic()), check=True,
@@ -233,15 +238,20 @@ def moved(binary, args):
             return issues("list", "--status=closed")
 
     try:
-        with ThreadPoolExecutor(max_workers=4) as pool:
+        with ThreadPoolExecutor(max_workers=5) as pool:
             owner = pool.submit(read, Path(binary).with_name("bdh"), "open", "--print-only")
             gates = pool.submit(issues, "gate", "list")
             closed = pool.submit(closures)
-            current = issues("list")
+            parked = pool.submit(issues, "list", "--status=blocked")
+            active = issues("list", "--status=in_progress")
             page = owner.result()
             if not page.startswith("https://"):
                 raise ValueError()
-            report = movement(current + closed.result(), gates.result(), page, since, now, options.one_line)
+            report = movement(parked.result() + active + closed.result(), gates.result(), page, since, now,
+                              options.one_line)
+    except subprocess.TimeoutExpired:
+        print(f"hub did not answer within {budget:g}s")
+        return 0
     except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, AttributeError):
         print("hub unreachable")
         return 0

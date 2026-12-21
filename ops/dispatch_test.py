@@ -384,6 +384,19 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
                 self.assertIn("dispatch_attempts=0", hub.calls[-1])
                 self.assertEqual("dispatch_cycles=0" in hub.calls[-1], "dispatch_cycles" in meta)
 
+    def test_a_workers_bare_pr_numbers_become_urls_so_the_hub_accepts_the_gate(self):
+        row = task()
+        with patch.object(d, "WORKFLOW_REPO", "Quisharoo/dibs"), patch.object(d, "call", return_value=""):
+            gate = d.owner_gate(row, "Merged PRs #296 and #428 are present (see #7).")
+        text = " ".join(gate["details"])
+        self.assertNotRegex(text, r"(^|[\s(])#\d+")
+        self.assertIn("/pull/296 and", text)
+        script = ("import('./hub/human-gate.js').then(m => { const r = m.parseGate(process.argv[1]);"
+                  " console.log(JSON.stringify(r.error ?? 'ok')); })")
+        root = Path(__file__).resolve().parent.parent
+        out = subprocess.run(["node", "-e", script, json.dumps(gate)], cwd=root, capture_output=True, text=True)
+        self.assertEqual(out.stdout.strip(), '"ok"', out.stderr)
+
     def test_owner_gate_passes_the_hubs_gate_schema(self):
         with patch.object(d, "call", return_value=""):
             gate = d.owner_gate(task(), "Publication stopped: ValueError")
@@ -428,8 +441,8 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
         hub = Hub()
         hub.reply("git", "rev-parse", value="abc")
         hub.reply("gh", "api", "repos/org/app/pulls?state=open&per_page=100",
-                  value=[[dict(title="Fix hub-43", head=dict(ref="fix", repo=dict(full_name="org/app")),
-                               user=dict(login="org"))]])
+                  value=[[dict(title="Fix hub-43", head=dict(ref="fix", repo=dict(full_name="Org/App")),
+                               user=dict(login="Org"))]])
         with hub.dispatch(d), self.assertRaisesRegex(ValueError, "Publication appeared"):
             d.publish(task(), "org/app", Path("."), "abc", dict(files=["helper.py"]))
         self.assertEqual(hub.matching("git"), [("git", "rev-parse", "HEAD")])
@@ -620,13 +633,22 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
         hub.reply("gh", "workflow", "run", value="https://github.com/org/app/actions/runs/45")
         hub.reply("gh", "run", "view", "45", value=dict(status="completed", conclusion="success"))
         with hub.dispatch(d), patch.object(sync, "command", hub):
-            d.finish(task(), "org/app", Path("."), "abc", dict(action="ci", summary="verify on main"), "check.yml")
+            d.finish(task(), "Org/app", Path("."), "abc", dict(action="ci", summary="verify on main"), "check.yml")
+            self.assertFalse(hub.matching("bdh", "gate"))
             args = hub.calls[-1]
             linked = task(**json.loads(args[args.index("--metadata") + 1]))
             self.assertFalse(d.eligible(linked))
-            sync.resume_wait(linked, ["org/app"], True)
+            sync.resume_wait(linked, ["Org/app"], True)
             self.assertIn("dispatch", hub.calls[-1])
             self.assertIn("success", str(hub.calls[-1]))
+
+    def test_ci_without_run_url_recovers(self):
+        hub = Hub()
+        hub.reply("gh", "workflow", "run", value="")
+        with hub.dispatch(d):
+            d.finish(task(), "Org/app", Path("."), "abc", dict(action="ci", summary="verify on main"), "check.yml")
+        self.assertIn("Check run ID after workflow dispatch at abc", str(hub.matching("bdh", "gate", "create")))
+        self.assertFalse(any("--metadata" in args for args in hub.calls))
 
     def test_run_latest(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -721,6 +743,9 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
         with Hub(views={"7": pr}).dispatch(d):
             row["repair"] = d.repair_target(row, "org/app")
         self.assertEqual(row["repair"], ("7", "fix/helper", "abc"))
+        # GitHub answers with the account's current spelling (hub-mdz3m).
+        with Hub(views={"7": dict(pr, author=dict(login="ORG"))}).dispatch(d):
+            self.assertEqual(d.repair_target(row, "org/app"), ("7", "fix/helper", "abc"))
         for bad in (dict(isCrossRepository=True), dict(headRefName="main"), dict(author=dict(login="other"))):
             with (
                 Hub(views={"7": dict(pr, **bad)}).dispatch(d),
@@ -1073,6 +1098,57 @@ class WorkerCommand(unittest.TestCase):
                                      'printf \'```json\\n{"action":"gate"}\\n```\\n\''])
         self.assertEqual(report, {"action": "gate"})
         self.assertIn("repo", log)
+
+
+class HostWorker(unittest.TestCase):
+    """hub-jjg27: a red CI job on main is the one bead that leaves the sandbox."""
+
+    HOST = ["sh", "-c", 'cat > "$2"; echo \'{"action":"blocked"}\' > "$1"', "sh", "{report}", "{root}/brief"]
+    CONTAINER = dict(image="dibs-worker:1", codex_home="/x/worker-codex", hosts=["api.example.com"], docker="docker")
+
+    def run_work(self, **changes):
+        row = dict(task(), **changes)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(d, "LOG", Path(tmp)), \
+                patch.object(d, "HOST_WORKER", self.HOST), patch.object(d, "CONTAINER", self.CONTAINER), \
+                patch.object(d, "container_work", return_value="container") as container:
+            root = Path(tmp) / "repo"
+            root.mkdir()
+            report = d.work(row, "org/app", root, "abc")
+            brief = (root / "brief").read_text() if (root / "brief").exists() else None
+            return report, brief, container.called
+
+    RED = dict(labels=["dispatch", "github-actions", "repo:app"], external_ref="github:org/app:nightly:validate")
+
+    def test_red_ci_job_on_main_runs_on_the_host_with_a_brief_that_says_so(self):
+        report, brief, container = self.run_work(**self.RED)
+        self.assertEqual(report, {"action": "blocked"})
+        self.assertFalse(container)
+        self.assertIn("on the dispatch host", brief)
+        self.assertIn("remote writes", brief)
+        self.assertNotIn("No host access", brief)
+
+    def test_everything_else_stays_in_the_container(self):
+        cases = dict(
+            ordinary={},
+            pr_head=dict(self.RED, repair=("7", "head")),
+            stuck_pr=dict(labels=["dispatch", "github-pr"], external_ref="github:org/app:pr:7"),
+            outside_text=dict(self.RED, labels=self.RED["labels"] + ["sentry"]),
+            label_without_source=dict(labels=["dispatch", "github-actions"]),
+        )
+        for name, changes in cases.items():
+            with self.subTest(name):
+                report, brief, container = self.run_work(**changes)
+                self.assertEqual((report, brief, container), ("container", None, True))
+
+    def test_sandboxed_brief_still_denies_host_access(self):
+        with patch.object(d, "HOST_WORKER", None):
+            self.assertIn("No host access", d.brief(dict(task(), **self.RED), "org/app", "abc"))
+
+    def test_invalid_argv_is_refused(self):
+        for bad in ([], "codex", ["{root}/run"], ["codex", ""]):
+            with self.subTest(bad), self.assertRaisesRegex(d.Refusal, "Invalid host_worker"):
+                d.worker_argv(bad, "host_worker")
+        self.assertIsNone(d.worker_argv(None, "host_worker"))
 
 
 USER = dict(name="_dibsworker", home="/Users/_dibsworker", work_root="/Users/Shared/dibs-dispatch")
