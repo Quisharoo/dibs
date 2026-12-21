@@ -1216,11 +1216,10 @@ Code answers infrastructure failures before any worker is dispatched.
   offline 15 minutes, then waits another 15. It is configured by
   `~/.config/beads-hub/runner-watchdog.json`:
   `{"repo": "owner/name", "runners": {"<runner name>": "<launchd label>"}}`.
-  Install on the runner Mac with
-  `ops/install-launchd.sh runner-watchdog`, then run the `launchctl bootstrap`
-  line it prints. It needs `gh` signed in with permission to list the repo's
-  runners and a `runner-watchdog` entry in `launchd-heartbeats.json` (the
-  launcher pings it after each clean run).
+  Install on the runner Mac with `ops/install-launchd.sh runner-watchdog`, then
+  run the `launchctl bootstrap` line it prints. It needs `gh` signed in with
+  permission to list the repo's runners and a `runner-watchdog` entry in
+  `launchd-heartbeats.json` (the launcher pings it after each clean run).
 - **Disk cache clearing** is not scripted: which caches are safe to delete is
   per host and the tracked beads give no common list.
 
