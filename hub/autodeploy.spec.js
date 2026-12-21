@@ -294,7 +294,7 @@ test(
     assert.equal(run({ FAKE_STATUS: '1' }).status, 1);
     assert.match(
       log(),
-      /failed; previous release kept -p 2 -l ops,repo:beads-hub --external-ref/
+      /failed; previous release kept -p 2 -l ops,repo:dibs --external-ref/
     );
   }
 );
@@ -312,7 +312,7 @@ test(
     const calls = log();
     assert.match(
       calls,
-      /bdh create Hub auto-deploy of \w{12} failed; previous release kept -p 2 -l ops,ci-review,repo:beads-hub/
+      /bdh create Hub auto-deploy of \w{12} failed; previous release kept -p 2 -l ops,ci-review,repo:dibs/
     );
     assert.match(calls, new RegExp(`beads-hub:deploy:${sha}`));
     assert.match(calls, /a log line/);

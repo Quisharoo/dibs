@@ -13,6 +13,11 @@ what counts as the public interface.
 
 ### Added
 
+- A space can retire old project labels with `retired_labels` in its write
+  policy, for example `{"retired_labels":{"repo:old":"repo:new"}}`. Attempts to
+  add an old label name its replacement. Removing it still works. Remove this
+  setting before rolling back to a version that predates it.
+
 - MCP `create_batch` creates tasks, parent links and blockers in one transaction
   for connections with `create`, `show` and `dep_add`. Retry the same items with
   the same `idempotency_key` on that connection to recover the original IDs. For

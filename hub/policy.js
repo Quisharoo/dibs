@@ -9,6 +9,8 @@ const POLICY = z.strictObject({
   // exactly one, so each project has its own queue and nothing lands in an
   // unlabelled heap. A trailing * matches any suffix, as in "repo:*".
   projects: z.array(z.string().min(1)).optional(),
+  // An operator can retire a label without preventing removal from old tasks.
+  retired_labels: z.record(z.string().min(1), z.string().min(1)).optional(),
   // Labels an agent runner picks work up by (ops-dispatch: dispatch, ci-review,
   // github-actions), and the machines that may add them. Absent means any
   // machine may; set both so a leaked cloud or bot credential cannot hand work
@@ -182,6 +184,12 @@ export function refusal(policy, operation, body, machine) {
       `Machine ${machine} may not write memories: every session reads them as context. ` +
       'Put the note on a bead instead, or ask the hub owner to add this machine to memory_actors in policy.json.'
     );
+  if (policy.retired_labels) {
+    for (const label of addedLabels(body)) {
+      if (Object.hasOwn(policy.retired_labels, label))
+        return `Label ${label} is retired. Use ${policy.retired_labels[label]} instead.`;
+    }
+  }
   if (
     policy.dispatch_actors &&
     !policy.dispatch_actors.includes(machine ?? '') &&
