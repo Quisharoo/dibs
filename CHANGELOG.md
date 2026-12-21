@@ -13,6 +13,9 @@ what counts as the public interface.
 
 ### Added
 
+- Dispatch `host_worker`: a red CI job on main can run its worker on the
+  dispatch Mac, where it can build, run simulators and read the failing run;
+  every other bead keeps the sandbox (hub-jjg27).
 - `dibs moved` prints what closed since the last time it was run on this
   machine, how many closures cite a merged PR, what is in progress or blocked
   and how many decisions wait for the owner. `--one-line` gives the counts only;
@@ -58,6 +61,9 @@ what counts as the public interface.
 - Gateway request logs name the path and, for a refusal, the reason.
 
 ### Changed
+
+- Dispatch repairs its own stuck PRs again: the owner's name is compared without
+  regard to case, as GitHub does (hub-mdz3m).
 
 - Dispatch gates a bead with no `repo:` label to the owner instead of defaulting
   to the workflow repository, and no longer spends an attempt on a transient

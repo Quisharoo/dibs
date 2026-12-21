@@ -91,6 +91,13 @@ One run starts at most 12 beads. Optional `dispatch.json` settings:
   sandbox (no network, writes only to the checkout) comes from its own flags; a
   replacement command, such as Claude Code, must enforce the same itself.
 
+- `host_worker` (hub-jjg27): a worker argv in the form of `worker`, used only
+  for a bead ops-sync filed from a failing GitHub Actions job (`github-actions`
+  label, `github:` ref) on a checkout of main. That worker runs on the dispatch
+  Mac as the operator, so it can build, run simulators, read the failing run
+  with `gh` and clean up the machine; its brief, not a sandbox, keeps remote
+  writes with the supervisor. A PR head, Sentry or Better Stack input and every
+  other bead keep the configured sandbox. Works alongside `container`.
 - `container` (hub-uzp4x): `{"image", "codex_home", "hosts"?, "docker"?}` runs
   each worker as a Codex agent inside a Docker container instead of Codex's
   Seatbelt over a host worktree. Absent keeps Seatbelt. The container holds a
@@ -106,6 +113,11 @@ One run starts at most 12 beads. Optional `dispatch.json` settings:
   `docker build -t dibs-worker:1 ops/sandbox` on the dispatch Mac, then
   `python3 ops/dispatch.py --dry-run <bead>` once. Replaces `worker` and
   `worker_user`.
+- For the non-container fallback on macOS, omit `container` and run
+  `sudo ops/install-dispatch-user.sh "$USER" "$(command -v node)"` as the
+  operator. Follow the printed login steps and copy the `worker_user` block into
+  `dispatch.json` to run workers under a separate OS account. Remove
+  `worker_user` before enabling `container`.
 - A bead needs exactly one `repo:` label: without one dispatch gates it to the
   owner at once instead of defaulting to the workflow repository. Provider
   errors (`gh`, network) before checkout back off to the next run and spend no

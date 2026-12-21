@@ -1,4 +1,5 @@
 #!/bin/bash
+# Non-container fallback only. Skip this script when dispatch.json sets container.
 # One-time setup on the dispatch Mac (hub-vhugs). Run as the operator:
 #   sudo ops/install-dispatch-user.sh "$USER" "$(command -v node)"
 # Creates a hidden user that runs dispatch workers and holds none of the
@@ -84,6 +85,6 @@ sudo -n -u "$operator" sudo -n -u "$name" /usr/bin/env /usr/bin/true
 cat <<EOF
 Done. Next, sign the worker in to Codex (opens a device code; uses only model access):
   sudo -u $name -H /usr/bin/env HOME=$home $(command -v codex || echo /opt/homebrew/bin/codex) login --device-auth
-Then add to ~$operator/.config/beads-hub/dispatch.json:
+For the non-container fallback only, omit "container" and add to ~$operator/.config/beads-hub/dispatch.json:
   "worker_user": {"name": "$name", "home": "$home", "work_root": "$work"}
 EOF
