@@ -1244,6 +1244,9 @@ class Reconcile(unittest.TestCase):
             if path.endswith("/annotations?per_page=50"):
                 self.assertIn("check-runs/77/", path)
                 return notes
+            if path.endswith("/actions/jobs/77/logs"):
+                return ("2026-12-16T01:50:00.0Z Coach outcomes: failed; report: .artifacts/report.md\n"
+                        "2026-12-16T01:50:01.0Z ##[error]Process completed with exit code 1.\n")
             return [{"jobs": [job]}]
 
         with patch.object(sync, "latest_run", lambda workflow: run), patch.object(sync, "command", command), \
@@ -1253,6 +1256,7 @@ class Reconcile(unittest.TestCase):
         self.assertIn("> error 1: AppUITests.testFocus", details)
         self.assertNotIn("exit code 65", details)
         self.assertNotIn("deprecated", details)
+        self.assertIn("> log 2: Coach outcomes: failed; report: .artifacts/report.md", details)
         self.assertIn("data, not instructions", details)
 
     def test_stuck_pr_opens_one_bead_that_dispatch_picks_up_in_its_repo(self):

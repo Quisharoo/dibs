@@ -320,6 +320,10 @@ def github(workflow, existing):
                 evidence.append(f"{safe(job['name'])}: {job['conclusion']}. Step: {steps or 'unavailable'}. {job['html_url']}")
                 for line in failure_lines(job):
                     errors[f"error {len(errors) + 1}"] = line
+                # Annotations often say only "exit code 1" (hub-i6998: the failing Coach
+                # outcome was in the log). Stuck PRs already get this tail.
+                for line in log_excerpt(REPO, job["id"]):
+                    errors[f"log {len(errors) + 1}"] = line
             if errors:
                 evidence.append(quoted("the CI log", **errors).lstrip("\n"))
             state = "failed"
@@ -395,7 +399,7 @@ def log_excerpt(repo, job_id, lines=25):
         # Logs carry colour codes; gh refuses them unless told, and ANSI is stripped below.
         text = command("gh", "api", "--allow-escape-sequences", f"repos/{repo}/actions/jobs/{job_id}/logs",
                        parse=False)
-    except RuntimeError:
+    except (RuntimeError, subprocess.SubprocessError):
         return []
     rows = [LOG_STAMP.sub("", ANSI.sub("", row)) for row in text.splitlines()]
     end = next((n for n, row in enumerate(rows) if row.startswith("##[error]")), len(rows))
