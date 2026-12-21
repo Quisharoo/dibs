@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { configuredChannels } from './channels.js';
 
 /** @import {Space} from './spaces.js' */
 const pending = 'dibs_remind_at';
@@ -46,14 +45,11 @@ export async function inbox(spaces) {
   }
   return messages.sort().reverse();
 }
-/** @typedef {{directory:string, stateDir:string, send?:typeof fetch}} PushConfig */
-
 // The versioned write moves a pending item into the shared inbox atomically.
 // A concurrent cancellation or another worker wins by changing the revision.
 /** @param {Space} space
- * @param {number} [now]
- * @param {PushConfig} [push] */
-export async function deliver(space, now = Date.now(), push) {
+ * @param {number} [now] */
+export async function deliver(space, now = Date.now()) {
   const failures = [];
   for (const item of await entries(space, pending)) {
     const when = item.metadata?.[pending];
@@ -85,19 +81,6 @@ export async function deliver(space, now = Date.now(), push) {
           }
         }
       });
-      // Only the winner sends. A chat may include people without list access.
-      // Never replay an ambiguous send or expose task details in that chat.
-      if (push) {
-        try {
-          const [primary] = await configuredChannels(push);
-          await primary?.notify?.('A reminder is due. Check your Dibs inbox.');
-        } catch {
-          console.error(
-            'Reminder push failed for %s. Saved in inbox.',
-            space.name
-          );
-        }
-      }
     } catch (error) {
       failures.push(error);
     }
@@ -105,13 +88,12 @@ export async function deliver(space, now = Date.now(), push) {
   if (failures.length)
     throw new AggregateError(failures, 'Inbox delivery failed');
 }
-/** @param {Space} space
- * @param {PushConfig} push */
-export async function startReminders(space, push) {
+/** @param {Space} space */
+export async function startReminders(space) {
   try {
-    await deliver(space, Date.now(), push);
+    await deliver(space);
   } catch {
     console.error('Reminder scan failed for %s. Will retry.', space.name);
   }
-  setTimeout(() => startReminders(space, push), 10000).unref();
+  setTimeout(() => startReminders(space), 10000).unref();
 }

@@ -33,7 +33,7 @@ export async function gateAlerts({
     known
   });
   if (!channels.length) {
-    console.error(await missingChannelsMessage(directory));
+    console.error(missingChannelsMessage(directory));
     return 0;
   }
   const open = await openHumanGates(directory, core, send);

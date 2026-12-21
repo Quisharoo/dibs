@@ -1,30 +1,8 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { test } from 'node:test';
 import { deliver, inbox } from './reminders.js';
 
-test('inbox delivery survives retries, respects cancellation and rechecks the schedule', async (t) => {
-  const directory = await mkdtemp(join(tmpdir(), 'reminders-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  await writeFile(
-    join(directory, 'channels.json'),
-    '{"decisions":["telegram"]}'
-  );
-  await writeFile(
-    join(directory, 'telegram.env'),
-    'TELEGRAM_BOT_TOKEN=123456:test-token-not-real-aaaaaaaa\nTELEGRAM_CHAT_ID=1001'
-  );
-  /** @type {unknown[]} */
-  const posts = [];
-  /** @type {typeof fetch} */
-  const send = async (url, init) => {
-    assert.ok(String(url).endsWith('/sendMessage'));
-    posts.push(JSON.parse(String(init?.body)));
-    return Response.json({ ok: true, result: { message_id: 1 } });
-  };
-  const push = { directory, stateDir: directory, send };
+test('inbox delivery survives retries, respects cancellation and rechecks the schedule', async () => {
   const at = '2027-02-01T10:00:00Z';
   const row = {
     id: 'garden-1',
@@ -62,23 +40,19 @@ test('inbox delivery survives retries, respects cancellation and rechecks the sc
     }
   };
   const now = Date.parse(at);
-  await deliver(space, now - 1, push);
-  await assert.rejects(deliver(space, now, push), /delivery failed/);
+  await deliver(space, now - 1);
+  await assert.rejects(deliver(space, now), /delivery failed/);
   assert.deepEqual(await inbox([space]), []);
   offline = false;
   row.metadata.dibs_remind_at = '2027-02-02T10:00:00Z';
-  await deliver(space, now, push);
+  await deliver(space, now);
   delete row.metadata.dibs_remind_at;
-  await deliver(space, now, push);
+  await deliver(space, now);
   assert.equal(writes, 0);
-  assert.deepEqual(posts, []);
   row.metadata.dibs_remind_at = at;
-  await deliver(space, now, push);
-  await deliver(space, now + 1000, push);
+  await deliver(space, now);
+  await deliver(space, now + 1000);
   assert.equal(writes, 1);
-  assert.deepEqual(posts, [
-    { chat_id: '1001', text: 'A reminder is due. Check your Dibs inbox.' }
-  ]);
   assert.deepEqual(await inbox([space]), [
     '2027-02-01T10:00:00.000Z · garden · Collect seeds'
   ]);

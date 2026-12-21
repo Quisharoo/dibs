@@ -131,12 +131,6 @@ what counts as the public interface.
   `/github` and runs a landing-only pass (`sync.py --pr-only`), so a green PR
   gets `codex-review` and auto-merge within a minute instead of at the next
   ten-minute run. The timer still runs as the safety net.
-- Connect Telegram from the owner page at `/admin/telegram`, with no SSH. Paste
-  a bot token, open the bot from the link and press Start: the link's one-time
-  code makes you the approver, so nobody who messaged the bot first can. The hub
-  writes `telegram.env`, puts `telegram` first in `channels.json` (keeping any
-  channel already in use) and sends a test message.
-
 - New local trials and newly approved work clients can run `dibs blocked` with
   the `blocked.list` read permission. Existing grants are unchanged.
 
@@ -145,25 +139,16 @@ what counts as the public interface.
 
 ### Changed
 
-- Telegram answers arrive within seconds of connecting from the owner page, with
-  no deploy or restart: the listener waits until `channels.json` lists Telegram
-  instead of exiting. Connecting again while the listener still reads no longer
-  fails, and an answer sent meanwhile is kept. Nothing to do.
-
-- A tap on a Telegram decision removes the buttons at once, before the answer is
-  recorded. The listener's CPU ceiling rises from 15% to 100% of one core,
-  because the old ceiling delayed the toast by seconds. Nothing to do.
-
 - The `create` tool description and the default `dibs conventions` page state
   the acceptance and project-label rules only when `policy.json` enforces them
   (`require_acceptance`, `projects`), in the words of the refusal. A hub with no
   policy no longer tells agents to follow either. Nothing to do.
 
 - A deploy enables an optional timer only when its configuration exists:
-  `handoff-wake.json`, `activity-feed.json`, `ops.json` (ops-sync, weekly and,
-  with `telegram.env`, digest), and commit signers in `deploy.env` for
-  auto-deploy. A default install schedules backup, reclaim and gate-alerts
-  alone. Hubs that already use a job keep it. To stop one, remove its file. See
+  `handoff-wake.json`, `activity-feed.json`, `ops.json` (ops-sync and weekly),
+  and commit signers in `deploy.env` for auto-deploy. A default install
+  schedules backup, reclaim and gate-alerts alone. Hubs that already use a job
+  keep it. To stop one, remove its file. See
   [what a default deploy also starts](docs/core-setup.md#what-a-default-deploy-also-starts).
 
 - `dibs ready` piped to `head` stops quietly instead of printing a Python
@@ -178,6 +163,15 @@ what counts as the public interface.
   retain their original scope. [Connection guide](docs/chat.md).
 
 ### Removed
+
+- The Telegram and Matrix decision channels, Telegram pairing, the evening
+  digest and every pushed notice (reminders, handoffs, activity feed). Answer
+  gates on the owner page and read progress with `dibs moved`. Before upgrading,
+  remove `telegram` and `matrix` from `channels.json`, `telegram` and `matrix`
+  fields from `people.json`, and `channel` targets from `handoff-wake.json` and
+  `activity-feed.json`: a leftover one stops that job with an error naming it. A
+  deploy stops and removes the old units. Then delete `telegram.env` and
+  `matrix.env`, and revoke their tokens (hub-42bo5).
 
 - ops-sync no longer checks merged branches for late pushes (`late pushes`
   beads, `github:<repo>:late:` references) or reads Xcode Cloud (`xcode_cloud`

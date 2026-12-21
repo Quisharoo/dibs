@@ -12,7 +12,6 @@ import { dirname, join } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import { decisionChannels } from './channels.js';
 
 // The core stores updated_at to the second, so each poll re-reads a margin
 // before the cursor. The status cache keeps the overlap from repeating events.
@@ -24,18 +23,11 @@ const filters = {
   labels: z.array(z.string().min(1)).min(1).optional(),
   maxPriority: z.number().int().min(0).max(4).optional()
 };
-const target = z.union([
-  z.strictObject({
-    url: z.string().url().startsWith('https://'),
-    format: z.enum(['json', 'slack', 'discord', 'ntfy']).optional(),
-    ...filters
-  }),
-  // A channel from channels.js, configured by its own file.
-  z.strictObject({
-    channel: z.string().regex(/^[a-z][a-z0-9-]*$/),
-    ...filters
-  })
-]);
+const target = z.strictObject({
+  url: z.string().url().startsWith('https://'),
+  format: z.enum(['json', 'slack', 'discord', 'ntfy']).optional(),
+  ...filters
+});
 const config = z.object({ targets: z.array(target).min(1) });
 /** @typedef {z.infer<typeof target>} Target */
 
@@ -161,7 +153,6 @@ export function line(e) {
  * @param {string} [options.core]
  * @param {typeof fetch} [options.send]
  * @param {() => number} [options.now]
- * @param {Record<string, import('./channels.js').ChannelFactory>} [options.known]
  * @returns {Promise<number>} Messages sent.
  */
 export async function activityFeed({
@@ -169,8 +160,7 @@ export async function activityFeed({
   stateFile,
   core = 'http://127.0.0.1:18131',
   send = fetch,
-  now = Date.now,
-  known = decisionChannels
+  now = Date.now
 }) {
   const raw = await readJson(join(directory, 'activity-feed.json'));
   if (!raw) {
@@ -232,24 +222,6 @@ export async function activityFeed({
   }
   if (seeding) console.info('seeded %d beads; nothing sent', items.length);
 
-  /** @type {Map<string, ((text:string)=>Promise<void>)|null>} */
-  const notifiers = new Map();
-  /** @param {string} name */
-  async function notifier(name) {
-    if (!notifiers.has(name)) {
-      const make = known[name];
-      const channel =
-        make &&
-        (await make({
-          directory,
-          stateDir: join(dirname(stateFile), 'channels', name),
-          send
-        }));
-      notifiers.set(name, channel?.notify?.bind(channel) ?? null);
-    }
-    return notifiers.get(name);
-  }
-
   let sent = 0;
   for (const entry of state.outbox) {
     /** @type {string[]} */
@@ -303,13 +275,6 @@ export async function activityFeed({
    * @returns {Promise<string|null>} Why it failed, or null.
    */
   async function deliver(t, event) {
-    if ('channel' in t) {
-      const notify = await notifier(t.channel);
-      if (!notify)
-        return `channel "${t.channel}" is unknown, not configured, or cannot notify`;
-      await notify(line(event));
-      return null;
-    }
     const format = t.format ?? 'json';
     const text = line(event);
     const body =

@@ -525,7 +525,7 @@ instead of a Tailscale login.
    hub.example.test:10000 {
      @owner {
        remote_ip <owner-cidr>
-       path /admin /admin/login /admin/login/* /admin/passkey /admin/passkey/* /admin/telegram /approve/*
+       path /admin /admin/login /admin/login/* /admin/passkey /admin/passkey/* /approve/*
      }
      handle @owner {
        reverse_proxy 127.0.0.1:18133
@@ -840,21 +840,19 @@ before the request expires. The second reviewer can open the request from
 `/admin`. New OAuth actors include the approving names. Machine and agent grants
 record `approved_by` alongside the existing client identity.
 
-For each decision channel, map the person's `github` login, `telegram` user ID
-(as a string) or full `matrix` user ID and include that account in the channel's
-approver list. Configure enough distinct people on each channel. Only the
-closer's own answer counts. With two approvals the hub posts a fresh copy for
-the next person. Pick the same option or repeat the same text. A different
-answer starts a new pair. Editing the question discards pending votes. The
-resolution names both people. The rule covers inbox answers and connection
-approvals. Direct Beads writes, including manual gate resolution, remain
-separate privileged operations. Without the file, the existing owner and channel
-rules apply.
+Map each person's `github` login and include that account in the GitHub
+channel's approver list. Configure enough distinct people. Only the closer's own
+answer counts. With two approvals the hub posts a fresh copy for the next
+person. Pick the same option or repeat the same text. A different answer starts
+a new pair. Editing the question discards pending votes. The resolution names
+both people. The rule covers inbox answers and connection approvals. Direct
+Beads writes, including manual gate resolution, remain separate privileged
+operations. Without the file, the existing owner and channel rules apply.
 
 ## Human gate alerts
 
-Each open human gate goes to its approvers through a decision channel: GitHub
-issues, Telegram or Matrix
+The owner answers human gates on the owner page. Gates the page cannot answer go
+to their approvers as GitHub issues
 ([Choose decision channels](#choose-decision-channels)). Agents raise one with
 `dibs gate create --type=human --blocks <id> --reason '<JSON>'`, passing
 [task or decision JSON](../hub/conventions.md.example); `dibs conventions`
@@ -893,20 +891,17 @@ Decisions reach approvers through the channels named in
 { "decisions": ["github"] }
 ```
 
-The first channel posts new decisions. A channel later in the list keeps
-answering decisions it already posted, so you can switch channels without losing
-open asks. Without the file the hub uses GitHub when `inbox-app.env` and
-`inbox-app.pem` exist, as before. A listed channel that is unknown, or whose own
-configuration is missing, stops the run with an error naming it. Each channel
-keeps durable state under `~/.local/state/beads-hub/channels/<name>/`.
+GitHub is the only channel. Without the file the hub uses it when
+`inbox-app.env` and `inbox-app.pem` exist, as before. A listed channel that is
+unknown, or whose own configuration is missing, stops the run with an error
+naming it. Each channel keeps durable state under
+`~/.local/state/beads-hub/channels/<name>/`.
 
 Channels:
 
-| Name       | Config file (mode 600)           | How answers arrive                              |
-| ---------- | -------------------------------- | ----------------------------------------------- |
-| `github`   | `inbox-app.env`, `inbox-app.pem` | Closing or commenting on the inbox issue        |
-| `telegram` | `telegram.env`                   | A button press, or a reply to the hub's message |
-| `matrix`   | `matrix.env`                     | A reply or thread reply to the hub's message    |
+| Name     | Config file (mode 600)           | How answers arrive                       |
+| -------- | -------------------------------- | ---------------------------------------- |
+| `github` | `inbox-app.env`, `inbox-app.pem` | Closing or commenting on the inbox issue |
 
 ### GitHub
 
@@ -946,78 +941,6 @@ comment wins. By default any approver can close it, and the hub reopens issues
 closed by anyone else. Tokens are minted per run, scoped to the inbox repo and
 issues.
 
-### Telegram
-
-From a phone: sign in to the owner page, follow **Get these on your phone:
-connect Telegram** (`/admin/telegram`), paste a new bot's token, open the bot
-from the link and press Start, then press Check. The link carries a one-time
-code, so only the account that opens it becomes the approver. The hub writes
-`telegram.env`, then lists `telegram` first in `channels.json` (keeping any
-channel already listed, or GitHub if it was in use) and sends a test message.
-The page connects one bot; to change it, remove `telegram.env` first. Answers
-start arriving within seconds of pairing, with no deploy or restart.
-
-By hand:
-
-1. Create a bot with BotFather and keep it for the hub alone. Telegram hands
-   each update to one reader, and a bot with a webhook can't be polled.
-2. Send the bot any message from your account, so it may write to you. Your
-   numeric user id is the chat id of that private chat.
-3. Write `~/.config/beads-hub/telegram.env` (mode 600):
-
-   ```sh
-   TELEGRAM_BOT_TOKEN=<token from BotFather>
-   TELEGRAM_CHAT_ID=<your numeric user id, or a group id>
-   # Optional. Defaults to TELEGRAM_CHAT_ID. Needed for a group chat.
-   TELEGRAM_APPROVERS=<user id>,<user id>
-   ```
-
-4. Put `telegram` first in `channels.json`, followed by `github` if GitHub still
-   has open asks. Run `systemctl --user restart beads-hub-telegram.service`
-   after changing Telegram configuration.
-
-Each decision arrives with one button per option, recommended first, and a "None
-of these" button that declines. A task arrives with Done and Not done. Reply to
-the message to answer in your own words. Presses and replies from anyone not in
-`TELEGRAM_APPROVERS` never answer. Only `beads-hub-telegram.service` long-polls
-`getUpdates`. It acknowledges taps immediately, removes the buttons and queues
-answers on disk for the next gate-alerts run. The toast confirms receipt of the
-tap. Gate-alerts checks the approver and applies the answer. No public address
-is needed.
-
-### Matrix
-
-1. Create a Matrix account for the hub alone and get its access token (for
-   example from your client's settings, or a `/login` call). Its own messages
-   never answer a gate.
-2. Create an unencrypted room, invite the hub account and every approver, and
-   accept the invite as the hub. The hub uses the plain Client-Server API, so it
-   cannot read end-to-end encrypted rooms.
-3. Write `~/.config/beads-hub/matrix.env` (mode 600):
-
-   ```sh
-   MATRIX_HOMESERVER=https://<homeserver>
-   MATRIX_ACCESS_TOKEN=<hub account access token>
-   MATRIX_ROOM_ID=!<room id>:<server>
-   # Required. Only these accounts can answer.
-   MATRIX_APPROVERS=@<user>:<server>,@<user>:<server>
-   # Optional. A homeserver on a private CA: that CA's PEM, absolute path.
-   MATRIX_CA_FILE=/home/<user>/.config/beads-hub/matrix-ca.pem
-   ```
-
-   `MATRIX_CA_FILE` is trusted for this homeserver's requests only. Verification
-   stays on, and no other channel or the system trust store changes.
-
-4. Put `matrix` first in `channels.json`, followed by any channel that still has
-   open asks.
-
-Each decision arrives with its options numbered, recommended first, and a last
-"None of these" option that declines. A task offers 1 Done and 2 Not done. Reply
-to the message, or in its thread, with a number to pick, or in your own words.
-Replies from anyone not in `MATRIX_APPROVERS` never answer. The hub pages
-through the room's new messages on the gate-alerts timer, so it needs no public
-address.
-
 To add another channel, implement `DecisionChannel` in `hub/inbox.js`, register
 it in `hub/channels.js` and pass `channelContract` from `hub/inbox-contract.js`.
 
@@ -1041,46 +964,16 @@ only secrets):
 
 `targets`: One entry per agent to wake.
 
-| Target         | Field     | Required | Meaning                                                                                     |
-| -------------- | --------- | -------- | ------------------------------------------------------------------------------------------- |
-| Webhook target | `label`   | Yes      | Wake for open, unclaimed beads with this label, such as `handoff-example`.                  |
-| Webhook target | `url`     | Yes      | HTTPS webhook the hub POSTs `{"label", "ids"}` to. Secret.                                  |
-| Webhook target | `bearer`  | No       | Key sent as `Authorization: Bearer <bearer>`, for receivers that need one. Secret.          |
-| Channel target | `label`   | Yes      | Wake for open, unclaimed beads with this label, such as `handoff-example`.                  |
-| Channel target | `channel` | Yes      | Decision channel that messages you instead, such as `telegram`, configured by its own file. |
+| Field    | Required | Meaning                                                                            |
+| -------- | -------- | ---------------------------------------------------------------------------------- |
+| `label`  | Yes      | Wake for open, unclaimed beads with this label, such as `handoff-example`.         |
+| `url`    | Yes      | HTTPS webhook the hub POSTs `{"label", "ids"}` to. Secret.                         |
+| `bearer` | No       | Key sent as `Authorization: Bearer <bearer>`, for receivers that need one. Secret. |
 
 <!-- /generated:handoff-wake-config -->
 
-An agent without a webhook, such as one on a laptop, can name a decision channel
-instead of a URL. The hub then messages you through that channel with each
-bead's id and title, and you start the agent:
-
-```json
-{ "targets": [{ "label": "handoff-example", "channel": "telegram" }] }
-```
-
-The message is plain text with no buttons. Replying to it answers nothing, and
-it never resolves a gate. It resends and retries on the same schedule as a
-webhook. `telegram` and `matrix` can send these notices, using their files from
-[Choose decision channels](#choose-decision-channels). A target whose channel is
-unknown or not configured is logged and skipped, and the other targets still
-run.
-
-**Telegram-only bots.** Dibs cannot automatically wake a bot without a webhook.
-The Telegram notice goes to you. A second bot cannot rely on seeing messages
-from the hub's bot. The [proxy profile](#without-tailscale) also keeps
-`/tools/*` private, so an agent key alone cannot claim or close beads through
-that proxy.
-
-For a chat-only workflow, open [ChatGPT or Claude](#chatgpt-and-claude) with an
-OAuth MCP connection to the bead's space and permission to read, claim and close
-work. Copy the bead ID from the notice into the chat and ask:
-
-> Read bead `<id>` and claim it before starting. If the claim fails, stop. Once
-> the acceptance criteria are met, close it with a summary of the result.
-
-For automatic wake-ups, use the `url` target above with a webhook receiver that
-can run [an enrolled agent](quickstart.md) with write access.
+An agent without a webhook, such as one on a laptop or in a chat app, is not
+woken. Start it yourself and give it the bead id.
 
 Without `handoff-wake.json` a deploy leaves the timer off
 ([turning a job on](core-setup.md#what-a-default-deploy-also-starts)). Check
@@ -1099,8 +992,12 @@ exists, so enabling the feed posts no backlog. Configure
 {
   "targets": [
     { "url": "https://example.com/hook" },
-    { "url": "https://example.com/slack-hook", "format": "slack" },
-    { "channel": "telegram", "labels": ["ops"], "maxPriority": 1 }
+    {
+      "url": "https://example.com/slack-hook",
+      "format": "slack",
+      "labels": ["ops"],
+      "maxPriority": 1
+    }
   ]
 }
 ```
@@ -1109,8 +1006,6 @@ exists, so enabling the feed posts no backlog. Configure
   `{"event", "id", "title", "status", "from", "actor", "at"}`.
 - `format` `slack`, `discord` or `ntfy` sends one text line in that service's
   incoming-webhook shape.
-- `channel` sends the same line through a decision channel's file from
-  [Choose decision channels](#choose-decision-channels).
 - `labels` keeps beads with any of those labels; `maxPriority` keeps P0 to that
   number.
 

@@ -14,7 +14,7 @@ async function dir(t) {
 }
 
 /**
- * A chat channel kept in memory, standing in for Telegram or Slack.
+ * A chat channel kept in memory, standing in for a real one.
  *
  * @param {{ref:string, closed:boolean}[]} posts
  * @returns {import('./channels.js').ChannelFactory}
@@ -49,10 +49,10 @@ test('channels.json must name known, configured channels', async (t) => {
   const write = (/** @type {unknown} */ value) =>
     writeFile(join(directory, 'channels.json'), JSON.stringify(value));
   const known = { chat: memory([]), off: async () => null };
-  await write({ decisions: ['telegram'] });
+  await write({ decisions: ['pigeon'] });
   await assert.rejects(
     configuredChannels({ directory, stateDir: directory, known }),
-    /unknown decision channel "telegram"\. Known: chat, off/
+    /unknown decision channel "pigeon"\. Known: chat, off/
   );
   await write({ decisions: ['off'] });
   await assert.rejects(

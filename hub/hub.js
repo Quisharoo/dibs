@@ -41,8 +41,7 @@ async function main() {
   const custom = spaces.filter((s) => s.name !== 'work');
   if (mode === 'automation') {
     const itemSpaces = spaces.filter((s) => usesItems(s.tools));
-    const push = { directory, stateDir: join(state, 'channels') };
-    for (const board of itemSpaces) void startReminders(board, push);
+    for (const board of itemSpaces) void startReminders(board);
     const app = createAutomationApp(
       gateway,
       join(directory, 'automation.json'),
