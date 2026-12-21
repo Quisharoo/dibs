@@ -1401,23 +1401,6 @@ def park_label(row, apply):
                 *(PARK if parked else UNPARK), "--json")
 
 
-RECOVERY = "dispatch-recovery:"
-
-
-def close_orphan_recovery(row, by_id, apply):
-    """A recovery is done once the work it recovers is closed; close it too."""
-    ref = row.get("external_ref") or ""
-    if not ref.startswith(RECOVERY) or row.get("status") == "closed" or row.get("assignee") not in (None, ""):
-        return
-    parent = by_id.get(ref[len(RECOVERY):])
-    if not parent or parent.get("status") != "closed":
-        return
-    reason = f"{parent['id']} is closed, so there is nothing left to recover"
-    print(f"close {row['id']}: {reason}")
-    if apply:
-        command("bdh", "close", "--reason", reason, "--", row["id"], parse=False)
-
-
 def resume_wait(row, repos, apply):
     """Close merge-only waits or wake dispatch for verification and repair."""
     if not managed(row) or row.get("assignee") not in (None, "") or row.get("issue_type") == "gate":
@@ -1609,12 +1592,6 @@ def main():
                 failures.append(f"Dispatch {row['id']}: {type(error).__name__}")
                 print(f"Dispatch {row['id']}: {error}", file=sys.stderr)
         by_id = {row["id"]: row for row in rows}
-        for row in rows:
-            try:
-                close_orphan_recovery(row, by_id, args.apply)
-            except Exception as error:
-                failures.append(f"Recovery {row['id']}: {type(error).__name__}")
-                print(f"Recovery {row['id']}: {error}", file=sys.stderr)
         # After resume_wait, from a fresh listing, so its writes count.
         for row in command("bdh", "list", "--all", "--limit", "0", "--json"):
             try:

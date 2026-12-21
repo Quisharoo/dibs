@@ -1550,34 +1550,6 @@ class ParkLabel(unittest.TestCase):
             sync.park_label(dict(id="hub-1", status="open", metadata=dict(pr="3"), labels=[]), False)
         command.assert_not_called()
 
-class OrphanRecovery(unittest.TestCase):
-    def rows(self, parent="closed", **extra):
-        recovery = dict(dict(id="hub-r", status="open", external_ref="dispatch-recovery:hub-p"), **extra)
-        return recovery, {"hub-p": dict(id="hub-p", status=parent), "hub-r": recovery}
-
-    def test_closes_recovery_once_its_work_is_closed(self):
-        row, by_id = self.rows()
-        with patch.object(sync, "command") as command:
-            sync.close_orphan_recovery(row, by_id, True)
-        command.assert_called_once_with(
-            "bdh", "close", "--reason", "hub-p is closed, so there is nothing left to recover",
-            "--", "hub-r", parse=False)
-
-    def test_leaves_live_or_claimed_recoveries(self):
-        cases = [self.rows(parent="open"), self.rows(assignee="pro/claude/1"),
-                 self.rows(status="closed"), self.rows(external_ref="sentry:x"),
-                 (self.rows()[0], {})]
-        for row, by_id in cases:
-            with self.subTest(row=row), patch.object(sync, "command") as command:
-                sync.close_orphan_recovery(row, by_id, True)
-            command.assert_not_called()
-
-    def test_dry_run_writes_nothing(self):
-        row, by_id = self.rows()
-        with patch.object(sync, "command") as command:
-            sync.close_orphan_recovery(row, by_id, False)
-        command.assert_not_called()
-
 
 if __name__ == "__main__":
     unittest.main()
