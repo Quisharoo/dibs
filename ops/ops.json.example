@@ -10,9 +10,6 @@
       "ssh -o BatchMode=yes storage cat /backups/example-host/LAST_SUCCESS"
     ]
   },
-  "xcode_cloud": {
-    "00000000-0000-0000-0000-000000000000": "Nightly unit bundle"
-  },
   "workflow_repo": "example-owner/app",
   "workflows": [
     "warehouse-check",

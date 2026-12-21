@@ -1,4 +1,4 @@
-"""One private JSON line per mature Monday UTC cohort: merge evidence and CI
+"""One private JSON line per mature Monday UTC cohort: merge follow-up evidence and CI
 signal episodes (red time, detection, fix holds). See docs/weekly.md."""
 from datetime import datetime, timedelta, timezone
 import argparse
@@ -17,10 +17,6 @@ query($q:String!, $endCursor:String) {
     nodes { ... on PullRequest {
       number mergedAt
       mergeCommit { oid }
-      reviews(first:100) {
-        pageInfo { hasNextPage }
-        nodes { submittedAt author { __typename } }
-      }
     } }
   }
 }"""
@@ -37,9 +33,8 @@ def github(repo, start):
                     "-f", "query=" + QUERY, "-f", "q=" + search)
     prs = [pr for page in pages for pr in page["data"]["search"]["nodes"]]
     if (len({p["number"] for p in prs}) != len(prs)
-            or len(prs) != pages[0]["data"]["search"]["issueCount"]
-            or any(p["reviews"]["pageInfo"]["hasNextPage"] for p in prs)):
-        raise ValueError(f"Incomplete GitHub search or reviews for {repo}")
+            or len(prs) != pages[0]["data"]["search"]["issueCount"]):
+        raise ValueError(f"Incomplete GitHub search for {repo}")
     url = (f"repos/{repo}/commits?per_page=100&since={start.date()}T00:00:00Z"
            f"&until={(end + WEEK).date()}T00:00:00Z")
     commits = command("gh", "api", "--paginate", "--slurp", url)
@@ -58,20 +53,13 @@ def hub(start):
 
 
 def outcomes(repo, prs, commits, bugs):
-    counts = dict(merged=len(prs), no_human_review=0, reverted=0, linked_bug=0, either=0)
+    counts = dict(merged=len(prs), reverted=0, linked_bug=0, either=0)
     reverts = [(timestamp(c["committer"]["date"]), c["message"]) for c in commits
                if re.search(r"(?im)^(?:revert\b|this reverts commit )", c["message"])]
     reports = [(timestamp(b["created_at"]), "\n".join(b.get(k) or "" for k in
                 ("title", "description", "external_ref"))) for b in bugs]
     for pr in prs:
         at = timestamp(pr["mergedAt"])
-        authors = {(r["author"] or {}).get("__typename") for r in pr["reviews"]["nodes"]
-                   if r["submittedAt"] and timestamp(r["submittedAt"]) <= at}
-        if "User" in authors:
-            continue
-        if authors - {"Bot"}:
-            continue  # Unknown reviewer identity: not counted as unreviewed.
-        counts["no_human_review"] += 1
         number = pr["number"]
         sha = pr["mergeCommit"]["oid"]
         ref = rf"(?<![\w.-]){re.escape(repo)}(?:/pull/|#){number}\b|\b{sha}\b"
