@@ -246,7 +246,8 @@ test('one MCP call per shopping turn, merge, undo, rename and filter', async (t)
           items: [...rows.values()].filter(
             (r) =>
               r.status === params?.status &&
-              (!params?.has_metadata_key || r.metadata[params.has_metadata_key])
+              (!params?.has_metadata_key ||
+                r.metadata[String(params.has_metadata_key)])
           )
         };
       if (method === 'GET') {

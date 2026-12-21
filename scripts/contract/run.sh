@@ -297,6 +297,20 @@ check 'parked wait is absent from ready' target_ready false
 check 'resume after parking' bd update "$target" --status open --remove-label parked --unset-metadata verify_pr
 check 'resumed work returns to ready' target_ready true
 
+cat > "$work/graph.json" <<'JSON'
+{"nodes":[{"key":"a","id":"ct-plan42","title":"Prepare","labels":["repo:demo"],"acceptance_criteria":"Prepared"},{"key":"b","title":"Ship","labels":["repo:demo"],"acceptance_criteria":"Shipped","deps":[{"target":"a","type":"blocks"}]}]}
+JSON
+jq 'del(.nodes[0].id)' "$work/graph.json" > "$work/unkeyed.json"
+refused 'graph needs a retry identifier' 'stable first node id' bdh_session writer create --graph "$work/unkeyed.json"
+graph=$(bdh_session writer create --graph "$work/graph.json" --json)
+ship=$(jq -er '.ids.b' <<< "$graph")
+refused 'repeat graph cannot duplicate tasks' 'already exists' bdh_session writer create --graph="$work/graph.json" --json
+check 'graph preserves attribution and required fields' jq -e \
+  '.[0] | (.created_by | startswith("ct/claude/")) and .metadata.created_via.machine=="ct" and .labels==["repo:demo"] and .acceptance_criteria=="Shipped"' \
+  <<< "$(bd show "$ship" --json)"
+check 'only unblocked graph tasks are ready' jq -e --arg ship "$ship" \
+  'any(.[]; .id=="ct-plan42") and all(.[]; .id!=$ship)' <<< "$(bd ready --limit 100 --json)"
+check 'atomic graph retries and readiness' node "$here/road.mjs" "$work/config/gateway-token" "$project" "$core_port"
 check 'two MCP sessions cannot hold or renew the same task' node "$here/workspace.mjs" "$work/config/gateway-token" "$project" "$core_port"
 check "cloud reader authenticates, refuses redirects and honors withdrawal" bash "$here/cloud-read.sh" "$work" "$project" "$core_port"
 

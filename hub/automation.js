@@ -208,14 +208,26 @@ export function mountTasks(app, file, { name: space, gateway, tools }) {
         response.json(await invokeTool(gateway, name, identity.actor, payload));
       } catch (error) {
         if (error instanceof z.ZodError) {
-          const issues = error.issues.map((issue) => ({
-            field:
-              issue.code === 'unrecognized_keys'
-                ? issue.keys.join(', ')
-                : issue.path.join('.') || 'body',
-            reason: issue.message,
-            ...(issue.code === 'invalid_value' ? { allowed: issue.values } : {})
-          }));
+          const issues = error.issues.map((issue) => {
+            // A scalar enum can also accept a list. Preserve its correction
+            // hint when a caller sends an unknown scalar.
+            const option =
+              issue.code === 'invalid_union'
+                ? issue.errors
+                    .flat()
+                    .find((e) => e.code === 'invalid_value' && !e.path.length)
+                : issue;
+            return {
+              field:
+                issue.code === 'unrecognized_keys'
+                  ? issue.keys.join(', ')
+                  : issue.path.join('.') || 'body',
+              reason: issue.message,
+              ...(option?.code === 'invalid_value'
+                ? { allowed: option.values }
+                : {})
+            };
+          });
           response.status(400).json({
             error: issues.map((i) => i.field + ': ' + i.reason).join('; '),
             issues

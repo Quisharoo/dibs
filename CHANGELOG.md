@@ -13,6 +13,14 @@ what counts as the public interface.
 
 ### Added
 
+- MCP `create_batch` creates tasks, parent links and blockers in one transaction
+  for connections with `create`, `show` and `dep_add`. Retry the same items with
+  the same `idempotency_key` on that connection to recover the original IDs. For
+  CLI plans, `dibs create --graph plan.json` requires a stable first node ID and
+  records attribution per node. See `dibs create --help` for an example.
+- `list` and `ready` filter by all (`label`) or any (`label_any`) supplied
+  labels. `list` also accepts multiple statuses and title or ID search via `q`.
+
 - ops-sync reruns the failed jobs of a watched workflow once when no test step
   ran (startup failure, runner selection, queue timeout) and counts the rerun in
   `~/.local/state/beads-hub/infra-reruns.jsonl`. `ops/runner_watchdog.py`
