@@ -162,7 +162,7 @@ a space marked `no`, ask the owner to
 
 These commands are for the work queue only, and `dibs --space` refuses them:
 `setup`, `agent-hook`, `self-update`, `self-check`, `health`, `doctor`,
-`conventions`, `unclaim`, `open`.
+`conventions`, `unclaim`, `open`, `moved`.
 
 <!-- /generated:space-refused -->
 

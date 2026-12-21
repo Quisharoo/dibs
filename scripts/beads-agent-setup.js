@@ -583,12 +583,21 @@ function runHook(agent, event) {
     output.systemMessage = HOOK_ERROR;
   }
   if (output.hookSpecificOutput?.additionalContext) {
+    let progress = '';
+    if (event === 'SessionStart') {
+      const moved = spawnSync(BDH_PATH, ['moved', '--one-line'], {
+        encoding: 'utf8',
+        timeout: 2000
+      });
+      if (moved.status === 0 && moved.stdout.startsWith('Dibs moved '))
+        progress = moved.stdout.trim() + '\n';
+    }
     const context = output.hookSpecificOutput.additionalContext;
     const memory_start = context.search(/^## (?:Persistent )?Memories\b/m);
     const workflow =
       memory_start === -1 ? context : context.slice(0, memory_start);
     const memories = memory_start === -1 ? '' : context.slice(memory_start);
-    output.hookSpecificOutput.additionalContext = `${HUB_GUIDANCE}\n\n${workflow.replace(/\bbd(?= )/g, 'dibs')}${memories}`;
+    output.hookSpecificOutput.additionalContext = `${progress}${HUB_GUIDANCE}\n\n${workflow.replace(/\bbd(?= )/g, 'dibs')}${memories}`;
   }
   console.log(JSON.stringify(output));
 }
