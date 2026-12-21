@@ -13,6 +13,9 @@ what counts as the public interface.
 
 ### Added
 
+- Dispatch `host_worker`: a red CI job on main can run its worker on the
+  dispatch Mac, where it can build, run simulators and read the failing run;
+  every other bead keeps the sandbox (hub-jjg27).
 - `dibs moved` prints what closed since the last time it was run on this
   machine, how many closures cite a merged PR, what is in progress or blocked
   and how many decisions wait for the owner. `--one-line` gives the counts only;

@@ -1097,6 +1097,57 @@ class WorkerCommand(unittest.TestCase):
         self.assertIn("repo", log)
 
 
+class HostWorker(unittest.TestCase):
+    """hub-jjg27: a red CI job on main is the one bead that leaves the sandbox."""
+
+    HOST = ["sh", "-c", 'cat > "$2"; echo \'{"action":"blocked"}\' > "$1"', "sh", "{report}", "{root}/brief"]
+    CONTAINER = dict(image="dibs-worker:1", codex_home="/x/worker-codex", hosts=["api.example.com"], docker="docker")
+
+    def run_work(self, **changes):
+        row = dict(task(), **changes)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(d, "LOG", Path(tmp)), \
+                patch.object(d, "HOST_WORKER", self.HOST), patch.object(d, "CONTAINER", self.CONTAINER), \
+                patch.object(d, "container_work", return_value="container") as container:
+            root = Path(tmp) / "repo"
+            root.mkdir()
+            report = d.work(row, "org/app", root, "abc")
+            brief = (root / "brief").read_text() if (root / "brief").exists() else None
+            return report, brief, container.called
+
+    RED = dict(labels=["dispatch", "github-actions", "repo:app"], external_ref="github:org/app:nightly:validate")
+
+    def test_red_ci_job_on_main_runs_on_the_host_with_a_brief_that_says_so(self):
+        report, brief, container = self.run_work(**self.RED)
+        self.assertEqual(report, {"action": "blocked"})
+        self.assertFalse(container)
+        self.assertIn("on the dispatch host", brief)
+        self.assertIn("remote writes", brief)
+        self.assertNotIn("No host access", brief)
+
+    def test_everything_else_stays_in_the_container(self):
+        cases = dict(
+            ordinary={},
+            pr_head=dict(self.RED, repair=("7", "head")),
+            stuck_pr=dict(labels=["dispatch", "github-pr"], external_ref="github:org/app:pr:7"),
+            outside_text=dict(self.RED, labels=self.RED["labels"] + ["sentry"]),
+            label_without_source=dict(labels=["dispatch", "github-actions"]),
+        )
+        for name, changes in cases.items():
+            with self.subTest(name):
+                report, brief, container = self.run_work(**changes)
+                self.assertEqual((report, brief, container), ("container", None, True))
+
+    def test_sandboxed_brief_still_denies_host_access(self):
+        with patch.object(d, "HOST_WORKER", None):
+            self.assertIn("No host access", d.brief(dict(task(), **self.RED), "org/app", "abc"))
+
+    def test_invalid_argv_is_refused(self):
+        for bad in ([], "codex", ["{root}/run"], ["codex", ""]):
+            with self.subTest(bad), self.assertRaisesRegex(d.Refusal, "Invalid host_worker"):
+                d.worker_argv(bad, "host_worker")
+        self.assertIsNone(d.worker_argv(None, "host_worker"))
+
+
 USER = dict(name="_dibsworker", home="/Users/_dibsworker", work_root="/Users/Shared/dibs-dispatch")
 
 
