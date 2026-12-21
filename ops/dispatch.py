@@ -953,7 +953,7 @@ def finish(row, repo, root, sha, report, workflow=None):
         # Persist intent before the side effect. Never start another run after a lost response.
         call("bdh", "update", ident, "--set-metadata", "started_ci=" + sha)
         url = call("gh", "workflow", "run", workflow, "--ref", "main", "-R", repo)
-        if not url.startswith(f"https://github.com/{repo}/actions/runs/"):
+        if not url.lower().startswith(f"https://github.com/{repo.lower()}/actions/runs/"):
             return recover(row, "Check run ID after workflow dispatch at " + sha)
         number = url.rsplit("/", 1)[1]
         action = "run"
