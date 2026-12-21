@@ -61,6 +61,22 @@ const PRIORITY = z.number().int().min(0).max(4);
 // Labels are free-form here. policy.json may require one project label on
 // every create, so every create interface must carry labels.
 const LABEL = z.string().regex(/^[a-z\d][\w:.-]{0,63}$/i);
+const labelFilters = {
+  label: z
+    .array(LABEL)
+    .min(1)
+    .max(20)
+    .optional()
+    .describe('Require all of these labels.'),
+  label_any: z
+    .array(LABEL)
+    .min(1)
+    .max(20)
+    .optional()
+    .describe(
+      'Require at least one of these labels. Include current and previous repo: names together for renamed projects.'
+    )
+};
 const STATUS = z.enum(['open', 'in_progress', 'blocked', 'closed']);
 const ISSUE_TYPE = z.enum(['task', 'bug', 'feature', 'epic', 'chore']);
 // A gate reason as JSON text or the object itself. parseGate checks the shape,
@@ -68,7 +84,7 @@ const ISSUE_TYPE = z.enum(['task', 'bug', 'feature', 'epic', 'chore']);
 const GATE_REASON = z.union([z.string(), z.record(z.string(), z.unknown())]);
 
 /** @typedef {Pick<import('./policy.js').Policy, 'require_acceptance' | 'projects'>} CreatePolicy */
-/** @typedef {{method: string, path: string, params?: Record<string, string | number | undefined>, body?: object}} CoreRequest */
+/** @typedef {{method: string, path: string, params?: Record<string, string | string[] | number | undefined>, body?: object}} CoreRequest */
 /**
  * gateFormat reads the hub's human_gate setting; a gateway without one checks
  * gates against Principle 5.
@@ -148,7 +164,8 @@ export function createGateway(tokenFile, project_id, port, policyFile) {
     const url = new URL(base + '/v0/beads' + path);
     for (const [key, value] of Object.entries(params ?? {})) {
       if (value !== undefined) {
-        url.searchParams.set(key, String(value));
+        for (const part of Array.isArray(value) ? value : [value])
+          url.searchParams.append(key, String(part));
       }
     }
     let result;
@@ -339,9 +356,17 @@ async function withRevision(gateway, actor, result) {
 
 const TOOLS = Object.freeze({
   list: tool(
-    'List issues with an optional status filter.',
+    'Filter issues on the server before pagination. Keep filters unchanged when passing next_cursor as cursor.',
     {
-      status: STATUS.optional(),
+      status: STATUS.or(z.array(STATUS).min(1).max(4)).optional(),
+      ...labelFilters,
+      q: z
+        .string()
+        .trim()
+        .min(1)
+        .max(255)
+        .optional()
+        .describe('Search title or ID, case insensitive.'),
       due_before: z.iso.datetime({ offset: true }).optional(),
       due_after: z.iso.datetime({ offset: true }).optional(),
       limit: LIMIT,
@@ -364,11 +389,11 @@ const TOOLS = Object.freeze({
   ),
   ready: tool(
     'List unblocked issues ready for work.',
-    { limit: LIMIT },
-    ({ limit }) => ({
+    { ...labelFilters, limit: LIMIT },
+    (params) => ({
       method: 'GET',
       path: '/ready',
-      params: { limit }
+      params
     })
   ),
   create: tool(

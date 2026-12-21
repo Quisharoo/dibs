@@ -85,3 +85,43 @@ const recovered = await run(lost, 'contract/one', async (...args) => {
 });
 assert.deepEqual(await run(lost, 'contract/two'), recovered);
 assert.equal((await list()).length, 6);
+
+// The second label alone must also match, even on a later page.
+const scoped = {
+  label_any: ['repo:contract', 'repo:demo'],
+  status: ['open', 'blocked', 'in_progress']
+};
+const all = (await invokeTool(gateway, 'list', actor, { limit: 100 })).items;
+const expected = all
+  .filter(
+    (row) =>
+      scoped.status.includes(row.status) &&
+      row.labels?.some((l) => scoped.label_any.includes(l))
+  )
+  .map((row) => row.id);
+assert(expected.includes('ct-plan42') && expected.includes(first));
+const found = [];
+let cursor;
+do {
+  const page = await invokeTool(gateway, 'list', actor, {
+    ...scoped,
+    limit: 2,
+    cursor
+  });
+  found.push(...page.items.map((row) => row.id));
+  cursor = page.next_cursor;
+} while (cursor && found.length <= all.length);
+assert.deepEqual(found.sort(), expected.sort());
+const searched = await invokeTool(gateway, 'list', actor, {
+  ...scoped,
+  q: 'batch CONTRACT',
+  label: ['repo:contract']
+});
+assert.equal(searched.items.length, 6);
+const scopedReady = await invokeTool(gateway, 'ready', actor, {
+  label_any: ['repo:demo', 'repo:other']
+});
+assert.deepEqual(
+  scopedReady.items.map((i) => i.id),
+  ['ct-plan42']
+);
