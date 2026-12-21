@@ -476,6 +476,17 @@ class LatePushes(unittest.TestCase):
                 git("branch", "-D", "fix/it")
                 self.assertEqual(scan(), [])
 
+    def test_a_merged_head_missing_from_the_checkout_is_no_evidence_not_an_error(self):
+        # hub-otoav: a force-pushed branch left the merged head absent locally; git exits 128
+        # and every ops-sync run failed on it.
+        with tempfile.TemporaryDirectory() as directory:
+            run = lambda *args: subprocess.run(["git", "-C", directory, *args], check=True, capture_output=True, text=True)
+            run("init", "-q", "-b", "main")
+            run("-c", "user.name=T", "-c", "user.email=t@example.org", "-c", "commit.gpgsign=false",
+                "commit", "-q", "--allow-empty", "-m", "root")
+            head = run("rev-parse", "HEAD").stdout.strip()
+            self.assertIsNone(sync.missing_followup(directory, "a" * 40, head, head))
+
 
 class AutoMerge(unittest.TestCase):
     def run_with(self, prs, apply, refuse=()):

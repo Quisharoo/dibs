@@ -567,6 +567,8 @@ def missing_followup(checkout, base, tip, main):
             raise RuntimeError(f"Cannot check ancestry of {ancestor} and {descendant}")
         return result.returncode == 0
 
+    if subprocess.run([*git, "cat-file", "-e", f"{base}^{{commit}}"], check=False, timeout=15).returncode:
+        return None  # The merged head is gone (branch force-pushed): no evidence, and not an error.
     if not ancestor_of(base, tip):
         return None  # No evidence about a previous alert on this branch.
     if ancestor_of(tip, main):
