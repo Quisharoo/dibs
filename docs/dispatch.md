@@ -91,6 +91,25 @@ One run starts at most 12 beads. Optional `dispatch.json` settings:
   sandbox (no network, writes only to the checkout) comes from its own flags; a
   replacement command, such as Claude Code, must enforce the same itself.
 
+- `container` (hub-uzp4x): `{"image", "codex_home", "hosts"?, "docker"?}` runs
+  each worker as a Codex agent inside a Docker container instead of Codex's
+  Seatbelt over a host worktree. Absent keeps Seatbelt. The container holds a
+  self-contained `.git` (only the checkout's commit, no remotes), has loopback
+  of its own so the repo's tests run, drops every capability and joins an
+  internal network whose only neighbour is `ops/sandbox/sandbox-proxy.py`. The
+  proxy tunnels port 443 to `hosts` (default the OpenAI API names) and refuses
+  names that resolve to private addresses. `codex_home` is a folder holding a
+  **dedicated** worker `auth.json` (never `~/.codex`; dispatch refuses it); each
+  run gets a copy. Dependencies install in a throwaway container (Linux
+  binaries, registry access, no operator credentials), including nested
+  `package-lock.json` and `bun.lock` two folders deep. Build the image with
+  `docker build -t dibs-worker:1 ops/sandbox` on the dispatch Mac, then
+  `python3 ops/dispatch.py --dry-run <bead>` once. Replaces `worker` and
+  `worker_user`.
+- A bead needs exactly one `repo:` label: without one dispatch gates it to the
+  owner at once instead of defaulting to the workflow repository. Provider
+  errors (`gh`, network) before checkout back off to the next run and spend no
+  attempt, up to six times.
 - For work requiring a host, private media or measurements, add `needs:host`,
   `needs:media` or `needs:metrics` at intake. These labels restrict execution
   and never grant access. The checkout worker skips unknown needs too, except

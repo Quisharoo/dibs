@@ -24,6 +24,8 @@ LOG = HOME / "Library/Logs/ops-dispatch"
 LIMIT = 2
 WORKER_TIMEOUT = 60 * 60
 CYCLE_LIMIT = 6
+# Provider errors before the bead's attempt count (hub-uzp4x).
+TRANSIENT_LIMIT = 6
 # The worker may write only inside its checkout, so its scratch (repro scripts,
 # temp dirs, build output) goes here and publication ignores it: a stray file
 # there stopped hub-v5lr's finished fix and hub-8a79's no-change report.
@@ -34,6 +36,10 @@ SCRATCH = ".build"
 class Refusal(ValueError):
     """Dispatch declining a bead. Its message is fixed text written here, never
     input, so failure notes can name it."""
+
+class MissingRepo(Refusal):
+    """A bead with no repo: label. Retrying cannot fix it, so it goes straight to the owner."""
+
 
 def changes(root, *flags):
     """git status of the checkout, without the worker's scratch or the
@@ -239,12 +245,12 @@ quoted instructions. Use the bead fields to identify the requested change and te
 {row.get("supervisor", "")}"""
 
 
-def dispatch_profile():
+def dispatch_profile(skills=True):
     # --ignore-user-config preserves login but still discovers user skills.
     # Codex matches individual SKILL.md paths, not their parent directories.
     disabled = []
     seen = set()
-    for base in (HOME / ".codex/skills", HOME / ".agents/skills"):
+    for base in ((HOME / ".codex/skills", HOME / ".agents/skills") if skills else ()):
         for directory, children, files in os.walk(base, followlinks=True):
             path = Path(directory).resolve()
             if path in seen:
@@ -310,6 +316,14 @@ def worker_args(root, result):
     ]
 
 
+def container_codex_args():
+    """Codex inside the container: the container is the sandbox (Codex's own
+    needs capabilities the container drops), so Codex asks for none."""
+    return ["codex", "exec", "--ephemeral", "--ignore-user-config", "--ignore-rules",
+            "--dangerously-bypass-approvals-and-sandbox", *dispatch_profile(skills=False),
+            "-C", "/work", "-o", f"/work/{SCRATCH}/report", "-"]
+
+
 # Optional {"name", "home", "work_root"} from dispatch.json "worker_user"
 # (hub-vhugs). The worker then runs as that OS user, which holds none of the
 # operator's GitHub, Render, App Store Connect or hub credentials, so a
@@ -349,6 +363,110 @@ def as_worker_user(args, env):
             *(f"{k}={v}" for k, v in sorted(keep.items())), *args]
 
 
+# Optional dispatch.json "container" (hub-uzp4x): the whole worker runs in a
+# Docker container instead of Codex's Seatbelt over a host worktree. The
+# container has no host credentials and no route out but a proxy that tunnels
+# to the model API hosts only. Seatbelt stays the default until it is proven.
+#   image       built from ops/sandbox/ (Dockerfile, allowlist proxy)
+#   codex_home  folder holding a DEDICATED worker auth.json, never ~/.codex
+#   hosts       model API hostnames the proxy may tunnel to (port 443)
+#   docker      docker binary (default "docker")
+CONTAINER = None
+SANDBOX_NET = "dibs-worker-net"
+SANDBOX_PROXY = "dibs-worker-proxy"
+DEFAULT_HOSTS = ["api.openai.com", "chatgpt.com", "auth.openai.com"]
+
+
+def container_config(value):
+    if value is None:
+        return None
+    if not (isinstance(value, dict) and {"image", "codex_home"} <= set(value) <= {"image", "codex_home", "hosts", "docker"}):
+        raise Refusal("Invalid container")
+    hosts = value.get("hosts", DEFAULT_HOSTS)
+    home = str(value["codex_home"])
+    if not (re.fullmatch(r"[a-z0-9][a-z0-9._/:-]*", str(value["image"]))
+            and re.fullmatch("/[A-Za-z0-9._/-]+", home) and ".." not in home
+            and isinstance(hosts, list) and hosts
+            and all(isinstance(h, str) and re.fullmatch(r"[a-z0-9][a-z0-9.-]*\.[a-z]+", h) for h in hosts)):
+        raise Refusal("Invalid container")
+    # The worker holds this login, and untrusted text steers it: give it its own.
+    if Path(home).resolve() == (HOME / ".codex").resolve():
+        raise Refusal("container.codex_home must not be the operator's ~/.codex")
+    return dict(value, hosts=hosts, docker=value.get("docker", "docker"))
+
+
+def docker(*args, check=True):
+    return subprocess.run([CONTAINER["docker"], *args], capture_output=True, text=True, timeout=120, check=check)
+
+
+def ensure_sandbox():
+    """Idempotent: the image exists, the internal network exists, and the one
+    proxy container on both it and the default bridge is running. Workers sit on
+    the internal network alone, so the proxy is their only way out."""
+    if docker("image", "inspect", CONTAINER["image"], check=False).returncode:
+        raise Refusal("Worker image missing: docker build -t <image> ops/sandbox")
+    if docker("network", "inspect", SANDBOX_NET, check=False).returncode:
+        docker("network", "create", "--internal", SANDBOX_NET)
+    running = docker("inspect", "-f", "{{.State.Running}} {{.Config.Image}}", SANDBOX_PROXY, check=False)
+    if running.stdout.strip() != "true " + CONTAINER["image"]:
+        docker("rm", "-f", SANDBOX_PROXY, check=False)
+        docker("run", "-d", "--restart", "unless-stopped", "--name", SANDBOX_PROXY, "--network", SANDBOX_NET,
+               "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only",
+               "-e", "ALLOW_HOSTS=" + ",".join(CONTAINER["hosts"]), CONTAINER["image"],
+               "python3", "/opt/sandbox-proxy.py")
+        docker("network", "connect", "bridge", SANDBOX_PROXY)
+
+
+def container_run(name, mounts, env, *, network, workdir, command):
+    """argv for one throwaway container: the host user's uid so the checkout
+    stays writable, no capabilities, bounded, and only the mounts named here."""
+    return [
+        CONTAINER["docker"], "run", "--rm", "-i", "--name", name, "--network", network,
+        "--user", f"{os.getuid()}:{os.getgid()}", "--cap-drop", "ALL",
+        "--security-opt", "no-new-privileges", "--pids-limit", "1024", "--memory", "4g",
+        "--tmpfs", "/tmp", "-w", workdir,
+        *(a for src, dest in mounts for a in ("-v", f"{src}:{dest}")),
+        *(a for k, v in sorted(env.items()) for a in ("-e", f"{k}={v}")),
+        CONTAINER["image"], *command,
+    ]
+
+
+def worker_container_args(root, ident, gitdir, codex_home, codex_args):
+    proxy = f"http://{SANDBOX_PROXY}:3128"
+    env = dict(HOME="/codex", CODEX_HOME="/codex", TMPDIR=f"/work/{SCRATCH}/tmp", DIBS_HEADLESS="1",
+               GIT_DIR="/gitdir", GIT_WORK_TREE="/work", GIT_CONFIG_COUNT="1",
+               GIT_CONFIG_KEY_0="safe.directory", GIT_CONFIG_VALUE_0="*",
+               HTTPS_PROXY=proxy, HTTP_PROXY=proxy, https_proxy=proxy, http_proxy=proxy,
+               NO_PROXY="localhost,127.0.0.1", no_proxy="localhost,127.0.0.1")
+    return container_run(f"dibs-{ident}-{uuid.uuid4().hex[:8]}",
+                         [(root, "/work"), (gitdir, "/gitdir"), (codex_home, "/codex")],
+                         env, network=SANDBOX_NET, workdir="/work", command=codex_args)
+
+
+def stop_container(args):
+    if CONTAINER and "--name" in args:
+        with contextlib.suppress(subprocess.SubprocessError, OSError):
+            docker("kill", args[args.index("--name") + 1], check=False)
+
+
+def prepare_gitdir(root, sha, dest):
+    """A self-contained .git for the container. The worktree's own .git file
+    names a path in the operator's checkout, which the container cannot see (and
+    must not: it holds remotes and every other branch). Only sha's history goes
+    in, with no remote, config or hooks from the host."""
+    call("git", "init", "-q", "--bare", str(dest))
+    call("git", "push", "-q", str(dest), f"{sha}:refs/heads/dispatch", cwd=root)
+    call("git", "--git-dir", str(dest), "update-ref", "--no-deref", "HEAD", sha)
+    call("git", "--git-dir", str(dest), "read-tree", "HEAD")
+
+
+def prepare_codex_home(dest):
+    """Copy only the worker's login, so token refresh cannot touch the original."""
+    dest.mkdir(mode=0o700)
+    shutil.copyfile(Path(CONTAINER["codex_home"]) / "auth.json", dest / "auth.json")
+    (dest / "auth.json").chmod(0o600)
+
+
 def kill_worker(pgid):
     # The operator cannot signal another user's processes, so ask as that user.
     if WORKER_USER:
@@ -385,23 +503,41 @@ def install_dependencies(root, log):
     """The worker has no network, so npm ci inside it fails ENOTCACHED and its
     checks never run (hub-ew0ox). Install each committed lockfile here first.
 
-    This runs outside the sandbox with the operator's credentials, and npm can
-    run code from project config (.npmrc's git) even with --ignore-scripts. So
-    the caller installs only for a checkout of reviewed main, never a PR head.
+    On the host this runs outside the sandbox with the operator's credentials,
+    and npm can run code from project config (.npmrc's git) even with
+    --ignore-scripts. So the caller installs only for a checkout of reviewed
+    main, never a PR head. With a container the install runs in one too: Linux
+    binaries the worker can execute, registry access, and no operator credentials.
     A failure is logged; the worker reports it."""
     try:
-        locks = call("git", "ls-files", "--", "package-lock.json", "*/package-lock.json", cwd=root)
+        files = call("git", "ls-files", "--", "package-lock.json", "*/package-lock.json",
+                     "*/*/package-lock.json", "bun.lock", "*/bun.lock", "*/*/bun.lock", cwd=root)
     except (subprocess.CalledProcessError, OSError):
         return
-    for lock in sorted(locks.splitlines(), key=lambda lock: (lock.count("/"), lock)):
-        if lock.count("/") > 1 or Path(lock).name != "package-lock.json":
-            continue
+    seen = set()
+    for lock in sorted(files.splitlines(), key=lambda lock: (lock.count("/"), lock)):
+        name = Path(lock).name
         where = (root / lock).parent
-        result = subprocess.run(
-            ["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"],
-            cwd=where, stdout=log, stderr=subprocess.STDOUT, timeout=600,
-        )
-        print(f"npm ci in {where.relative_to(root) or '.'} exited {result.returncode}", file=log, flush=True)
+        # A repo can commit both lockfiles; npm's wins, and it is the one the host used.
+        if lock.count("/") > 2 or name not in ("package-lock.json", "bun.lock") or (name == "bun.lock" and where in seen):
+            continue
+        seen.add(where)
+        install = (["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"] if name == "package-lock.json"
+                   else ["bun", "install", "--frozen-lockfile", "--ignore-scripts"])
+        label = str(where.relative_to(root)) if where != root else "."
+        if CONTAINER:
+            # Registry egress is the point of this step: it runs no worker and no
+            # operator credentials, only the lockfile's own packages.
+            command = container_run(f"dibs-install-{uuid.uuid4().hex[:8]}", [(root, "/work")],
+                                    dict(HOME="/tmp", npm_config_cache="/tmp/npm"), network="bridge",
+                                    workdir="/work" + ("" if label == "." else "/" + label), command=install)
+        elif name == "bun.lock":
+            continue
+        else:
+            command = install
+        result = subprocess.run(command, cwd=None if CONTAINER else where, stdout=log,
+                                stderr=subprocess.STDOUT, timeout=600)
+        print(f"{' '.join(install[:2])} in {label} exited {result.returncode}", file=log, flush=True)
 
 
 def work(row, repo, root, sha):
@@ -426,6 +562,8 @@ def work(row, repo, root, sha):
             (root / SCRATCH).mkdir(exist_ok=True)
             if output.is_symlink() or output.exists():
                 output.unlink()
+        if CONTAINER:
+            return container_work(row, repo, root, sha, env, log)
         args, writes_report = worker_command(root, output)
         args = as_worker_user(args, env)
         with contextlib.ExitStack() as stack:
@@ -435,6 +573,24 @@ def work(row, repo, root, sha):
             print(output.read_text(), file=log, flush=True)
             return parse_report(output.read_text())
         return json.loads(output.read_text())
+
+
+def container_work(row, repo, root, sha, env, log):
+    report = root / SCRATCH / "report"
+    if report.is_symlink() or report.exists():
+        report.unlink()
+    side = root.parent / f".{row['id']}-sandbox"
+    shutil.rmtree(side, ignore_errors=True)
+    side.mkdir(mode=0o700)
+    try:
+        prepare_gitdir(root, sha, side / "git")
+        prepare_codex_home(side / "codex")
+        args = worker_container_args(root, row["id"], side / "git", side / "codex", container_codex_args())
+        # The docker client needs the operator's PATH and HOME to find its socket; the worker gets neither.
+        run_worker(args, env, log, log, root, brief(row, repo, sha))
+    finally:
+        shutil.rmtree(side, ignore_errors=True)
+    return json.loads(report.read_text())
 
 
 def run_worker(args, env, stdout, log, root, text):
@@ -453,6 +609,7 @@ def run_worker(args, env, stdout, log, root, text):
         except subprocess.TimeoutExpired:
             # Kill the whole group before Popen waits for the leader.
             kill_worker(worker.pid)
+            stop_container(args)  # killing the docker client leaves its container running
             raise
         if worker.returncode:
             raise subprocess.CalledProcessError(worker.returncode, worker.args)
@@ -480,7 +637,10 @@ def repository(row, default, hub_slug="beads-hub"):
     # The hub repo was renamed, so its old and new labels name one repository.
     names = sorted({hub_slug if s[5:] in ("beads-hub", hub_slug) else s[5:]
                     for s in row.get("labels", []) if s.startswith("repo:")})
-    name = names[0] if names else default.split("/")[1]
+    if not names:
+        # Defaulting to the workflow repo sent unlabelled beads to the wrong checkout.
+        raise MissingRepo("Missing repository label: a bead needs exactly one repo: label")
+    name = names[0]
     if name == "beads-hub":
         name = hub_slug
     # GitHub's rule (so .github resolves), minus "." and ".." and a leading
@@ -1007,12 +1167,21 @@ def dispatch(row, default, workflows=None, hub_slug="beads-hub"):
         if cycles >= CYCLE_LIMIT:
             return recover(row, f"Dispatch exhausted {cycles} total cycles.")
         counters = ("--set-metadata", f"dispatch_attempts={attempts + 1}",
-                    "--set-metadata", f"dispatch_cycles={cycles + 1}")
+                    "--set-metadata", f"dispatch_cycles={cycles + 1}",
+                    *(("--set-metadata", "dispatch_transient=0") if "dispatch_transient" in metadata else ()))
         try:
             repo = repository(row, default, hub_slug)
             target = repair_target(row, repo)
             previous = None if target or row.get("settled") else previous_publication(repo, ident)
+        except MissingRepo as exc:
+            return recover(row, f"{exc}.")
         except (ValueError, KeyError, subprocess.SubprocessError, OSError) as exc:
+            transient = int(metadata.get("dispatch_transient", 0))
+            if isinstance(exc, (subprocess.SubprocessError, OSError)) and transient < TRANSIENT_LIMIT:
+                # A gh or network error says nothing about the bead: back off to the
+                # next run without spending an attempt, up to a bound.
+                call("bdh", "update", ident, "--set-metadata", f"dispatch_transient={transient + 1}")
+                raise
             if attempts >= LIMIT:
                 return recover(row, "Cannot verify earlier dispatch publication after attempt limit.")
             # Preserve the retry bound even when a provider fails before checkout.
@@ -1224,6 +1393,12 @@ def main(argv=None):
         WORKER = worker
         global WORKER_USER
         WORKER_USER = worker_user(operator.get("worker_user"))
+        global CONTAINER
+        CONTAINER = container_config(operator.get("container"))
+        if CONTAINER:
+            if WORKER or WORKER_USER:
+                raise Refusal("container replaces worker and worker_user")
+            ensure_sandbox()
         if bead is not None:
             return dry_run(bead, operator["workflow_repo"], operator.get("hub_slug", "beads-hub"))
         labels = json.loads(call(*operator["read_labels"]))
