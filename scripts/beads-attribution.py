@@ -10,6 +10,7 @@ import re
 import subprocess
 import sys
 import time
+import tempfile
 
 AGENT_ENV = {
     "claude": ("CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID", "CLAUDECODE"),
@@ -93,6 +94,35 @@ def identity(machine, env, process, ancestor_tool):
     if session:
         metadata["session"] = session
     return f"{machine}/{tool}/{label}", metadata
+
+
+GRAPH_HELP = """Create related tasks atomically with dibs create --graph plan.json --json.
+Use a fresh explicit first node id with your space prefix, for example
+{"nodes":[{"key":"a","id":"demo-plan42","title":"Prepare","labels":["repo:demo"],"acceptance_criteria":"Prepared"},{"key":"b","title":"Ship","labels":["repo:demo"],"acceptance_criteria":"Shipped","deps":[{"target":"a","type":"blocks"}]}]}
+Invalid plans commit nothing. After an interrupted reply, show the first id.
+Retry the same plan with the same id. An existing id refuses the whole retry.
+Markdown --file is unavailable over Beads HTTP v0. Use --graph instead."""
+
+
+def create_graph(binary, args, index, metadata):
+    # Native graph mode rejects top-level --metadata. Carry attribution on
+    # every node while leaving validation and the transaction to Beads.
+    flag, equals, path = args[index].partition("=")
+    if not equals:
+        path = args[index + 1]
+    plan = json.loads(Path(path).read_bytes())
+    if not plan["nodes"][0].get("id", "").strip():
+        raise ValueError("Set a stable first node id for safe retries. See dibs create --help.")
+    for node in plan["nodes"]:
+        node.setdefault("metadata", {})["created_via"] = metadata
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".json") as staged:
+        json.dump(plan, staged)
+        staged.flush()
+        if equals:
+            args[index] = flag + "=" + staged.name
+        else:
+            args[index + 1] = staged.name
+        return subprocess.run([binary, *args]).returncode
 
 
 def create_arguments(args, metadata):
@@ -1027,11 +1057,24 @@ def main(machine, binary, args):
                 return claim(binary, args, metadata, process)
     if args and args[0] in ("close", "done") and os.environ.get("BEADS_DIR"):
         return close_claims(binary, args)
-    if args[:1] in (["gate"], ["help"]) or any(arg in ("-h", "--help") for arg in args):
+    flags = args[:args.index("--")] if "--" in args else args
+    if args[:1] in (["gate"], ["help"]) or any(arg in ("-h", "--help") for arg in flags):
+        if args[:1] in (["create"], ["new"]) or args[:2] in (["help", "create"], ["help", "new"]):
+            print(GRAPH_HELP, flush=True)
         return relay(binary, args, rename=True)
     if args[:1] == ["ready"]:
         return relay(binary, args, rename=False)
     if args and args[0] in ("create", "new"):
+        if sum(flag.partition("=")[0] == "--graph" for flag in flags) > 1:
+            print("Supply one --graph plan per transaction.", file=sys.stderr)
+            return 2
+        for index, flag in enumerate(flags):
+            if flag.partition("=")[0] == "--graph":
+                try:
+                    return create_graph(binary, args, index, metadata)
+                except (ValueError, KeyError, TypeError, AttributeError, IndexError, OSError) as error:
+                    print(f"Invalid graph: {error}", file=sys.stderr)
+                    return 2
         try:
             args = create_arguments(args, metadata)
         except (ValueError, TypeError, AttributeError, IndexError, OSError):

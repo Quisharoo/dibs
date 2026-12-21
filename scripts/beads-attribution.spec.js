@@ -1164,6 +1164,27 @@ exit 3
   assert.equal(result.stderr, 'warning\n');
 });
 
+test('create help gives a retry-safe graph example before native help', () => {
+  for (const args of [
+    ['create', '--help'],
+    ['help', 'create'],
+    ['new', '-h']
+  ]) {
+    const result = spawnSync('python3', [script, '/bin/echo', ...args], {
+      env: { ...process.env, BEADS_HUB_MACHINE: 'test' },
+      encoding: 'utf8'
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /dibs create --graph plan.json/);
+    const example = JSON.parse(
+      result.stdout.split('\n').find((line) => line.startsWith('{')) ?? '{}'
+    );
+    assert.ok(example.nodes[0].id);
+    assert.equal(example.nodes[1].deps[0].target, example.nodes[0].key);
+    assert.ok(result.stdout.endsWith(args.join(' ') + '\n'));
+  }
+});
+
 test('gate and help output name dibs, never a bare bd, and keep task ids and paths', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'dibs-gate-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
