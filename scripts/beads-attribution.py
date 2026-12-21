@@ -111,12 +111,17 @@ def create_graph(binary, args, index, metadata):
     if not equals:
         path = args[index + 1]
     plan = json.loads(Path(path).read_bytes())
+    if not plan["nodes"][0].get("id", "").strip():
+        raise ValueError("Set a stable first node id for safe retries. See dibs create --help.")
     for node in plan["nodes"]:
         node.setdefault("metadata", {})["created_via"] = metadata
     with tempfile.NamedTemporaryFile(mode="w", suffix=".json") as staged:
         json.dump(plan, staged)
         staged.flush()
-        args[index + (not equals)] = flag + "=" + staged.name if equals else staged.name
+        if equals:
+            args[index] = flag + "=" + staged.name
+        else:
+            args[index + 1] = staged.name
         return subprocess.run([binary, *args]).returncode
 
 
@@ -1061,6 +1066,9 @@ def main(machine, binary, args):
         if "--help" in flags or "-h" in flags:
             print(GRAPH_HELP, flush=True)
         else:
+            if sum(flag.partition("=")[0] == "--graph" for flag in flags) > 1:
+                print("Supply one --graph plan per transaction.", file=sys.stderr)
+                return 2
             for index, flag in enumerate(flags):
                 if flag.partition("=")[0] == "--graph":
                     try:
