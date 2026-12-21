@@ -6,7 +6,9 @@ Built on [Beads](https://github.com/gastownhall/beads).
 
 ## Agent: start here
 
-Find your situation and follow that page exactly.
+Joining a hub that already exists? Ask its owner for an invite (**Copy invite
+for an agent** on their owner page). It lists every step and holds no key.
+Otherwise find your situation and follow that page exactly.
 
 | You are                                                               | Follow                                                                                |
 | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
