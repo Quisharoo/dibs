@@ -831,6 +831,7 @@ test('binds tokens from connectors that omit resource to the MCP audience', asyn
       'close',
       'comment',
       'create',
+      'create_batch',
       'dep_add',
       'dep_remove',
       'gate',
