@@ -1128,10 +1128,10 @@ class HostWorker(unittest.TestCase):
     HOST = ["sh", "-c", 'cat > "$2"; echo \'{"action":"blocked"}\' > "$1"', "sh", "{report}", "{root}/brief"]
     CONTAINER = dict(image="dibs-worker:1", codex_home="/x/worker-codex", hosts=["api.example.com"], docker="docker")
 
-    def run_work(self, **changes):
+    def run_work(self, container=CONTAINER, **changes):
         row = dict(task(), **changes)
         with tempfile.TemporaryDirectory() as tmp, patch.object(d, "LOG", Path(tmp)), \
-                patch.object(d, "HOST_WORKER", self.HOST), patch.object(d, "CONTAINER", self.CONTAINER), \
+                patch.object(d, "HOST_WORKER", self.HOST), patch.object(d, "CONTAINER", container), \
                 patch.object(d, "container_work", return_value="container") as container:
             root = Path(tmp) / "repo"
             root.mkdir()
@@ -1161,6 +1161,14 @@ class HostWorker(unittest.TestCase):
             with self.subTest(name):
                 report, brief, container = self.run_work(**changes)
                 self.assertEqual((report, brief, container), ("container", None, True))
+
+    def test_without_a_container_every_bead_runs_on_the_host(self):
+        for changes in ({}, dict(labels=["dispatch", "github-pr"], external_ref="github:org/app:pr:7")):
+            with self.subTest(changes):
+                report, brief, container = self.run_work(container=None, **changes)
+                self.assertEqual((report, container), ({"action": "blocked"}, False))
+                self.assertIn("on the dispatch host", brief)
+                self.assertNotIn("No host access", brief)
 
     def test_sandboxed_brief_still_denies_host_access(self):
         with patch.object(d, "HOST_WORKER", None):

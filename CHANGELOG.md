@@ -65,6 +65,9 @@ what counts as the public interface.
 - Dispatch repairs its own stuck PRs again: the owner's name is compared without
   regard to case, as GitHub does (hub-mdz3m).
 
+- Dispatch with `host_worker` and no `container` runs every task on the host,
+  with a brief that says so (hub-jjg27).
+
 - Dispatch gates a bead with no `repo:` label to the owner instead of defaulting
   to the workflow repository, and no longer spends an attempt on a transient
   `gh` error.

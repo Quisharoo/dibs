@@ -97,7 +97,8 @@ One run starts at most 12 beads. Optional `dispatch.json` settings:
   Mac as the operator, so it can build, run simulators, read the failing run
   with `gh` and clean up the machine; its brief, not a sandbox, keeps remote
   writes with the supervisor. A PR head, Sentry or Better Stack input and every
-  other bead keep the configured sandbox. Works alongside `container`.
+  other bead keep the configured sandbox. Works alongside `container`; with no
+  `container` set, every bead runs this worker on the host.
 - `container` (hub-uzp4x): `{"image", "codex_home", "hosts"?, "docker"?}` runs
   each worker as a Codex agent inside a Docker container instead of Codex's
   Seatbelt over a host worktree. Absent keeps Seatbelt. The container holds a
