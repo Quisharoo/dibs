@@ -138,7 +138,125 @@ def stale(binary, args):
     return 0
 
 
+def movement(rows, gates, page, since, now, brief):
+    closed, active, stuck = [], [], []
+    for row in rows:
+        if row.get("issue_type") == "gate":
+            continue
+        status = row["status"]
+        if status == "closed":
+            at = timestamp(row["closed_at"])
+            if since < at <= now:
+                closed.append(row)
+        if status == "in_progress":
+            active.append(row)
+        if status == "blocked" or (status == "in_progress" and row.get("lease_expires_at")
+                                   and timestamp(row["lease_expires_at"]) <= now):
+            stuck.append(row)
+    closed.sort(key=lambda r: timestamp(r["closed_at"]), reverse=True)
+    merged = sum(1 for r in closed if re.search(
+        r"\bmerged\b", r.get("close_reason") or "", re.I) and re.search(
+        r"(?:#|/pull/|\bPR\s+)\d+", r["close_reason"], re.I))
+    waiting = sum(g["status"] == "open" and g.get("await_type") == "human" for g in gates)
+    parts = [f"Dibs moved since {since.isoformat(timespec='seconds').replace('+00:00', 'Z')}",
+             f"{len(closed)} closed ({merged} citing a merged PR)"]
+    lines = []
+    for label, group in [("Closed", closed), ("In progress", active), ("Stuck", stuck)]:
+        if label != "Closed":
+            parts.append(f"{len(group)} {label.lower()}")
+        if not brief and group:
+            lines.append(label)
+            for row in group[:3]:
+                title = " ".join(row["title"].split())
+                lines.append(f"  {row['id']} {title[:77] + '...' if len(title) > 80 else title}")
+    parts.append(f"{waiting} waiting on you")
+    return "\n".join([" · ".join(parts), *lines, page] if not brief else [" · ".join(parts + [page])])
+
+
+def moved(binary, args):
+    import argparse
+    from concurrent.futures import ThreadPoolExecutor
+    from pathlib import Path
+    from time import monotonic
+
+    parser = argparse.ArgumentParser(prog="dibs moved", description=(
+        "Closed counts non-gate beads closed since the last successful report on this machine "
+        "(first run: 24h). Merged counts those whose close reason mentions merged and a PR number. "
+        "In progress counts current in_progress beads, including expired leases. Stuck counts "
+        "blocked beads and expired in-progress leases. Waiting counts open human gates. "
+        "Shows up to three titles per group, newest closures first."))
+    parser.add_argument("--since", help="override the window with e.g. 2h, 7d or an ISO timestamp (UTC by default)")
+    parser.add_argument("--one-line", action="store_true", help="counts only, without advancing the window")
+    options = parser.parse_args(args)
+    now = datetime.now(timezone.utc)
+    cursor = Path("moved-since")
+    since = now - timedelta(days=1)
+    if options.since is not None:
+        try:
+            duration = re.fullmatch(r"(\d+)([mhd])", options.since)
+            if duration:
+                since = now - timedelta(minutes=int(duration[1]) * {"m": 1, "h": 60, "d": 1440}[duration[2]])
+            else:
+                since = timestamp(options.since)
+                if not since.tzinfo:
+                    since = since.replace(tzinfo=timezone.utc)
+                since = since.astimezone(timezone.utc)
+            if since > now:
+                raise ValueError()
+        except (ValueError, OverflowError):
+            parser.error("use a past ISO timestamp or a duration such as 24h")
+    else:
+        try:
+            saved = timestamp(cursor.read_text().strip())
+            if saved.tzinfo and saved <= now:
+                since = saved
+        except (OSError, ValueError):
+            pass
+
+    deadline = monotonic() + 1.7
+
+    def read(*command):
+        return subprocess.run(command, timeout=max(0, deadline - monotonic()), check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def issues(*flags):
+        rows = json.loads(read(binary, *flags, "--limit=0", "--json"))
+        if rows is not None and not isinstance(rows, list):
+            raise ValueError()
+        return rows or []
+
+    def closures():
+        try:
+            return issues("list", "--status=closed", "--closed-after", since.isoformat())
+        except subprocess.CalledProcessError:
+            # Older HTTP clients cannot express every list filter.
+            return issues("list", "--status=closed")
+
+    try:
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            owner = pool.submit(read, Path(binary).with_name("bdh"), "open", "--print-only")
+            gates = pool.submit(issues, "gate", "list")
+            closed = pool.submit(closures)
+            current = issues("list")
+            page = owner.result()
+            if not page.startswith("https://"):
+                raise ValueError()
+            report = movement(current + closed.result(), gates.result(), page, since, now, options.one_line)
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, AttributeError):
+        print("hub unreachable")
+        return 0
+    print(report, flush=True)
+    if not options.one_line:
+        try:
+            cursor.write_text(now.isoformat())
+        except OSError:
+            print("Could not save the report window.", file=sys.stderr)
+    return 0
+
+
 def main(binary, args):
+    if args[0] == "moved":
+        return moved(binary, args[1:])
     # Native backends, invalid commands and unrelated failures keep their exact
     # output and exit status. Never interpret authentication errors as no hits.
     original = subprocess.run([binary, *args], capture_output=True)

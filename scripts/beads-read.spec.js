@@ -171,3 +171,72 @@ test('hub list directs callers to the thread without silently dropping replies o
   assert.equal(run(args, 'native').stdout.trim(), 'native output');
   assert.equal(run(args, 'denied').stderr.trim(), 'unauthorized');
 });
+
+test('moved reports work since the last successful manual read', (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'moved-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const binary = join(cwd, 'bd-hub');
+  const owner = join(cwd, 'bdh');
+  writeFileSync(
+    owner,
+    `#!/bin/sh
+[ "$*" = "open --print-only" ] || exit 1
+echo https://hub.example/owner
+`,
+    { mode: 0o700 }
+  );
+  writeFileSync(
+    binary,
+    `#!/bin/sh
+case "$*" in
+  "gate list --limit=0 --json") echo '[{"status":"open","await_type":"human"},{"status":"closed","await_type":"human"},{"status":"open","await_type":"timer"}]' ;;
+  "list --status=closed --closed-after "*) echo '[
+    {"id":"a","title":"First","status":"closed","closed_at":"2025-01-02T00:00:00Z","close_reason":"Merged org/project#42 (Bead: a)"},
+    {"id":"b","title":"Second","status":"closed","closed_at":"2025-01-03T00:00:00Z","close_reason":"PR #3 opened"},
+    {"id":"c","title":"Outside","status":"closed","closed_at":"2025-01-01T00:00:00Z"}]' ;;
+  "list --limit=0 --json") echo '[
+    {"id":"d","title":"Build","status":"in_progress"},
+    {"id":"e","title":"Blocked","status":"blocked"},
+    {"id":"f","title":"Expired","status":"in_progress","lease_expires_at":"2020-01-01T00:00:00Z"}]' ;;
+  *) exit 1 ;;
+esac
+`,
+    { mode: 0o700 }
+  );
+  const report = (/** @type {string[]} */ ...args) => {
+    const result = spawnSync('python3', [script, binary, 'moved', ...args], {
+      cwd,
+      encoding: 'utf8'
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stderr, '');
+    return result.stdout;
+  };
+  const cursor = join(cwd, 'moved-since');
+  writeFileSync(cursor, '2025-01-01T00:00:00Z');
+  const summary =
+    'Dibs moved since 2025-01-01T00:00:00Z · 2 closed (1 citing a merged PR) · 2 in progress · 2 stuck · 1 waiting on you';
+  const work = `In progress
+  d Build
+  f Expired
+Stuck
+  e Blocked
+  f Expired
+https://hub.example/owner
+`;
+  assert.equal(
+    report('--one-line'),
+    summary + ' · https://hub.example/owner\n'
+  );
+  assert.equal(report(), summary + '\nClosed\n  b Second\n  a First\n' + work);
+  assert.equal(
+    report('--since', '2025-01-04'),
+    'Dibs moved since 2025-01-04T00:00:00Z · 0 closed (0 citing a merged PR) · 2 in progress · 2 stuck · 1 waiting on you\n' +
+      work
+  );
+  const saved = readFileSync(cursor, 'utf8');
+  assert.notEqual(saved, '2025-01-01T00:00:00Z');
+  writeFileSync(binary, '#!/bin/sh\nexit 1\n');
+  assert.equal(report(), 'hub unreachable\n');
+  assert.equal(readFileSync(cursor, 'utf8'), saved);
+});

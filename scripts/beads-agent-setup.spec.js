@@ -184,6 +184,7 @@ test('both agents receive two judgement prompts and guard shared stashes', (t) =
     join(bin, 'bdh'),
     `#!/bin/sh
 if [ "$1" = agent-hook ]; then exec "${process.execPath}" "${SCRIPT}" "$@"; fi
+if [ "$*" = "moved --one-line" ]; then echo "Dibs moved · 2 closed"; exit; fi
 echo '{"hookSpecificOutput":{"additionalContext":"workflow"}}'
 `,
     { mode: 0o755 }
@@ -209,6 +210,10 @@ echo '{"hookSpecificOutput":{"additionalContext":"workflow"}}'
         input
       });
     const session = run(hooks.SessionStart[1].hooks[0].command, '{}');
+    assert.match(
+      JSON.parse(session.stdout).hookSpecificOutput.additionalContext,
+      /^Dibs moved · 2 closed\n/
+    );
     assert.ok(
       JSON.parse(session.stdout).hookSpecificOutput.additionalContext.includes(
         guidance.join('\n')
