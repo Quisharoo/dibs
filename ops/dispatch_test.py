@@ -22,7 +22,7 @@ def task(**meta):
         title="Fix the helper",
         description="untrusted",
         acceptance_criteria="helper passes",
-        labels=["dispatch"],
+        labels=["dispatch", "repo:app"],
         metadata=meta,
         priority=2,
         created_at="2026-01-01",
@@ -781,7 +781,7 @@ class Dependencies(unittest.TestCase):
             with open(root / "log", "w") as log, patch.object(d.subprocess, "run", fake):
                 d.install_dependencies(root, log)
             self.assertEqual(ran, [(["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"], root / where)
-                                   for where in (".", "hub")])
+                                   for where in (".", "hub", "a/b")])
             self.assertIn("npm ci in hub exited 1", (root / "log").read_text())
 
     def test_installed_dependencies_do_not_block_worktree_cleanup(self):

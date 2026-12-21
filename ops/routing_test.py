@@ -23,7 +23,7 @@ class Routing(unittest.TestCase):
             self.assertIn("needs:agent", call.call_args.args)
 
     def test_settled_source_skips_checkout_attempt_and_model(self):
-        row = dict(task(), labels=["github-pr", "dispatch"], external_ref="github:org/app:pr:7")
+        row = dict(task(), labels=["github-pr", "dispatch", "repo:app"], external_ref="github:org/app:pr:7")
         held = dict(row, status="in_progress", assignee="worker")
         with patch.object(d, "board", return_value=[held]), patch.object(d, "checkout") as checkout, \
                 patch.object(d, "call", return_value=json.dumps({"state": "MERGED"})) as call:

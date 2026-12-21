@@ -20,7 +20,10 @@ what counts as the public interface.
   records attribution per node. See `dibs create --help` for an example.
 - `list` and `ready` filter by all (`label`) or any (`label_any`) supplied
   labels. `list` also accepts multiple statuses and title or ID search via `q`.
-
+- `dispatch.json` accepts `container`: dispatch workers run in a Docker
+  container with their own loopback, no host credentials and egress only to the
+  model API through an allowlist proxy. Omit it to keep Seatbelt. See
+  [Dispatch](docs/dispatch.md).
 - ops-sync reruns the failed jobs of a watched workflow once when no test step
   ran (startup failure, runner selection, queue timeout) and counts the rerun in
   `~/.local/state/beads-hub/infra-reruns.jsonl`. `ops/runner_watchdog.py`
@@ -41,6 +44,12 @@ what counts as the public interface.
 - `create`, `update` and `close` replies include the issue's `revision`, so the
   next update needs no `show` call.
 - Gateway request logs name the path and, for a refusal, the reason.
+
+### Changed
+
+- Dispatch gates a bead with no `repo:` label to the owner instead of defaulting
+  to the workflow repository, and no longer spends an attempt on a transient
+  `gh` error.
 
 ### Changed
 
