@@ -108,8 +108,8 @@ One run starts at most 12 beads. Optional `dispatch.json` settings:
   `worker_user`.
 - For the non-container fallback on macOS, omit `container` and run
   `sudo ops/install-dispatch-user.sh "$USER" "$(command -v node)"` as the
-  operator. Follow the printed login steps and copy the `worker_user` block
-  into `dispatch.json` to run workers under a separate OS account. Remove
+  operator. Follow the printed login steps and copy the `worker_user` block into
+  `dispatch.json` to run workers under a separate OS account. Remove
   `worker_user` before enabling `container`.
 - A bead needs exactly one `repo:` label: without one dispatch gates it to the
   owner at once instead of defaulting to the workflow repository. Provider
