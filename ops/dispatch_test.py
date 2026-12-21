@@ -441,8 +441,8 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
         hub = Hub()
         hub.reply("git", "rev-parse", value="abc")
         hub.reply("gh", "api", "repos/org/app/pulls?state=open&per_page=100",
-                  value=[[dict(title="Fix hub-43", head=dict(ref="fix", repo=dict(full_name="org/app")),
-                               user=dict(login="org"))]])
+                  value=[[dict(title="Fix hub-43", head=dict(ref="fix", repo=dict(full_name="Org/App")),
+                               user=dict(login="Org"))]])
         with hub.dispatch(d), self.assertRaisesRegex(ValueError, "Publication appeared"):
             d.publish(task(), "org/app", Path("."), "abc", dict(files=["helper.py"]))
         self.assertEqual(hub.matching("git"), [("git", "rev-parse", "HEAD")])
@@ -743,6 +743,9 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
         with Hub(views={"7": pr}).dispatch(d):
             row["repair"] = d.repair_target(row, "org/app")
         self.assertEqual(row["repair"], ("7", "fix/helper", "abc"))
+        # GitHub answers with the account's current spelling (hub-mdz3m).
+        with Hub(views={"7": dict(pr, author=dict(login="ORG"))}).dispatch(d):
+            self.assertEqual(d.repair_target(row, "org/app"), ("7", "fix/helper", "abc"))
         for bad in (dict(isCrossRepository=True), dict(headRefName="main"), dict(author=dict(login="other"))):
             with (
                 Hub(views={"7": dict(pr, **bad)}).dispatch(d),

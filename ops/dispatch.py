@@ -696,6 +696,12 @@ def repository(row, default, hub_slug="beads-hub"):
     return default.split("/")[0] + "/" + name
 
 
+def same_name(a, b):
+    """GitHub owner and repository names ignore case, and its API returns the
+    account's current spelling, not the one in dispatch.json (hub-mdz3m)."""
+    return isinstance(a, str) and a.casefold() == b.casefold()
+
+
 def repair_target(row, repo, *, before_push=False):
     ref = (row.get("external_ref") or "").split(":recurrence:", 1)[0]
     match = re.fullmatch("github:" + re.escape(repo) + r":pr:([1-9][0-9]*)", ref)
@@ -722,7 +728,7 @@ def repair_target(row, repo, *, before_push=False):
     branch = pr["headRefName"]
     if (
         pr["isCrossRepository"]
-        or pr["author"]["login"] != repo.split("/")[0]
+        or not same_name(pr["author"]["login"], repo.split("/")[0])
         or branch in ("main", "master", pr["baseRefName"])
         or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._/-]*", branch)
     ):
@@ -830,7 +836,8 @@ def previous_publication(repo, ident):
         if len(matches) != 1:
             raise Refusal("Multiple open PRs for bead")
         pr = matches[0]
-        if ((pr["head"]["repo"] or {}).get("full_name") != repo or pr["user"]["login"] != repo.split("/")[0]):
+        if not (same_name((pr["head"]["repo"] or {}).get("full_name"), repo)
+                and same_name(pr["user"]["login"], repo.split("/")[0])):
             raise Refusal("Outside dispatch scope")
         return pr, None
 
