@@ -98,16 +98,16 @@ One run starts at most 12 beads. Optional `dispatch.json` settings:
   tasks to the operator
   ([host and backup incidents](beads-hub.md#host-and-backup-incidents)). If a
   worker discovers missing access, it reports `blocked` with `needs` set to
-  `host`, `media` or `metrics` and says what is missing. A check of how agents behave (a fresh agent,
-  another model, a connector) is `needs:agent` and goes to another agent, never
-  to the owner. An authorized operator can find the original item with
-  `dibs ready --label needs:host` (or its equivalent), claim it and remove the
-  need only after resolving it. A CI bead
-  (GitHub, TestFlight, Xcode Cloud) is the exception: a fresh failure on it,
-  unassigned, removes `needs:host`, since the new run carries new evidence.
-  A worker's `blocked` verdict adds no `needs:*` label (except `agent`): the
-  bead gets one more run with the worker's reason in its notes, then one inbox
-  gate carrying that reason.
+  `host`, `media` or `metrics` and says what is missing. A check of how agents
+  behave (a fresh agent, another model, a connector) is `needs:agent` and goes
+  to another agent, never to the owner. An authorized operator can find the
+  original item with `dibs ready --label needs:host` (or its equivalent), claim
+  it and remove the need only after resolving it. A CI bead (GitHub, TestFlight,
+  Xcode Cloud) is the exception: a fresh failure on it, unassigned, removes
+  `needs:host`, since the new run carries new evidence. A worker's `blocked`
+  verdict adds no `needs:*` label (except `agent`): the bead gets one more run
+  with the worker's reason in its notes, then one inbox gate carrying that
+  reason.
 - Stalled deployment observations go directly to ops. A held release already has
   its own incident or decision.
 - Before spending an attempt on a stuck PR, dispatch checks whether it has
