@@ -13,6 +13,11 @@ what counts as the public interface.
 
 ### Added
 
+- ops-sync reruns the failed jobs of a watched workflow once when no test step
+  ran (startup failure, runner selection, queue timeout) and counts the rerun in
+  `~/.local/state/beads-hub/infra-reruns.jsonl`. `ops/runner_watchdog.py`
+  restarts a self-hosted runner offline for over 15 minutes. See
+  [Infrastructure failures](docs/beads-hub.md#infrastructure-failures).
 - Configure task spaces independently with `space-<name>-policy.json`. Gate
   instructions follow the active policy. Dispatch workers can opt into
   `read_gate` in `dispatch.json`.

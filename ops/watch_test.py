@@ -92,7 +92,7 @@ class Main(Base):
                    patch.dict(os.environ, {"OPS_SYNC_LOCK": str(self.dir / "lock")}),
                    patch.object(sync, "command", nothing),
                    patch.object(sync, "host_health", lambda config, *rest: health.append(config) or []),
-                   patch.object(sync, "github", lambda name, existing: workflows.append(name) or []),
+                   patch.object(sync, "github", lambda name, existing, apply=False: workflows.append(name) or []),
                    patch.object(sync, "finish", lambda errors, apply: errors),
                    *(patch.object(sync, name, nothing) for name in (
                        "hub_deploy_lag", "sentry", "betterstack", "testflight", "xcode_cloud",

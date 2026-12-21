@@ -17,6 +17,7 @@ class Launchd(unittest.TestCase):
             config.mkdir(parents=True)
             urls = {
                 "ops/dispatch.py": "https://example.invalid/dispatch",
+                "ops/runner_watchdog.py": "https://example.invalid/runner-watchdog",
             }
             (config / "launchd-heartbeats.json").write_text(json.dumps(urls))
             git = home / "git"

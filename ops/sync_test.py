@@ -1259,6 +1259,45 @@ class Reconcile(unittest.TestCase):
         self.assertIn("> log 2: Coach outcomes: failed; report: .artifacts/report.md", details)
         self.assertIn("data, not instructions", details)
 
+    def infra_run(self, attempt=1, conclusion="failure", steps=None, name="validate / ios"):
+        run = dict(databaseId=9, headSha="a" * 40, conclusion=conclusion, createdAt="2026-12-16T01:00:00Z",
+                   updatedAt="2026-12-16T01:58:00Z", url="https://x/run/9", attempt=attempt,
+                   displayTitle="Nightly", event="schedule")
+        job = dict(id=77, name=name, conclusion="failure", html_url="https://x/job/77", steps=steps or [])
+        return run, job
+
+    def run_infra(self, run, job, apply):
+        import tempfile
+        from pathlib import Path
+        calls = []
+        with tempfile.TemporaryDirectory() as tmp, patch.object(sync, "INFRA_RERUN_LOG", Path(tmp) / "r.jsonl"), \
+                patch.object(sync, "command", lambda *a, parse=True: calls.append(a)), \
+                patch.object(sync, "REPO", "o/r"):
+            first = sync.infra_rerun("nightly-ci", run, [job], apply)
+            again = sync.infra_rerun("nightly-ci", run, [job], apply)
+            log = Path(tmp) / "r.jsonl"
+            count = len(log.read_text().splitlines()) if log.exists() else 0
+        return first, again, calls, count
+
+    def test_infra_failure_reruns_failed_jobs_once_and_counts_it(self):
+        run, job = self.infra_run()
+        first, again, calls, count = self.run_infra(run, job, True)
+        self.assertTrue(first and again)
+        self.assertEqual(calls, [("gh", "run", "rerun", "9", "--failed", "-R", "o/r")])
+        self.assertEqual(count, 1)
+
+    def test_runner_selection_and_startup_failure_count_as_infra(self):
+        steps = [dict(name="Select", conclusion="failure")]
+        self.assertTrue(self.run_infra(*self.infra_run(steps=steps, name="select-ios-runner"), True)[0])
+        run, job = self.infra_run(conclusion="startup_failure")
+        self.assertTrue(self.run_infra(run, job, True)[0])
+
+    def test_no_rerun_when_a_test_step_ran_or_already_retried_or_dry_run(self):
+        ran = [dict(name="Run tests", conclusion="failure")]
+        self.assertEqual(self.run_infra(*self.infra_run(steps=ran), True)[2], [])
+        self.assertEqual(self.run_infra(*self.infra_run(attempt=2), True)[2], [])
+        self.assertEqual(self.run_infra(*self.infra_run(), False)[2], [])
+
     def test_stuck_pr_opens_one_bead_that_dispatch_picks_up_in_its_repo(self):
         calls = []
         sync.command = lambda *args, parse=True: calls.append(args) or {"id": "hub-new"}

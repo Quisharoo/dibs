@@ -286,7 +286,41 @@ def failure_lines(job, repo=None):
             and not re.match(r"Process completed with exit code \d+\.?$", item.get("message") or "")][:5]
 
 
-def github(workflow, existing):
+INFRA_RERUN_LOG = Path(os.environ.get("OPS_RERUN_LOG") or HOME / ".local/state/beads-hub/infra-reruns.jsonl")
+RUNNER_SELECTION = re.compile(r"select.*runner", re.I)
+
+
+def never_ran(job):
+    """A failed job where no step executed (queue timeout, no runner) or the
+    runner-selection preflight that fails when the runner is offline."""
+    return (not [step for step in job.get("steps") or [] if step["conclusion"] in {"success", "failure"}]
+            or bool(RUNNER_SELECTION.search(job["name"])))
+
+
+def infra_rerun(workflow, run, jobs, apply):
+    """Rerun the failed jobs of a run once when nothing but infrastructure
+    failed. GitHub raises `attempt` on a rerun, so attempt 1 is the idempotency
+    key; the log records every rerun so they can be counted. ops-sync does this,
+    never a dispatched worker: a rerun is a write with the operator's credentials."""
+    failed = [job for job in jobs if job["conclusion"] in FAILURES]
+    if run["attempt"] != 1 or not (run["conclusion"] == "startup_failure"
+                                   or failed and all(never_ran(job) for job in failed)):
+        return False
+    print(f"rerun {workflow} run {run['databaseId']}: no test step executed ({run['url']})")
+    if apply:
+        done = INFRA_RERUN_LOG.read_text().splitlines() if INFRA_RERUN_LOG.exists() else []
+        if any(json.loads(line)["run"] == run["databaseId"] for line in done):
+            return True
+        command("gh", "run", "rerun", str(run["databaseId"]), "--failed", "-R", REPO, parse=False)
+        INFRA_RERUN_LOG.parent.mkdir(parents=True, exist_ok=True)
+        with INFRA_RERUN_LOG.open("a") as log:
+            log.write(json.dumps({"at": datetime.now(timezone.utc).isoformat(), "workflow": workflow,
+                                  "run": run["databaseId"]}) + "\n")
+        print(f"infra reruns recorded: {len(done) + 1}")
+    return True
+
+
+def github(workflow, existing, apply=False):
     run = latest_run(workflow)
     if not run:
         return
@@ -296,6 +330,8 @@ def github(workflow, existing):
         return
     all_jobs = command("gh", "api", "--paginate", "--slurp",
                        f"repos/{REPO}/actions/runs/{run['databaseId']}/jobs?per_page=100&filter=latest")
+    if infra_rerun(workflow, run, [job for page in all_jobs for job in page["jobs"]], apply):
+        return
     grouped = {}
     for page in all_jobs:
         for job in page["jobs"]:
@@ -1555,7 +1591,7 @@ def main():
             return landing_pass(args.apply)
         rows = command("bdh", "list", "--all", "--limit", "0", "--json")
         existing, conflicts = source_index(rows)
-        ci_sources = [(workflow, lambda workflow=workflow: github(workflow, existing))
+        ci_sources = [(workflow, lambda workflow=workflow: github(workflow, existing, args.apply))
                       for workflow in WORKFLOWS]
         failures = []
         if args.ci_only:
