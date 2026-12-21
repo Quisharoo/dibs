@@ -101,7 +101,7 @@ incident() {
     fi
   fi
   # Every bead names its project (policy.json projects); the hub's own is this repo.
-  id=$("$bdh" create "$2" -p 2 -l "$labels,repo:beads-hub" --external-ref "beads-hub:deploy:$sha:$1" --silent -d "$3" \
+  id=$("$bdh" create "$2" -p 2 -l "$labels,repo:dibs" --external-ref "beads-hub:deploy:$sha:$1" --silent -d "$3" \
     --acceptance "$4")
   [[ -n $id ]] || return 1
   printf '%s\n' "$id" > "$file"
@@ -213,7 +213,7 @@ $(tail -n 40 "$log")" \
     ;;
   3)
     printf '%s\n' "$sha" > "$held"
-    id=$("$bdh" create "Hub deploy $short waits on a schema migration" -p 2 -l ops,repo:beads-hub \
+    id=$("$bdh" create "Hub deploy $short waits on a schema migration" -p 2 -l ops,repo:dibs \
       --external-ref "beads-hub:deploy:$sha" --silent \
       -d "Auto-deploy found Beads schema migrations pending for $sha. Migrating is one-way until hub-segw.2 lands. Deploy by hand with --migrate (see docs/beads-hub.md)." \
       --acceptance "Release $sha is active on the hub, or main has moved past it.")

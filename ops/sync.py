@@ -32,7 +32,7 @@ HOME = Path.home()
 SENTRY = "https://sentry.io/api/0"
 BETTER = "https://uptime.betterstack.com/api/v6"
 # This repository: the hosts and the hub that ops-sync watches belong to it.
-HUB_REPO = "beads-hub"
+HUB_REPO = "dibs"
 CONFIG = Path(os.environ.get("OPS_CONFIG") or HOME / ".config/beads-hub/ops.json")
 
 
@@ -1284,7 +1284,7 @@ def project(ref):
         # A stuck PR's author session is usually gone, so ops-dispatch takes it, in the PR's repo.
         return rest.split(":", 1)[0].rsplit("/", 1)[-1]
     if source in {"vps-health", "beads-hub"}:
-        return HUB_REPO  # the hosts and the hub's own deploys
+        return HUB_REPOSITORY.rsplit("/", 1)[-1]  # the hosts and the hub's own deploys
     if source == "betterstack":
         # Monitors cover several projects; ops.json says which, by monitor:<id> or heartbeat:<id>.
         return BETTERSTACK_REPOS.get(":".join(rest.split(":", 2)[:2]), APP_REPO)

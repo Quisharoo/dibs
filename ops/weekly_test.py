@@ -97,6 +97,7 @@ class Evidence(unittest.TestCase):
                 patch.object(weekly, "select", side_effect=[[]]) as select:
             weekly.file_red(now)
         self.assertEqual(hub.matching("bdh", "create")[0][2], "coach red for 333h (1 runs) with no open bead")
+        self.assertIn("ops,dispatch,repo:dibs", hub.matching("bdh", "create")[0])
         self.assertIn("signal:red:o/app:coach", hub.matching("bdh", "create")[0])
         self.assertEqual(len(hub.matching("bdh", "create")), 1)
         hub.calls.clear()
@@ -146,8 +147,10 @@ class Evidence(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.object(weekly, "STATE", Path(tmp)):
             (Path(tmp) / "attention.jsonl").write_text("".join(weekly.json.dumps(r) + "\n" for r in rows))
             with patch.object(weekly, "select", side_effect=[[dict(day=day(1), n=7)], []]), \
+                    patch.object(weekly, "load_config", return_value={"hub_repository":"org/board"}), \
                     patch.object(weekly, "command") as command:
                 weekly.file_attention(now)
+            self.assertIn("ops,dispatch,repo:board", command.call_args.args)
             self.assertEqual(command.call_args.args[2], "Owner attention rose to 10.3h a day from 6.0h")
             self.assertIn("attention:owner", command.call_args.args)
             with patch.object(weekly, "select", side_effect=[[], [{"id": "hub-z"}]]), \

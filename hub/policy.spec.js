@@ -308,3 +308,36 @@ test('only memory_actors may write memories', () => {
     undefined
   );
 });
+
+test('retired labels name the replacement on writes and can still be removed', () => {
+  const old = 'repo:beads-hub';
+  const policy = { ...on, retired_labels: { [old]: 'repo:dibs' } };
+  for (const [operation, body] of /** @type {[string,unknown][]} */ ([
+    ['issues.create', { labels: [old] }],
+    ['issues.batchCreate', { items: [{ labels: [old] }] }],
+    ['issues.batchApply', { items: [{ create: { labels: [old] } }] }],
+    [
+      'issues.batchApply',
+      { items: [{ update: { patch: { labels: { add: [old] } } } }] }
+    ],
+    ['issues.update', { patch: { add_labels: [old] } }]
+  ]))
+    assert.match(
+      refusal(policy, operation, body) ?? '',
+      /repo:beads-hub is retired.*repo:dibs/
+    );
+  assert.equal(
+    refusal(policy, 'issues.update', {
+      patch: {
+        remove_labels: [old],
+        add_labels: ['repo:dibs'],
+        metadata: { labels: [old] }
+      }
+    }),
+    undefined
+  );
+  assert.equal(
+    refusal(on, 'issues.update', { patch: { add_labels: [old] } }),
+    undefined
+  );
+});
