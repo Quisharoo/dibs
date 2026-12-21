@@ -337,11 +337,6 @@ export function administration(
     const reminders = await inbox().catch(() => [
       'Reminder inbox unavailable. Refresh to retry.'
     ]);
-    const telegram = await optional(join(directory, 'telegram.env'));
-    const phone =
-      telegram === undefined
-        ? '<p class="meta"><a href="/admin/telegram">Connect Telegram</a></p>'
-        : '';
     const saved = await access();
     const rows = saved
       .map(({ actor, kind, label, approvedBy, grants, version }) => {
@@ -368,7 +363,7 @@ export function administration(
         title: 'Requests',
         nav: { current: 'admin', passkeys },
         script: invite ? inviteScript : undefined,
-        body: `${header}${connection}${inviting}<h2>Reminder inbox</h2><ul class="rows">${reminders.map((r) => '<li>' + html(r) + '</li>').join('') || empty('No reminders')}</ul><h2>Needs your answer</h2>${phone}<ul class="rows">${gateRows}</ul><h2>Claimed work</h2><p class="meta">Stalest first. A claim also lapses by itself once its holder stops naming it for 12 hours. Release one to put it back in the queue.</p><div class="rows">${claimRows}</div><h2>Machines behind</h2><p class="meta">Each updates itself at its next bdh command.</p><ul class="rows">${lagging}</ul><h2>Spaces</h2><ul class="rows">${boards || empty('None')}</ul><h2>Saved access <span class="pill gray">${saved.length}</span></h2><p class="meta">A space also limits which tools a grant can use.</p><div class="rows">${rows || '<p class="meta">None</p>'}</div>${signOutAll ? '<h2>Owner sessions</h2><form method="post"><button class="textbtn small" name="action" value="sign-out-all">Sign out all devices</button></form>' : ''}`
+        body: `${header}${connection}${inviting}<h2>Reminder inbox</h2><ul class="rows">${reminders.map((r) => '<li>' + html(r) + '</li>').join('') || empty('No reminders')}</ul><h2>Needs your answer</h2><ul class="rows">${gateRows}</ul><h2>Claimed work</h2><p class="meta">Stalest first. A claim also lapses by itself once its holder stops naming it for 12 hours. Release one to put it back in the queue.</p><div class="rows">${claimRows}</div><h2>Machines behind</h2><p class="meta">Each updates itself at its next bdh command.</p><ul class="rows">${lagging}</ul><h2>Spaces</h2><ul class="rows">${boards || empty('None')}</ul><h2>Saved access <span class="pill gray">${saved.length}</span></h2><p class="meta">A space also limits which tools a grant can use.</p><div class="rows">${rows || '<p class="meta">None</p>'}</div>${signOutAll ? '<h2>Owner sessions</h2><form method="post"><button class="textbtn small" name="action" value="sign-out-all">Sign out all devices</button></form>' : ''}`
       })
     );
   }

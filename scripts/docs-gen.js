@@ -161,23 +161,22 @@ async function handoffWakeConfig() {
   const { configSchema } = await import('../hub/handoff-wake.js');
   const schema = /** @type {any} */ (configSchema());
   const rows = [];
-  for (const variant of schema.properties.targets.items.anyOf) {
-    const required = new Set(variant.required ?? []);
-    for (const [name, field] of Object.entries(variant.properties)) {
-      if (!field.description)
-        throw new Error(
-          `hub/handoff-wake.js: config field \`${name}\` has no .describe(). Every fact has one owner: the docs show each field from its description, so add one.`
-        );
-      rows.push(
-        `| ${variant.description} | \`${name}\` | ${required.has(name) ? 'Yes' : 'No'} | ${field.description} |`
+  const item = schema.properties.targets.items;
+  const required = new Set(item.required ?? []);
+  for (const [name, field] of Object.entries(item.properties)) {
+    if (!field.description)
+      throw new Error(
+        `hub/handoff-wake.js: config field \`${name}\` has no .describe(). Every fact has one owner: the docs show each field from its description, so add one.`
       );
-    }
+    rows.push(
+      `| \`${name}\` | ${required.has(name) ? 'Yes' : 'No'} | ${field.description} |`
+    );
   }
   return [
     `\`targets\`: ${schema.properties.targets.description}`,
     '',
-    '| Target | Field | Required | Meaning |',
-    '| ------ | ----- | -------- | ------- |',
+    '| Field | Required | Meaning |',
+    '| ----- | -------- | ------- |',
     ...rows
   ].join('\n');
 }

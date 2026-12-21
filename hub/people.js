@@ -8,9 +8,7 @@ const identity = z
   .refine((s) => s.trim() === s);
 const person = z.strictObject({
   name: z.string().regex(/^[a-z][a-z0-9-]{0,19}$/),
-  github: identity.optional(),
-  telegram: identity.optional(),
-  matrix: identity.optional()
+  github: identity.optional()
 });
 const schema = z.strictObject({
   approvals_required: z.union([z.literal(1), z.literal(2)]).default(1),
@@ -45,17 +43,10 @@ export function people(directory) {
   if (names.size !== all.length) throw new Error('Duplicate person');
   const accounts = new Map();
   for (const p of all) {
-    for (const channel of /** @type {const} */ ([
-      'github',
-      'telegram',
-      'matrix'
-    ])) {
-      const id = p[channel];
-      if (!id) continue;
-      const key = account(channel, id);
-      if (accounts.has(key)) throw new Error('Duplicate channel identity');
-      accounts.set(key, p.name);
-    }
+    if (!p.github) continue;
+    const key = account('github', p.github);
+    if (accounts.has(key)) throw new Error('Duplicate channel identity');
+    accounts.set(key, p.name);
   }
   return {
     ...config,

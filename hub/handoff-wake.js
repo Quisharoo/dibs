@@ -1,5 +1,4 @@
-// Wake an agent by webhook when a handoff addressed to it is waiting, or tell
-// its owner through a decision channel when the agent has no webhook.
+// Wake an agent by webhook when a handoff addressed to it is waiting.
 // Polling the hub costs nothing; the agent only spends a turn when there is work.
 import { realpathSync } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
@@ -8,7 +7,6 @@ import { dirname, join } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import { decisionChannels } from './channels.js';
 
 // Re-send a handoff nobody has claimed, so one lost webhook cannot lose it.
 export const RESEND_MS = 60 * 60 * 1000;
@@ -24,38 +22,25 @@ const label = z
 export const config = z.object({
   targets: z
     .array(
-      z.union([
-        z
-          .object({
-            label,
-            url: z
-              .string()
-              .url()
-              .startsWith('https://')
-              .describe(
-                'HTTPS webhook the hub POSTs `{"label", "ids"}` to. Secret.'
-              ),
-            bearer: z
-              .string()
-              .min(1)
-              .optional()
-              .describe(
-                'Key sent as `Authorization: Bearer <bearer>`, for receivers that need one. Secret.'
-              )
-          })
-          .describe('Webhook target'),
-        z
-          .strictObject({
-            label,
-            channel: z
-              .string()
-              .regex(/^[a-z][a-z0-9-]*$/)
-              .describe(
-                'Decision channel that messages you instead, such as `telegram`, configured by its own file.'
-              )
-          })
-          .describe('Channel target')
-      ])
+      z
+        .object({
+          label,
+          url: z
+            .string()
+            .url()
+            .startsWith('https://')
+            .describe(
+              'HTTPS webhook the hub POSTs `{"label", "ids"}` to. Secret.'
+            ),
+          bearer: z
+            .string()
+            .min(1)
+            .optional()
+            .describe(
+              'Key sent as `Authorization: Bearer <bearer>`, for receivers that need one. Secret.'
+            )
+        })
+        .describe('Webhook target')
     )
     .min(1)
     .describe('One entry per agent to wake.')
@@ -76,13 +61,12 @@ export function configSchema() {
 export function configError(file, error) {
   const schema = /** @type {any} */ (configSchema());
   const fields = [];
-  for (const variant of schema.properties.targets.items.anyOf) {
-    const required = new Set(variant.required ?? []);
-    for (const [name, field] of Object.entries(variant.properties))
-      fields.push(
-        `  ${variant.description}: ${name}${required.has(name) ? '' : ' (optional)'}: ${field.description}`
-      );
-  }
+  const item = schema.properties.targets.items;
+  const required = new Set(item.required ?? []);
+  for (const [name, field] of Object.entries(item.properties))
+    fields.push(
+      `  ${item.description}: ${name}${required.has(name) ? '' : ' (optional)'}: ${field.description}`
+    );
   return [
     `${file} is invalid:`,
     ...error.issues.map(
@@ -117,31 +101,12 @@ async function readJson(file) {
 }
 
 /**
- * Plain text, so a title needs no escaping. Long lists are cut to stay under
- * chat message limits; the rest are named by count.
- *
- * @param {string} label
- * @param {{id:string, title?:string|null}[]} beads
- */
-export function notice(label, beads) {
-  const shown = beads.slice(0, 30);
-  return [
-    `New handoff for ${label.slice('handoff-'.length)} (${label}), unclaimed:`,
-    ...shown.map((b) => (b.title ? `${b.id}: ${b.title.slice(0, 100)}` : b.id)),
-    ...(beads.length > shown.length
-      ? [`and ${beads.length - shown.length} more`]
-      : [])
-  ].join('\n');
-}
-
-/**
  * @param {object} options
  * @param {string} options.directory - Hub configuration directory.
  * @param {string} options.stateFile - Bead id to when it was last sent.
  * @param {string} [options.core]
  * @param {typeof fetch} [options.send]
  * @param {() => number} [options.now]
- * @param {Record<string, import('./channels.js').ChannelFactory>} [options.known]
  * @returns {Promise<number>} Handoffs sent.
  */
 export async function handoffWake({
@@ -149,8 +114,7 @@ export async function handoffWake({
   stateFile,
   core = 'http://127.0.0.1:18131',
   send = fetch,
-  now = Date.now,
-  known = decisionChannels
+  now = Date.now
 }) {
   const raw = await readJson(join(directory, 'handoff-wake.json'));
   if (!raw) {
@@ -170,36 +134,9 @@ export async function handoffWake({
   const previous = (await readJson(stateFile)) ?? {};
   /** @type {Record<string, number>} */
   const next = {};
-  /** @type {Map<string, ((text:string)=>Promise<void>)|null>} */
-  const notifiers = new Map();
-  /** @param {string} name */
-  async function notifier(name) {
-    if (!notifiers.has(name)) {
-      const make = known[name];
-      const channel =
-        make &&
-        (await make({
-          directory,
-          stateDir: join(dirname(stateFile), 'channels', name),
-          send
-        }));
-      notifiers.set(name, channel?.notify?.bind(channel) ?? null);
-    }
-    return notifiers.get(name);
-  }
   let sent = 0;
   for (const target of targets) {
-    const { label } = target;
-    const notify =
-      'channel' in target ? await notifier(target.channel) : undefined;
-    if (notify === null) {
-      console.error(
-        '%s names channel "%s", which is unknown, not configured, or cannot notify; skipped',
-        label,
-        'channel' in target && target.channel
-      );
-      continue;
-    }
+    const { label, url, bearer } = target;
     const result = await send(
       core +
         '/v0/beads/issues?status=open&limit=1000&label=' +
@@ -221,21 +158,7 @@ export async function handoffWake({
     );
     for (const id of waiting) if (!due.includes(id)) next[id] = previous[id];
     if (!due.length) continue;
-    const failure = notify
-      ? await notify(
-          notice(
-            label,
-            open.filter((i) => due.includes(i.id))
-          )
-        ).then(
-          () => null,
-          (/** @type {Error} */ error) => error.message
-        )
-      : await deliver(
-          /** @type {{url:string, bearer?:string}} */ (target),
-          label,
-          due
-        );
+    const failure = await deliver({ url, bearer }, label, due);
     if (failure) {
       // Leave them unsent so the next run tries again.
       console.error('%s wake failed: %s', label, failure);

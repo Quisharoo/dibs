@@ -256,42 +256,6 @@ test('discord and ntfy get text shapes', async (t) => {
   assert.equal(posts[1].type, 'text/plain');
 });
 
-test('a channel target notifies with the same line; an unknown channel retries', async (t) => {
-  const { directory, stateFile } = await setup(t, {
-    targets: [{ channel: 'telegram' }, { channel: 'pigeon' }]
-  });
-  /** @type {Record<string, unknown>[]} */
-  const beads = [{ id: 'a', title: 'A', status: 'open', updated_at: at(0) }];
-  const { send } = fakes(beads);
-  /** @type {string[]} */
-  const said = [];
-  const known = {
-    telegram: async () => ({
-      name: 'telegram',
-      notify: async (/** @type {string} */ text) => void said.push(text)
-    })
-  };
-  const run = () =>
-    activityFeed({
-      directory,
-      stateFile,
-      send,
-      known: /** @type {any} */ (known)
-    });
-  await run();
-  Object.assign(beads[0], {
-    status: 'in_progress',
-    assignee: 'pro/x/1',
-    updated_at: at(1)
-  });
-  assert.equal(await run(), 1);
-  assert.deepEqual(said, ['a claimed by pro/x/1: A']);
-  const state = JSON.parse(await readFile(stateFile, 'utf8'));
-  assert.equal(state.outbox.length, 1, 'pigeon stays queued');
-  assert.equal(await run(), 0);
-  assert.equal(said.length, 1);
-});
-
 test('rejects a non-https webhook', async (t) => {
   const { directory, stateFile } = await setup(t, {
     targets: [{ url: 'http://hooks.test/feed' }]

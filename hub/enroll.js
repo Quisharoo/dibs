@@ -37,7 +37,6 @@ import { html, layout, styleHash } from './page.js';
 import { passkeyScript, passkeyScriptHash, passkeys } from './passkey.js';
 import { people, signIns } from './people.js';
 import { createRules, loadPolicy } from './policy.js';
-import { telegramPairing } from './telegram-pairing.js';
 import { ACTOR, workReadTools, workTools } from './tools.js';
 
 /** @import { Express } from 'express' */
@@ -493,10 +492,7 @@ export function ownerKey(
   }
   /** @param {string|null|undefined} next */
   function destination(next) {
-    return next &&
-      /^\/(admin|admin\/passkey|admin\/telegram|approve\/[a-f0-9]{32})$/.test(
-        next
-      )
+    return next && /^\/(admin|admin\/passkey|approve\/[a-f0-9]{32})$/.test(next)
       ? next
       : '/admin';
   }
@@ -781,7 +777,6 @@ export function enrollment(
     (choice) => releaseClaim(directory, project, choice),
     inbox
   );
-  const telegram = telegramPairing({ directory, now });
   /** @param {string} from */
   function waitingFrom(from) {
     return [...pending.values()].filter((e) => network(e.source) === from)
@@ -987,234 +982,224 @@ export function enrollment(
         return handler(req, res, req.params.step);
       });
   }
-  privateApp.all(
-    ['/admin', '/admin/telegram', '/approve/:id'],
-    async (req, res) => {
-      let person;
-      if (signIn) {
-        // The owner key, not the transport, proves the owner here, so the
-        // proxy may reach the TCP listener. The Tailscale header is ignored.
-        ownerHeaders(res, req.path === '/admin' ? 'invite' : undefined);
-        if (!rightHost(req))
-          return res
-            .status(403)
-            .send('Wrong approval host. Open the original approval link.');
-        person = signIn.signedIn(req)?.person;
-        if (!person) {
-          if (req.method !== 'GET') return res.sendStatus(403);
-          return res.redirect(
-            303,
-            '/admin/login?next=' + encodeURIComponent(req.path)
-          );
-        }
-      } else {
-        // The TCP listener is still used for bearer-authorized automation.
-        if (!privateSockets.has(req.socket)) return res.sendStatus(403);
-        ownerHeaders(res, req.path === '/admin' ? 'invite' : undefined);
-        // Serve rewrites Host on Unix backends and sets the original authority
-        // itself. Only trust this header on the private socket checked above.
-        if (!rightHost(req))
-          return res
-            .status(403)
-            .send(
-              'Wrong approval host. Open the original private link on Tailscale.'
-            );
-        person = identities.get(req.get('tailscale-user-login') ?? '');
-        if (!person)
-          return res
-            .status(403)
-            .send(
-              'Owner identity required. Open this link on the owner’s signed-in Tailscale device.'
-            );
-      }
-      const member = Boolean(team && person !== team.owner.name);
-      const nav = { passkeys: Boolean(signIn) && !member };
-      if (req.path === '/admin' || req.path === '/admin/telegram') {
-        if (
-          req.method !== 'GET' &&
-          (req.method !== 'POST' || req.get('origin') !== origin)
-        )
-          return res.sendStatus(403);
-        if (req.path === '/admin/telegram') {
-          // Channel setup is the owner's; members only review connections.
-          if (member) return res.sendStatus(403);
-          return telegram.handle(req, res, Boolean(signIn));
-        }
-        return admin.handle(
-          req,
-          res,
-          member ? undefined : signIn?.signOutAll,
-          invite,
-          team ? person : undefined,
-          member
-        );
-      }
-      const id = req.params.id;
-      const entry = pending.get(id);
-      if (
-        !entry ||
-        entry.approved ||
-        entry.failure ||
-        entry.busy ||
-        entry.expires <= now()
-      )
+  privateApp.all(['/admin', '/approve/:id'], async (req, res) => {
+    let person;
+    if (signIn) {
+      // The owner key, not the transport, proves the owner here, so the
+      // proxy may reach the TCP listener. The Tailscale header is ignored.
+      ownerHeaders(res, req.path === '/admin' ? 'invite' : undefined);
+      if (!rightHost(req))
         return res
-          .status(410)
-          .type('html')
-          .send(
-            stoppedPage({
-              heading: 'This link has ended',
-              text: 'It expired, was used, or a newer request replaced it. Run the install again on the machine: it prints a fresh link and code.',
-              nav
-            })
-          );
-      const { actor, digest } = entry;
-      const cli = ['machine', 'cloud', 'session'].includes(entry.kind);
-      const unified = entry.space === 'work';
-      const choices =
-        entry.space && !unified
-          ? { [entry.space]: spaces[entry.space] }
-          : cli
-            ? { work: cliTools }
-            : spaces;
-      const read = (/** @type {string} */ tool) =>
-        cli
-          ? cliReadTools.includes(tool)
-          : workReadTools.includes(tool) || itemReadTools.includes(tool);
-      if (req.method === 'GET')
-        return res.type('html').send(
-          approvePage({
-            id,
-            entry,
-            choices,
-            checked: cli || (!unified && Boolean(entry.space)),
-            cli,
-            read,
-            nav,
-            notice: team
-              ? 'Signed in as ' +
-                person +
-                '. ' +
-                (entry.vote
-                  ? 'First approval by ' +
-                    entry.vote.person +
-                    '. Match their selection: ' +
-                    Object.entries(entry.vote.grants)
-                      .filter(([, tools]) => tools.length)
-                      .map(
-                        ([name, tools]) => name + ' (' + tools.join(', ') + ')'
-                      )
-                      .join(', ')
-                  : team.approvals_required + ' approval(s) required.')
-              : undefined,
-            others: waitingFrom(network(entry.source)) - 1
-          })
+          .status(403)
+          .send('Wrong approval host. Open the original approval link.');
+      person = signIn.signedIn(req)?.person;
+      if (!person) {
+        if (req.method !== 'GET') return res.sendStatus(403);
+        return res.redirect(
+          303,
+          '/admin/login?next=' + encodeURIComponent(req.path)
         );
-      if (req.method !== 'POST' || req.get('origin') !== origin)
+      }
+    } else {
+      // The TCP listener is still used for bearer-authorized automation.
+      if (!privateSockets.has(req.socket)) return res.sendStatus(403);
+      ownerHeaders(res, req.path === '/admin' ? 'invite' : undefined);
+      // Serve rewrites Host on Unix backends and sets the original authority
+      // itself. Only trust this header on the private socket checked above.
+      if (!rightHost(req))
         return res
           .status(403)
           .send(
-            'Invalid form origin or method. Reopen the original link and submit in the same browser.'
+            'Wrong approval host. Open the original private link on Tailscale.'
           );
-      const form = new URLSearchParams(res.locals.raw_body.toString('utf8'));
-      const grants = Object.fromEntries(
-        Object.entries(choices).map(([name, tools]) => [
-          name,
-          tools.filter(
-            (tool) =>
-              form.getAll(name).includes(tool) &&
-              (form.get('access') !== 'view' || read(tool))
-          )
-        ])
+      person = identities.get(req.get('tailscale-user-login') ?? '');
+      if (!person)
+        return res
+          .status(403)
+          .send(
+            'Owner identity required. Open this link on the owner’s signed-in Tailscale device.'
+          );
+    }
+    const member = Boolean(team && person !== team.owner.name);
+    const nav = { passkeys: Boolean(signIn) && !member };
+    if (req.path === '/admin') {
+      if (
+        req.method !== 'GET' &&
+        (req.method !== 'POST' || req.get('origin') !== origin)
+      )
+        return res.sendStatus(403);
+      return admin.handle(
+        req,
+        res,
+        member ? undefined : signIn?.signOutAll,
+        invite,
+        team ? person : undefined,
+        member
       );
-      if (!Object.values(grants).some((tools) => tools.length))
-        return res
-          .status(400)
-          .type('html')
-          .send(
-            stoppedPage({
-              heading: 'Nothing selected',
-              text: 'Select at least one tool.',
-              back: '/approve/' + id,
-              nav
-            })
-          );
-
-      if (team?.approvals_required === 2) {
-        if (!entry.vote) {
-          entry.vote = { person, grants };
-          return res
-            .status(202)
-            .type('html')
-            .send(
-              layout({
-                title: 'Waiting for approval',
-                body: '<h1>One approval recorded</h1><p>Another person must approve the same tools before this request expires.</p><a href="/admin">Requests</a>'
-              })
-            );
-        }
-        if (
-          entry.vote.person === person ||
-          JSON.stringify(entry.vote.grants) !== JSON.stringify(grants)
-        )
-          return res
-            .status(409)
-            .send(
-              'A different person must approve the same tools. Deny and restart to change the selection.'
-            );
-      }
-      const approvedBy = entry.vote ? [entry.vote.person, person] : [person];
-      if (entry.space) {
-        if (team)
-          entry.actor =
-            'oauth-' + approvedBy.join('.') + '-' + entry.actor.slice(6);
-        entry.approved = unified
-          ? Object.entries(grants).flatMap(([name, tools]) =>
-              tools.map((t) => name + '/' + t)
-            )
-          : grants[entry.space];
-        return res
-          .type('html')
-          .send(approvedPage({ entry, grants, read, nav }));
-      }
-      entry.busy = true;
-      try {
-        await promisify(execFile)(
-          'bash',
-          [
-            new URL('register.sh', import.meta.url).pathname,
-            directory,
-            actor,
-            digest,
-            JSON.stringify({
-              kind: entry.kind,
-              ...(entry.kind === 'session'
-                ? { expires_at: Date.now() + 24 * 60 * 60 * 1000 }
-                : {}),
-              ...(team ? { approved_by: approvedBy } : {}),
-              tools: cli ? grants.work : [],
-              grants: cli ? {} : grants
-            })
-          ],
-          { timeout: 10000 }
+    }
+    const id = req.params.id;
+    const entry = pending.get(id);
+    if (
+      !entry ||
+      entry.approved ||
+      entry.failure ||
+      entry.busy ||
+      entry.expires <= now()
+    )
+      return res
+        .status(410)
+        .type('html')
+        .send(
+          stoppedPage({
+            heading: 'This link has ended',
+            text: 'It expired, was used, or a newer request replaced it. Run the install again on the machine: it prints a fresh link and code.',
+            nav
+          })
         );
-      } catch (error) {
-        const duplicate =
-          error instanceof Error && error.message.includes('duplicate client');
-        entry.busy = false;
-        entry.failure = duplicate
-          ? 'Name or key already registered. Rerun with a unique BEADS_CLIENT_NAME. Existing access is unchanged.'
-          : 'Could not save approval. Ask the operator to check the registry and retry installation.';
+    const { actor, digest } = entry;
+    const cli = ['machine', 'cloud', 'session'].includes(entry.kind);
+    const unified = entry.space === 'work';
+    const choices =
+      entry.space && !unified
+        ? { [entry.space]: spaces[entry.space] }
+        : cli
+          ? { work: cliTools }
+          : spaces;
+    const read = (/** @type {string} */ tool) =>
+      cli
+        ? cliReadTools.includes(tool)
+        : workReadTools.includes(tool) || itemReadTools.includes(tool);
+    if (req.method === 'GET')
+      return res.type('html').send(
+        approvePage({
+          id,
+          entry,
+          choices,
+          checked: cli || (!unified && Boolean(entry.space)),
+          cli,
+          read,
+          nav,
+          notice: team
+            ? 'Signed in as ' +
+              person +
+              '. ' +
+              (entry.vote
+                ? 'First approval by ' +
+                  entry.vote.person +
+                  '. Match their selection: ' +
+                  Object.entries(entry.vote.grants)
+                    .filter(([, tools]) => tools.length)
+                    .map(
+                      ([name, tools]) => name + ' (' + tools.join(', ') + ')'
+                    )
+                    .join(', ')
+                : team.approvals_required + ' approval(s) required.')
+            : undefined,
+          others: waitingFrom(network(entry.source)) - 1
+        })
+      );
+    if (req.method !== 'POST' || req.get('origin') !== origin)
+      return res
+        .status(403)
+        .send(
+          'Invalid form origin or method. Reopen the original link and submit in the same browser.'
+        );
+    const form = new URLSearchParams(res.locals.raw_body.toString('utf8'));
+    const grants = Object.fromEntries(
+      Object.entries(choices).map(([name, tools]) => [
+        name,
+        tools.filter(
+          (tool) =>
+            form.getAll(name).includes(tool) &&
+            (form.get('access') !== 'view' || read(tool))
+        )
+      ])
+    );
+    if (!Object.values(grants).some((tools) => tools.length))
+      return res
+        .status(400)
+        .type('html')
+        .send(
+          stoppedPage({
+            heading: 'Nothing selected',
+            text: 'Select at least one tool.',
+            back: '/approve/' + id,
+            nav
+          })
+        );
+
+    if (team?.approvals_required === 2) {
+      if (!entry.vote) {
+        entry.vote = { person, grants };
         return res
-          .status(duplicate ? 409 : 503)
+          .status(202)
           .type('html')
           .send(
-            stoppedPage({ heading: 'Not approved', text: entry.failure, nav })
+            layout({
+              title: 'Waiting for approval',
+              body: '<h1>One approval recorded</h1><p>Another person must approve the same tools before this request expires.</p><a href="/admin">Requests</a>'
+            })
           );
       }
-      pending.delete(id);
+      if (
+        entry.vote.person === person ||
+        JSON.stringify(entry.vote.grants) !== JSON.stringify(grants)
+      )
+        return res
+          .status(409)
+          .send(
+            'A different person must approve the same tools. Deny and restart to change the selection.'
+          );
+    }
+    const approvedBy = entry.vote ? [entry.vote.person, person] : [person];
+    if (entry.space) {
+      if (team)
+        entry.actor =
+          'oauth-' + approvedBy.join('.') + '-' + entry.actor.slice(6);
+      entry.approved = unified
+        ? Object.entries(grants).flatMap(([name, tools]) =>
+            tools.map((t) => name + '/' + t)
+          )
+        : grants[entry.space];
       return res.type('html').send(approvedPage({ entry, grants, read, nav }));
     }
-  );
+    entry.busy = true;
+    try {
+      await promisify(execFile)(
+        'bash',
+        [
+          new URL('register.sh', import.meta.url).pathname,
+          directory,
+          actor,
+          digest,
+          JSON.stringify({
+            kind: entry.kind,
+            ...(entry.kind === 'session'
+              ? { expires_at: Date.now() + 24 * 60 * 60 * 1000 }
+              : {}),
+            ...(team ? { approved_by: approvedBy } : {}),
+            tools: cli ? grants.work : [],
+            grants: cli ? {} : grants
+          })
+        ],
+        { timeout: 10000 }
+      );
+    } catch (error) {
+      const duplicate =
+        error instanceof Error && error.message.includes('duplicate client');
+      entry.busy = false;
+      entry.failure = duplicate
+        ? 'Name or key already registered. Rerun with a unique BEADS_CLIENT_NAME. Existing access is unchanged.'
+        : 'Could not save approval. Ask the operator to check the registry and retry installation.';
+      return res
+        .status(duplicate ? 409 : 503)
+        .type('html')
+        .send(
+          stoppedPage({ heading: 'Not approved', text: entry.failure, nav })
+        );
+    }
+    pending.delete(id);
+    return res.type('html').send(approvedPage({ entry, grants, read, nav }));
+  });
   return Object.assign(app, { approval, admin });
 }

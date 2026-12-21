@@ -36,9 +36,6 @@ import { parseGate, renderGate } from './human-gate.js';
  * @property {(ref:string)=>Promise<Reading>} read
  * @property {(ref:string)=>Promise<void>} reopen - Undo an unauthorized close.
  * @property {(ref:string)=>Promise<void>} retire - The gate was answered elsewhere.
- * @property {(ref:string,id:string,status:'recorded'|'retrying',reading:Reading)=>Promise<void>} [resolution] - Report the result of applying an answer.
- * @property {(text:string)=>Promise<void>} [notify] - Send plain text with nothing
- * to answer, such as a handoff wake. It never opens or resolves a gate.
  */
 
 const accepted =
@@ -373,14 +370,11 @@ const voteSchema = z.object({
   fingerprint: z.string(),
   link: z.string()
 });
-const noticeAfter = 3;
 const entry = z.object({
   channel: z.string(),
   ref: z.string().nullable(), // null while posting is failing
   question: z.string().optional(),
-  vote: voteSchema.optional(),
-  retryNotified: z.boolean().optional(),
-  failures: z.number().int().positive().optional()
+  vote: voteSchema.optional()
 });
 const state = z.record(
   z.string(),
@@ -436,7 +430,7 @@ export function answerOf(ask, reading, id, approvers) {
   return {
     answer,
     // With several approvers the record must say which one answered. The id is
-    // the channel's own identity for them (a login, user id or Matrix id).
+    // the channel's own identity for them (such as a GitHub login).
     who: latest?.sender ?? reading.by,
     ...(chosen?.close
       ? { outcome: { close: chosen.close, link: reading.link } }
@@ -508,26 +502,6 @@ export async function syncInbox({
       /[\r\n]/
     )[0];
     console.error(`inbox ${id}: ${line}`);
-    const item = posted[id];
-    item.failures = (item.failures ?? 0) + 1;
-    if (item.failures === noticeAfter && !item.retryNotified) {
-      // The owner reads this on a phone: plain words, no error text. The
-      // cause stays in the journal for whoever fixes it.
-      const ask = questions.get(id)?.ask;
-      const question = ask && 'question' in ask ? ask.question : 'a decision';
-      const message =
-        item.ref === null
-          ? `A decision for you (${id}) couldn't be posted yet. Dibs keeps retrying; nothing for you to do.`
-          : `Your answer to "${question}" is saved but not applied yet. Dibs keeps retrying; nothing for you to do. (${id})`;
-      const channel = byName.get(item.channel);
-      const target = channel?.notify ? channel : channels.find((c) => c.notify);
-      try {
-        await target?.notify?.(message);
-      } catch (cause) {
-        console.error('inbox %s: notice failed', id, cause);
-        item.failures--; // retry the notice on the next failure
-      }
-    }
     await save();
   };
   for (const gate of open) {
@@ -650,31 +624,12 @@ export async function syncInbox({
           evidence = ' First approval: ' + vote.link + '.';
         }
       }
-      try {
-        await resolve(
-          id,
-          who ? `${answer} (answered by ${who})` : answer,
-          `Closed ${reading.at ?? new Date().toISOString()}.${team ? ' Answered by ' + who + '.' + evidence : ''} Check ${reading.link} for the current decision before acting.`,
-          outcome
-        );
-      } catch (error) {
-        const item = posted[id];
-        if (channel.resolution && !item.retryNotified) {
-          try {
-            await channel.resolution(ref, id, 'retrying', reading);
-            item.retryNotified = true;
-          } catch {
-            console.error('inbox %s: retry notice failed', id);
-          }
-        }
-        throw error;
-      }
-      // A missed confirmation must never cause a second resolution.
-      try {
-        await channel.resolution?.(ref, id, 'recorded', reading);
-      } catch {
-        console.error('inbox %s: confirmation failed', id);
-      }
+      await resolve(
+        id,
+        who ? `${answer} (answered by ${who})` : answer,
+        `Closed ${reading.at ?? new Date().toISOString()}.${team ? ' Answered by ' + who + '.' + evidence : ''} Check ${reading.link} for the current decision before acting.`,
+        outcome
+      );
       answered++;
     }
     return true;
@@ -693,11 +648,8 @@ export async function syncInbox({
       await failed(id, error);
       continue;
     }
-    if (done) delete posted[id];
-    else if (item.failures) {
-      delete item.failures;
-      delete item.retryNotified;
-    } else continue;
+    if (!done) continue;
+    delete posted[id];
     await save();
   }
   if (errors.length)

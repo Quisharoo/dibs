@@ -105,14 +105,10 @@ Remind me in one minute in Dibs.” Ask the assistant to read back both times.
 A deadline lets you ask what’s due this week. A reminder appears in the shared
 **Dibs inbox**. After the minute, ask “Check my errands reminder inbox” or
 refresh the owner page. Look for a delivery time. A scheduled time alone only
-confirms the request.
+confirms the request. Dibs sends no phone notification.
 
 Allow about ten seconds for the hub to check, or longer if it was offline.
-Anyone with list access to that space can read the reminder. If the hub’s first
-decision channel is Telegram or Matrix, Dibs also sends one alert to that chat,
-which may be shared. The alert leaves out the space and task names. Phone
-notifications depend on your chat settings. If the send fails, Dibs keeps the
-inbox reminder and won’t retry the alert.
+Anyone with list access to that space can read the reminder.
 
 You can change or cancel the reminder without changing the deadline. Completing
 the task clears its reminder.

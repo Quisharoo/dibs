@@ -42,5 +42,6 @@ parallel workers and the `/admin` work page, see History.
   claimed-work page came from 0004. Recorded here 2026-12-20 (hub-4nchz).
 - 2026-12-20 (hub-78iqx, hub-2delv) The owner repeatedly checked progress and
   missed roughly 40 dispatch merges in two days. The owner chose one evening
-  Telegram digest covering merged, still open, stuck and reworked PRs. See
-  [dispatch](../dispatch.md).
+  Telegram digest covering merged, still open, stuck and reworked PRs.
+- 2026-12-21 (hub-42bo5) Removed that digest. It was never delivered, and the
+  owner wants to pull progress rather than receive it: `dibs moved` replaces it.

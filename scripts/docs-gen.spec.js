@@ -96,11 +96,11 @@ test('handoff-wake.json fields come from the schema, each with a description', a
   const { configSchema } = await import('../hub/handoff-wake.js');
   const schema = /** @type {any} */ (configSchema());
   const docs = await readFile(join(repo, 'docs/beads-hub.md'), 'utf8');
-  for (const variant of schema.properties.targets.items.anyOf)
-    for (const [name, field] of Object.entries(variant.properties)) {
-      assert.ok(field.description, `${name} needs a .describe()`);
-      assert.ok(docs.includes(`| \`${name}\``), `${name} missing from docs`);
-    }
+  const { properties } = schema.properties.targets.items;
+  for (const [name, field] of Object.entries(properties)) {
+    assert.ok(field.description, `${name} needs a .describe()`);
+    assert.ok(docs.includes(`| \`${name}\``), `${name} missing from docs`);
+  }
 });
 
 test('every handoff-wake.json example in the docs parses with the schema', async () => {
