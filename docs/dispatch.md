@@ -160,17 +160,17 @@ One run starts at most 12 beads. Optional `dispatch.json` settings:
   recorded only in notes, goes into the worker's brief: the worker verifies it
   on main and changes code only for what is still missing.
 - Dispatch sets status to `blocked`, adds `parked` and clears the claim when
-  recording pr, dispatch_run, awaiting_source or recovery metadata.
-  ops-sync migrates existing open waits and restores `open` when the last wait
-  clears. Blocks without the `parked` label belong to other workflows.
-- pr and dispatch_run suppress dispatch until ops-sync sees the PR settle
-  or the run complete. A closed unmerged PR goes back for repair.
-- Attempts survive restarts. Gates and green runs reset the retry
-  count but leave dispatch_cycles intact. Two unsuccessful attempts,
-  six total cycles without completion produce one inbox gate on the bead itself,
-  with the reason; there is no recovery task. Closing the gate resets attempts
-  (and cycles, if the cap was reached). Inspect the preserved changes and logs
-  first. Do not retry an uncertain remote write blindly.
+  recording pr, dispatch_run, awaiting_source or recovery metadata. ops-sync
+  migrates existing open waits and restores `open` when the last wait clears.
+  Blocks without the `parked` label belong to other workflows.
+- pr and dispatch_run suppress dispatch until ops-sync sees the PR settle or the
+  run complete. A closed unmerged PR goes back for repair.
+- Attempts survive restarts. Gates and green runs reset the retry count but
+  leave dispatch_cycles intact. Two unsuccessful attempts, six total cycles
+  without completion produce one inbox gate on the bead itself, with the reason;
+  there is no recovery task. Closing the gate resets attempts (and cycles, if
+  the cap was reached). Inspect the preserved changes and logs first. Do not
+  retry an uncertain remote write blindly.
 
 Set `log_archive` in `~/.config/beads-hub/dispatch.json` to
 `{"host": "<ssh host>", "dir": "<absolute path>"}` to archive worker logs on
