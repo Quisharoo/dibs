@@ -194,10 +194,10 @@ case "$*" in
     {"id":"a","title":"First","status":"closed","closed_at":"2025-01-02T00:00:00Z","close_reason":"Merged org/project#42 (Bead: a)"},
     {"id":"b","title":"Second","status":"closed","closed_at":"2025-01-03T00:00:00Z","close_reason":"PR #3 opened"},
     {"id":"c","title":"Outside","status":"closed","closed_at":"2025-01-01T00:00:00Z"}]' ;;
-  "list --limit=0 --json") echo '[
+  "list --status=in_progress --limit=0 --json") echo '[
     {"id":"d","title":"Build","status":"in_progress"},
-    {"id":"e","title":"Blocked","status":"blocked"},
     {"id":"f","title":"Expired","status":"in_progress","lease_expires_at":"2020-01-01T00:00:00Z"}]' ;;
+  "list --status=blocked --limit=0 --json") echo '[{"id":"e","title":"Blocked","status":"blocked"}]' ;;
   *) exit 1 ;;
 esac
 `,
@@ -238,5 +238,10 @@ https://hub.example/owner
   assert.notEqual(saved, '2025-01-01T00:00:00Z');
   writeFileSync(binary, '#!/bin/sh\nexit 1\n');
   assert.equal(report(), 'hub unreachable\n');
+  assert.equal(readFileSync(cursor, 'utf8'), saved);
+  // A hub that answers late is slow, not unreachable, and never reads every
+  // open bead: the unfiltered list took 2.5s against the hub this shipped to.
+  writeFileSync(binary, '#!/bin/sh\nsleep 5\n');
+  assert.equal(report('--one-line'), 'hub did not answer within 3.5s\n');
   assert.equal(readFileSync(cursor, 'utf8'), saved);
 });
