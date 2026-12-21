@@ -70,6 +70,7 @@ input[type=checkbox]{width:20px;height:20px;margin:0;accent-color:var(--green);f
 .actions form{display:contents}
 button,.btn{font:inherit;font-weight:600;min-height:48px;border-radius:8px;border:1px solid var(--line);padding:0 20px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;text-decoration:none;background:var(--page);color:var(--ink)}
 button[hidden]{display:none}
+textarea.block{display:block;margin:8px 0;font:inherit;color:var(--ink);background:var(--page);border:1px solid var(--line);border-radius:8px;padding:8px 12px}
 .go{background:var(--green);color:#fff;border-color:rgba(31,35,40,.15)}
 .textbtn{background:none;border-color:transparent;color:var(--red);font-weight:500}
 .small{min-height:44px;padding:0 14px;font-size:15px}

@@ -1,7 +1,7 @@
 {
   "workflow_repo": "example-owner/app",
   "workflows": ["nightly-ci", "testflight"],
-  "pr_repos": ["example-owner/app", "example-owner/beads-hub"],
-  "reviewed_repos": ["example-owner/app", "example-owner/beads-hub"],
+  "pr_repos": ["example-owner/app", "example-owner/dibs"],
+  "reviewed_repos": ["example-owner/app", "example-owner/dibs"],
   "auto_merge_author": "example-owner"
 }

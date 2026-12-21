@@ -125,7 +125,10 @@ test('owner-key approval refuses requests without the owner key', async (t) => {
         await call(port, route, {
           method: 'POST',
           headers: forwarded,
-          body: 'work=context'
+          body:
+            route === '/admin'
+              ? 'action=answer&id=hub-g1&pick=accept'
+              : 'work=context'
         })
       ).status,
       403,

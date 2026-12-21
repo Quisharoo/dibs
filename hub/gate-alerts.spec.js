@@ -57,7 +57,7 @@ test('the missing-config line names a channel file that channels.json leaves out
   assert.doesNotMatch(errors[0], /matrix\.env is present/);
 });
 
-test('with the inbox set up, each gate becomes one assigned issue and closing it answers the gate', async (t) => {
+test('with the inbox set up, each external gate becomes one assigned issue and closing it answers the gate', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'gates-inbox-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   await writeFile(join(directory, 'gateway-token'), 'token\n');
@@ -93,6 +93,15 @@ test('with the inbox set up, each gate becomes one assigned issue and closing it
       send: async (url, options) => {
         const u = String(url);
         const method = options?.method ?? 'GET';
+        if (u.endsWith('?include_dependents=true'))
+          return Response.json({
+            dependents: [{ id: 'hub-x', dependency_type: 'blocks' }]
+          });
+        if (u.endsWith('/issues/hub-x'))
+          return Response.json({
+            id: 'hub-x',
+            metadata: { inbox_follow_up: 'external' }
+          });
         if (u.startsWith('http://127.0.0.1:18131/'))
           return Response.json({ has_more: false, items });
         assert.ok(u.startsWith('https://api.github.com/'));
