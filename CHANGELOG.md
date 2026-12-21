@@ -15,10 +15,10 @@ what counts as the public interface.
 
 - `dibs moved` prints what closed since the last time it was run on this
   machine, how many closures cite a merged PR, what is in progress or blocked
-  and how many decisions wait for the owner. `--one-line` gives the counts
-  only; session start shows that line. A hub that takes longer than 10s (3.5s
-  for the one-line form) is reported as `hub did not answer within Ns`, and one
-  that cannot be read as `hub unreachable`.
+  and how many decisions wait for the owner. `--one-line` gives the counts only;
+  session start shows that line. A hub that takes longer than 10s (3.5s for the
+  one-line form) is reported as `hub did not answer within Ns`, and one that
+  cannot be read as `hub unreachable`.
 
 - A space can retire old project labels with `retired_labels` in its write
   policy, for example `{"retired_labels":{"repo:old":"repo:new"}}`. Attempts to
