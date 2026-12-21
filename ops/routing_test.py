@@ -16,12 +16,11 @@ class Routing(unittest.TestCase):
             self.assertFalse(d.eligible(dict(task(), external_ref=ref)))
         self.assertTrue(d.eligible(dict(task(), labels=["dispatch", "needs:repo"])))
 
-    def test_missing_access_routes_original_without_owner_gate(self):
+    def test_agent_check_routes_to_an_agent_label_without_owner_gate(self):
         with patch.object(d, "call") as call:
-            d.finish(task(), "org/app", ".", "abc", dict(action="blocked", needs="media", summary="Private image"))
+            d.finish(task(), "org/app", ".", "abc", dict(action="blocked", needs="agent", summary="Fresh agent"))
             call.assert_called_once()
-            self.assertEqual(call.call_args.args[:3], ("bdh", "update", "hub-43"))
-            self.assertIn("needs:media", call.call_args.args)
+            self.assertIn("needs:agent", call.call_args.args)
 
     def test_settled_source_skips_checkout_attempt_and_model(self):
         row = dict(task(), labels=["github-pr", "dispatch"], external_ref="github:org/app:pr:7")

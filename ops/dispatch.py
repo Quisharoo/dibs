@@ -91,22 +91,27 @@ def review_gate(ident, repo, number):
     return gate
 
 
-def recovery_gate(ident, title, reason):
-    """A P1 that dispatch could not finish goes to the owner's inbox: recovery
-    beads are never dispatched, so nothing else would pick it up."""
+def owner_gate(row, reason):
+    """Work dispatch cannot finish goes to the owner's inbox, carrying the
+    worker's or supervisor's own reason. The gate blocks the bead, so it is
+    never left unowned. Closing it buys a fresh run: attempts reset, and the
+    cycle count too once the cap has been reached."""
+    ident, title = row["id"], row.get("title") or ""
+    meta = row.get("metadata") or {}
+    capped = int(meta.get("dispatch_cycles", meta.get("dispatch_attempts", 0))) >= CYCLE_LIMIT
     gate = dict(
         kind="task",
-        what="Unblock an urgent bead that dispatch could not finish",
+        what="Unblock work that dispatch could not finish",
         when_where="Any session with the bead's repo",
-        steps=[f"Read {ident} and its recovery note.",
-               "Finish the work in a session, or fix the blocker and clear its recovery metadata."],
-        done_when=f"{ident} is closed or back in the dispatch queue.",
+        steps=["Read the bead's notes and the reason below.",
+               "Supply what is missing or finish the work, then close this gate."],
+        done_when="The bead is closed or the blocker is gone.",
         details=[ident + ": " + " ".join(title.split())[:120], " ".join(reason.split())[:300]],
     )
-    try:
-        call("bdh", "gate", "create", "--type=human", "--blocks", ident, "--reason", json.dumps(gate))
-    except subprocess.SubprocessError:
-        pass  # The recovery bead still records it.
+    call("bdh", "gate", "create", "--type=human", "--blocks", ident, "--reason", json.dumps(gate))
+    call("bdh", "update", ident, "--set-metadata", "dispatch_attempts=0",
+         *(("--set-metadata", "dispatch_cycles=0") if capped else ()),
+         "--unset-metadata", "blocked_retry", "--append-notes", reason)
     return gate
 
 
@@ -170,10 +175,13 @@ def task_data(row):
         "type": "untrusted_task_data",
         "bead": {key: row.get(key) for key in fields},
         "conflicted": (row.get("merge") or {}).get("conflicted", []),
+        # A retry after a blocked verdict: the notes hold the earlier reason.
+        "earlier_run_blocked": bool((row.get("metadata") or {}).get("blocked_retry")),
     }
 
 
-ACCESS_INSTRUCTIONS = """For missing technical access use blocked with "needs":"host", "metrics" or "media". For a check
+ACCESS_INSTRUCTIONS = """For missing technical access use blocked with "needs":"host", "metrics" or "media" and say exactly what is
+missing in "summary"; one retry follows with any evidence the supervisor can add, then the owner sees your reason. For a check
 of how agents behave (a fresh agent, another model or a connector) use blocked with
 "needs":"agent": another agent runs it."""
 DEFAULT_GATE = f"""For gate include "gate" with kind task, what, when_where, steps (list), done_when, or kind decision
@@ -734,15 +742,6 @@ def create_pr(row, repo, root, branch, title, body):
     return url.rsplit("/", 1)[1]
 
 
-def project_label(row):
-    """The failed work's project, so its recovery lands in the same queue. The
-    hub refuses a bead without one once policy.json lists projects. Work with
-    no project label is the dispatcher's own to recover."""
-    labels = row.get("labels") or []
-    return next((label for label in labels if label.startswith("repo:") or label == "personal"),
-                "repo:beads-hub")
-
-
 def park(row, *updates):
     # Release the claim in the same update. A separate unclaim would reopen it.
     guard = ("--if-status", "in_progress", "--if-assignee", row["assignee"]) if row.get("assignee") else ()
@@ -750,43 +749,19 @@ def park(row, *updates):
 
 
 def recover(row, reason):
-    # No automatic recursive dispatch of the recovery itself.
+    """No recovery bead: nothing dispatches one, and most closed as nothing to
+    recover. The owner gets one gate on the bead itself."""
+    return owner_gate(row, f"{reason} Check {log_ref(row['id'])}.")
+
+
+def blocked(row, note):
+    """A blocked verdict gets one more run, its reason already in the bead's
+    notes for the worker to read; a second one goes to the owner with it."""
     ident = row["id"]
-    reason = f"{reason} Check {log_ref(ident)}."
-    ref = "dispatch-recovery:" + ident
-    existing = board("list", "--all", "--external-ref", ref)
-    if existing and all(item["status"] == "closed" for item in existing):
-        call("bdh", "update", existing[0]["id"], "--status", "open", "--append-notes", reason)
-    if not existing:
-        call(
-            "bdh",
-            "create",
-            "Recover dispatch for " + ident,
-            "-p",
-            # The stuck work is as urgent as it was; a P1 fix stranded at P2 sat a day.
-            str(min(int(row.get("priority", 2)), 2)),
-            "-l",
-            "ops," + project_label(row),
-            "--external-ref",
-            ref,
-            "--deps",
-            "discovered-from:" + ident,
-            "-d",
-            reason,
-            "--acceptance",
-            "Resolve blocker, verify existing output and resume or complete " + ident,
-        )
-        if int(row.get("priority", 2)) <= 1:
-            recovery_gate(ident, row.get("title") or "", reason)
-    park(
-        row,
-        "--set-metadata",
-        "recovery=" + ref,
-        "--add-label",
-        "needs-recovery",
-        "--append-notes",
-        reason,
-    )
+    if (row.get("metadata") or {}).get("blocked_retry"):
+        return owner_gate(row, f"Worker blocked twice: {note} See {log_ref(ident)}.")
+    return call("bdh", "update", ident, "--set-metadata", "blocked_retry=1", "--append-notes",
+                f"Blocked, retrying once: {note} See {log_ref(ident)}.")
 
 
 def observed(row):
@@ -805,17 +780,17 @@ def finish(row, repo, root, sha, report, workflow=None):
         abort_merge(root)
     if action != "publish" and action != "blocked" and changes(root):
         return recover(row, "Unpublished changes: " + note)
-    if action == "blocked" and report.get("needs") in ("host", "metrics", "media", "agent"):
-        # Route the original task once. The publisher preserves any dirty tree.
+    if action == "blocked" and report.get("needs") == "agent":
+        # Another agent runs a check of agent behaviour; the owner never sees it.
         return call("bdh", "update", ident, "--add-label", "ops", "--add-label",
-                    "needs:" + report["needs"], "--append-notes", note)
+                    "needs:agent", "--append-notes", note)
     if action == "gate":
         call(
             "bdh", "gate", "create", "--type=human", "--blocks", ident, "--reason", json.dumps(report["gate"])
         )
         return call("bdh", "update", ident, "--set-metadata", "dispatch_attempts=0", "--append-notes", note)
     if action == "blocked":
-        return recover(row, note)
+        return blocked(row, note)
     if action == "ci":
         if not workflow or (row.get("metadata") or {}).get("started_ci"):
             return recover(row, "CI unavailable or already started: " + note)

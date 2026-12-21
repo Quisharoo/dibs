@@ -98,14 +98,16 @@ One run starts at most 12 beads. Optional `dispatch.json` settings:
   tasks to the operator
   ([host and backup incidents](beads-hub.md#host-and-backup-incidents)). If a
   worker discovers missing access, it reports `blocked` with `needs` set to
-  `host`, `media` or `metrics`. A check of how agents behave (a fresh agent,
+  `host`, `media` or `metrics` and says what is missing. A check of how agents behave (a fresh agent,
   another model, a connector) is `needs:agent` and goes to another agent, never
   to the owner. An authorized operator can find the original item with
   `dibs ready --label needs:host` (or its equivalent), claim it and remove the
-  need only after resolving it. No extra task or owner gate is needed. A CI bead
+  need only after resolving it. A CI bead
   (GitHub, TestFlight, Xcode Cloud) is the exception: a fresh failure on it,
   unassigned, removes `needs:host`, since the new run carries new evidence.
-  Attempts stay counted, so a second miss opens recovery.
+  A worker's `blocked` verdict adds no `needs:*` label (except `agent`): the
+  bead gets one more run with the worker's reason in its notes, then one inbox
+  gate carrying that reason.
 - Stalled deployment observations go directly to ops. A held release already has
   its own incident or decision.
 - Before spending an attempt on a stuck PR, dispatch checks whether it has
@@ -121,7 +123,7 @@ One run starts at most 12 beads. Optional `dispatch.json` settings:
   unresolved paths or leftover markers. A run that does not publish undoes the
   merge.
 - Publication uses a conventional single-line subject. If a hook or push fails,
-  inspect the linked recovery, preserved worktree and remote before retrying.
+  inspect the gate, preserved worktree and remote before retrying.
 - Work from a `sentry` or `betterstack` bead opens a draft PR plus an inbox
   task: outsiders can write that text (a Sentry event needs only the app's
   public DSN), so it never merges itself. Dispatch checks both the source label
@@ -146,14 +148,10 @@ One run starts at most 12 beads. Optional `dispatch.json` settings:
   or the run complete. A closed unmerged PR goes back for repair.
 - Attempts survive restarts. Gates, green runs and merged verification PRs reset
   the retry count but leave dispatch_cycles intact. Two unsuccessful attempts,
-  six total cycles without completion or an explicit blocker produce a linked
-  ops task, at the failed bead's priority (P2 at most), and the needs-recovery
-  label. A P0 or P1 also gets an inbox gate, since nothing dispatches recovery
-  tasks. Inspect the preserved changes and logs before resuming. After resolving
-  the blocker, clear recovery and dispatch_attempts with dibs update
-  --unset-metadata. If the cycle cap was reached, also clear dispatch_cycles to
-  authorize another six cycles. Remove needs-recovery and close the recovery
-  task. Do not retry an uncertain remote write blindly.
+  six total cycles without completion produce one inbox gate on the bead itself,
+  with the reason; there is no recovery task. Closing the gate resets attempts
+  (and cycles, if the cap was reached). Inspect the preserved changes and logs
+  first. Do not retry an uncertain remote write blindly.
 
 Set `log_archive` in `~/.config/beads-hub/dispatch.json` to
 `{"host": "<ssh host>", "dir": "<absolute path>"}` to archive worker logs on

@@ -1271,7 +1271,7 @@ def reconcile(item, existing, apply):
         raise_to = ["--priority", urgency] if urgency and int(urgency) < int(bead.get("priority", 9)) else []
         # A worker that could not read an older CI run's diagnostics marks needs:host,
         # and dispatch then skips the bead. A fresh failure brings new evidence, so it
-        # goes back to dispatch; attempts stay counted, and two misses open recovery.
+        # goes back to dispatch; attempts stay counted, and two misses open a gate.
         release = (["--remove-label", "needs:host"]
                    if ref.startswith(("github:", "testflight:", "xcodecloud:")) and state not in CLEARED
                    and bead["status"] == "open" and not bead.get("assignee")

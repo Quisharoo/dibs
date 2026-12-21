@@ -350,40 +350,43 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
         self.assertEqual(hub.matching("bdh", "gate"), [])
         self.assertIn("needs:agent", hub.calls[-1])
 
-    def test_scope_violation_creates_one_linked_recovery(self):
+    def test_blocked_gets_one_retry_then_one_gate_carrying_the_reason(self):
         hub = Hub()
         with hub.dispatch(d):
-            for existing in ([], [task()]):
-                hub.reply("bdh", "list", value=existing)
-                d.finish(task(), "org/app", Path("."), "abc", dict(action="blocked", summary="sudo refused"))
-            creates = hub.matching("bdh", "create")
-            self.assertEqual(len(creates), 1)
-            self.assertIn("discovered-from:hub-43", creates[0])
-            self.assertIn("needs-recovery", hub.calls[-1])
-            self.assertIn("blocked", hub.calls[-1])
+            d.finish(task(), "org/app", Path("."), "abc",
+                     dict(action="blocked", needs="host", summary="Cannot read the runner log"))
+            retry = hub.calls[-1]
+            self.assertIn("blocked_retry=1", retry)
+            self.assertFalse([a for a in retry if a.startswith("needs:")])
+            self.assertEqual(hub.matching("bdh", "gate"), [])
+            self.assertTrue(d.eligible(dict(task(), metadata=dict(blocked_retry="1"))))
+            self.assertTrue(d.task_data(task(blocked_retry="1"))["earlier_run_blocked"])
+            d.finish(task(blocked_retry="1"), "org/app", Path("."), "abc",
+                     dict(action="blocked", needs="host", summary="Cannot read the runner log"))
+            gate, = hub.matching("bdh", "gate", "create")
+            self.assertEqual(gate[gate.index("--blocks") + 1], "hub-43")
+            self.assertIn("Cannot read the runner log", json.loads(gate[gate.index("--reason") + 1])["details"][1])
+            self.assertIn("blocked_retry", hub.calls[-1])
+            for call in hub.calls:
+                self.assertNotIn("needs:host", call)
+                self.assertNotIn("--status", call)
 
-    def test_recovery_lands_in_the_failed_works_project(self):
-        # The hub refuses a bead without a project label once policy.json lists projects.
-        for labels, project in ((["dispatch", "repo:myapp"], "repo:myapp"), (["dispatch", "personal"], "personal"),
-                                (["dispatch"], "repo:beads-hub")):
+    def test_recovery_makes_a_gate_not_a_bead(self):
+        for reason, meta in (("Dispatch exhausted 2 attempts.", dict(dispatch_attempts=2)),
+                             ("Dispatch exhausted 6 total cycles.", dict(dispatch_cycles=6))):
             hub = Hub()
-            with self.subTest(labels=labels), hub.dispatch(d):
-                d.recover(dict(task(), labels=labels), "stopped")
-                create, = hub.matching("bdh", "create")
-                self.assertEqual(create[create.index("-l") + 1], "ops," + project)
+            with self.subTest(reason=reason), hub.dispatch(d):
+                d.recover(task(**meta), reason)
+                self.assertEqual(hub.matching("bdh", "create"), [])
+                gate, = hub.matching("bdh", "gate", "create")
+                self.assertIn(reason, gate[gate.index("--reason") + 1])
+                self.assertNotIn("--status", hub.calls[-1])
+                self.assertIn("dispatch_attempts=0", hub.calls[-1])
+                self.assertEqual("dispatch_cycles=0" in hub.calls[-1], "dispatch_cycles" in meta)
 
-    def test_recovery_keeps_urgency_and_puts_a_p1_in_the_inbox(self):
-        # 2026-12-15: hub-v5lr's finished P1 fix stranded as a P2 recovery nobody owned for 12h.
-        for priority, expected, gated in ((1, "1", True), (2, "2", False), (3, "2", False)):
-            hub = Hub()
-            with self.subTest(priority=priority), hub.dispatch(d):
-                d.recover(dict(task(), priority=priority, title="Paying user locked out"), "Publication stopped")
-                create, = hub.matching("bdh", "create")
-                self.assertEqual(create[create.index("-p") + 1], expected)
-                gates = hub.matching("bdh", "gate", "create")
-                self.assertEqual(bool(gates), gated)
+    def test_owner_gate_passes_the_hubs_gate_schema(self):
         with patch.object(d, "call", return_value=""):
-            gate = d.recovery_gate("hub-43", "Paying user locked out", "Publication stopped: ValueError")
+            gate = d.owner_gate(task(), "Publication stopped: ValueError")
         script = ("import('./hub/human-gate.js').then(m => { const r = m.parseGate(process.argv[1]);"
                   " console.log(JSON.stringify(r.error ?? 'ok')); })")
         root = Path(__file__).resolve().parent.parent
