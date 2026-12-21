@@ -160,7 +160,7 @@ class Lifecycle(unittest.TestCase):
             self.assertNotIn("private input", hidden)
 
     def test_park_and_resume(self):
-        for kind in ("verify", "merge", "run"):
+        for kind in ("merge", "run"):
             row = task()
             hub = Hub([row], views={"7": checked_pr(state="CLOSED")})
             hub.reply("gh", "run", "view", "7", value=dict(status="completed", conclusion="failure"))
@@ -196,24 +196,46 @@ class Lifecycle(unittest.TestCase):
                     else:
                         self.assertEqual(len(hub.calls), 1)
 
-    def test_pr_handoff(self):
-        for kind, state, resume in [
-            ("merge", "MERGED", True),
-            ("merge", "OPEN", False),
-            ("merge", "CLOSED", True),
-            ("verify", "MERGED", True),
-        ]:
-            hub = Hub(views={"42": checked_pr(state=state)})
-            with patch.object(sync, "command", hub):
-                row = task(**d.wait_metadata("org/app", kind, 42))
+    def test_publication_closes_only_on_green_merge_without_worker_or_gate(self):
+        for state, result in [("OPEN", "SUCCESS"), ("MERGED", "PENDING"),
+                              ("MERGED", "FAILURE"), ("MERGED", "SUCCESS")]:
+            row = task()
+            pr = checked_pr(state=state, statusCheckRollup=[dict(name="validation", conclusion=result)])
+            hub = Hub([row], views={"42": pr})
+            with (self.subTest(state=state, result=result), hub.dispatch(d),
+                  patch.object(d, "publish", return_value="42"), patch.object(sync, "command", hub)):
+                d.board("update", row["id"], "--claim")
+                d.finish(row, "org/app", Path("."), "abc", dict(action="publish", summary="fixed"))
+                self.assertEqual(row["metadata"]["pr"], "42")
                 self.assertFalse(d.eligible(row))
-                self.assertEqual("pr" in row["metadata"], kind == "merge")
+                hub.writes.clear()
                 sync.resume_wait(row, ["org/app"], True)
-                self.assertEqual(len(hub.matching("gh", "pr", "view")), 1)
-                self.assertEqual(len(hub.writes), int(resume))
+                if state == "MERGED" and result == "SUCCESS":
+                    close, = hub.matching("bdh", "close")
+                    self.assertIn("Linked PRs merged: 42 (org/app)", close)
+                    self.assertEqual(hub.writes, [close[:3]])
+                else:
+                    self.assertFalse(hub.writes)
+                self.assertEqual(d.board("ready"), [])
+                self.assertFalse(hub.matching("bdh", "gate"))
+
+    def test_ci_publication_waits_for_matching_main_job_after_merge(self):
+        ref = "github:org/app:nightly:job"
+        row = dict(task(**d.wait_metadata("org/app", "merge", 42)), status="blocked",
+                   labels=["github-actions", "parked"], external_ref=ref)
+        pr = checked_pr(state="MERGED", statusCheckRollup=[dict(name="validation", conclusion="SUCCESS")])
+        hub = Hub([row], views={"42": pr})
+        with patch.object(sync, "command", hub):
+            sync.resume_wait(row, ["org/app"], True)
+            self.assertTrue(row["metadata"]["awaiting_source"])
+            self.assertFalse(d.eligible(row))
+            self.assertFalse(hub.matching("bdh", "close"))
+            sync.reconcile(sync.observation(ref, "title", "recovered", "url", "passed", "done"),
+                           {ref: row}, True)
+            self.assertEqual(hub.writes[-1], ("bdh", "close", row["id"]))
 
     def test_never_launch_pending_or_claimed(self):
-        for key in ("pr", "dispatch_run", "verify_pr", "recovery"):
+        for key in ("pr", "dispatch_run", "recovery"):
             self.assertFalse(d.eligible(task(**{key: "7"})))
         self.assertFalse(d.eligible(dict(task(), assignee="other")))
         self.assertTrue(d.eligible(task()))
@@ -435,7 +457,7 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
                 self.assertEqual(len(created), int(head is None))
                 self.assertFalse(hub.matching("bdh", "unclaim"))
                 updates = [c for c in hub.calls if "--metadata" in c]
-                self.assertEqual([json.loads(a[a.index("--metadata")+1])["verify_pr"] for a in updates], ["7"])
+                self.assertEqual([json.loads(a[a.index("--metadata")+1])["pr"] for a in updates], ["7"])
 
     def test_publication_appearing_during_work_stops_before_staging(self):
         hub = Hub()
@@ -761,7 +783,7 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
     def test_failed_wait_keeps_budget_and_review_failure_wakes_repair(self):
         for kind, answer in [
             ("run", dict(status="completed", conclusion="failure")),
-            ("verify", checked_pr(statusCheckRollup=[dict(context="codex-review", state="FAILURE")])),
+            ("merge", checked_pr(statusCheckRollup=[dict(context="codex-review", state="FAILURE")])),
         ]:
             meta = d.wait_metadata("org/app", kind, 7)
             self.assertNotIn("dispatch_attempts", meta)
@@ -772,11 +794,11 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
                 args = hub.calls[-1]
                 self.assertIn("dispatch", args)
                 self.assertNotIn("dispatch_attempts=0", args)
-                if kind == "verify":
+                if kind == "merge":
                     self.assertIn("repair_pr=7", args)
 
     def test_optional_failure_does_not_spend_a_worker(self):
-        row = task(**d.wait_metadata("org/app", "verify", 5))
+        row = task(**d.wait_metadata("org/app", "merge", 5))
         pr = checked_pr(statusCheckRollup=[dict(name="advisory", conclusion="FAILURE")])
         hub = Hub(views={"5": pr})
         with patch.object(sync, "command", hub):

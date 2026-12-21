@@ -36,7 +36,10 @@ class Retirement(unittest.TestCase):
                  "Linked PRs merged: 12,13 (org/app)", "--", "hub-1", parse=False),
         ])
 
-    def test_single_merge_only_closes_without_dispatch(self):
+    @patch.object(sync, "required_checks", return_value={"validation"})
+    def test_single_merge_only_closes_without_dispatch(self, required):
+        self.command.return_value = dict(state="MERGED", statusCheckRollup=[
+            dict(name="validation", conclusion="SUCCESS")])
         self.resume(task(pr=7, repo="org/lib", dispatch_owner="supervisor"))
         view, close = self.command.call_args_list
         self.assertIn("org/lib", view.args)
@@ -112,16 +115,15 @@ class Retirement(unittest.TestCase):
         self.assertEqual(self.command.call_count, 3)
         self.assertEqual(self.command.call_args.args[:4], ("bdh", "close", "--if-revision", "456"))
 
-    def test_verified_merge_wakes_dispatch_and_resets_attempts_only_once(self):
-        for previous in (None, "7"):
-            self.command.reset_mock()
-            self.resume(task(verify_pr=7, repo="org/lib", last_merge=previous))
-            _, update = self.command.call_args_list
-            self.assertEqual(update.args[:7], ("bdh", "update", "hub-1", "--if-revision", "123",
-                                               "--unset-metadata", "verify_pr"))
-            self.assertIn("dispatch", update.args)
-            self.assertEqual("dispatch_attempts=0" in update.args, previous is None)
-            self.assertEqual("last_merge=7" in update.args, previous is None)
+    def test_legacy_parked_merge_closes_once_without_resuming(self):
+        row = dict(task(verify_pr=7, repo="org/lib", dispatch_owner="supervisor"),
+                   status="blocked", labels=["parked"])
+        self.resume(row)
+        self.resume(dict(row, status="closed"))
+        view, close = self.command.call_args_list
+        self.assertEqual(view.args[-2:], ("--", "7"))
+        self.assertEqual(close.args, ("bdh", "close", "--if-revision", "123", "--reason",
+                                      "Linked PRs merged: 7 (org/lib)", "--", "hub-1"))
 
     @patch.object(sync, "required_checks", return_value={"validation"})
     def test_healthy_or_unsupervised_open_pr_stays_linked(self, required):
