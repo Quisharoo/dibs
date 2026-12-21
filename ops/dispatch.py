@@ -97,6 +97,20 @@ def review_gate(ident, repo, number):
     return gate
 
 
+WORKFLOW_REPO = None  # owner/repo from dispatch.json, set in main
+
+
+def link_numbers(row, text):
+    """The hub refuses a gate that names #123 without a URL, and a worker's own
+    words are full of them. Point each at the bead's repository; GitHub
+    redirects /pull/N to the issue when N is one."""
+    try:
+        base = f"https://github.com/{repository(row, WORKFLOW_REPO)}/pull/"
+    except (Refusal, AttributeError):
+        return re.sub(r"(^|[\s(])#(\d+)\b", r"\1\2", text)
+    return re.sub(r"(^|[\s(])#(\d+)\b", lambda m: m.group(1) + base + m.group(2), text)
+
+
 def owner_gate(row, reason):
     """Work dispatch cannot finish goes to the owner's inbox, carrying the
     worker's or supervisor's own reason. The gate blocks the bead, so it is
@@ -112,7 +126,8 @@ def owner_gate(row, reason):
         steps=["Read the bead's notes and the reason below.",
                "Supply what is missing or finish the work, then close this gate."],
         done_when="The bead is closed or the blocker is gone.",
-        details=[ident + ": " + " ".join(title.split())[:120], " ".join(reason.split())[:300]],
+        details=[link_numbers(row, ident + ": " + " ".join(title.split())[:120]),
+                 link_numbers(row, " ".join(reason.split()))[:300]],
     )
     call("bdh", "gate", "create", "--type=human", "--blocks", ident, "--reason", json.dumps(gate))
     call("bdh", "update", ident, "--set-metadata", "dispatch_attempts=0",
@@ -1355,8 +1370,9 @@ def main(argv=None):
             return 1  # Only the lock holder can report a healthy run.
         config = HOME / ".config/beads-hub"
         operator = json.loads((config / "dispatch.json").read_text())
-        global GATE_INSTRUCTIONS
+        global GATE_INSTRUCTIONS, WORKFLOW_REPO
         GATE_INSTRUCTIONS = gate_instructions(operator)
+        WORKFLOW_REPO = operator["workflow_repo"]
         global ARCHIVE
         archive = operator.get("log_archive")
         if archive is not None and not (isinstance(archive, dict) and re.fullmatch("[A-Za-z0-9][A-Za-z0-9._@-]*", str(archive.get("host")))
