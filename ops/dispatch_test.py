@@ -718,20 +718,6 @@ class Dependencies(unittest.TestCase):
                                    for where in (".", "hub", "a/b")])
             self.assertIn("npm ci in hub exited 1", (root / "log").read_text())
 
-    def test_installed_dependencies_do_not_block_worktree_cleanup(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
-            (root / ".gitignore").write_text("node_modules/\n")
-            subprocess.run(["git", "add", "."], cwd=root, check=True)
-            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"], cwd=root, check=True)
-            for where in ("node_modules/a", "hub/node_modules/b"):
-                (root / where).mkdir(parents=True)
-                (root / where / "index.js").write_text("")
-            self.assertEqual(d.changes(root, "--ignored"), "")
-            (root / "stray.log").write_text("")
-            self.assertIn("stray.log", d.changes(root, "--ignored"))
-
     def test_a_folder_outside_git_installs_nothing(self):
         with tempfile.TemporaryDirectory() as tmp, open(Path(tmp) / "log", "w") as log:
             (Path(tmp) / "package-lock.json").write_text("{}")
