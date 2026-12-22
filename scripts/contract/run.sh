@@ -121,11 +121,10 @@ for port in "$gateway_port" "$core_port"; do
   check "anonymous ready rejected on $port" test "$status" = 401
 done
 check 'wrapper claim' bdh_session holder update "$id" --claim
-refused 'other session cannot unclaim' 'Only the holder or a coordinator can release' bdh_session other unclaim "$id"
+refused 'other session cannot unclaim' 'Only the holder can release' bdh_session other unclaim "$id"
 check 'holder can still heartbeat' bdh_session holder heartbeat "$id"
 locks=("$work/client/.beads/heartbeats/"*)
 check 'refusal preserves holder heartbeat' test -f "${locks[0]}"
-coordinator=$(bd show "$id" --json | jq -er '.[0].assignee')
 check 'holder can unclaim' bdh_session holder unclaim "$id"
 check 'release signals the worker' test ! -e "${locks[0]}"
 check 'released bead is open without owner or lease' jq -e \
@@ -151,27 +150,6 @@ check 'released bead is open without owner or lease' jq -e \
   }
   bdh_session holder unclaim "$id"
 )
-
-# Keep the caller and claim fixed across the grant. Use a native claim so
-# there is no detached heartbeat worker left behind after the forced release.
-check 'seed an abandoned claim' bd update "$groom_id" --claim
-refused 'force requires coordinator access' 'Only the holder or a coordinator can release' \
-  bdh_session holder unclaim "$groom_id" --force --reason 'session ended'
-check 'refused force preserves the claim' bd heartbeat "$groom_id"
-cp "$work/config/cli.json" "$work/config/cli.save"
-scope=$(node --input-type=module -e "
-  import { RELEASE_ANY } from '$here/../../hub/cli.js';
-  console.log(RELEASE_ANY);
-")
-jq --arg scope "$scope" '.ct.tools += [$scope]' "$work/config/cli.save" > "$work/config/cli.json"
-check 'coordinator releases another session in one command' \
-  bdh_session holder unclaim "$groom_id" --force --reason 'session ended'
-mv -f "$work/config/cli.save" "$work/config/cli.json"
-check 'release records the coordinator, prior holder and reason' jq -e \
-  --arg note "Released ${actor}'s claim ($coordinator): session ended" \
-  '.[0] | .status == "open" and (.assignee // "") == "" and .lease_expires_at == null
-    and .heartbeat_at == null and (.notes | contains($note))' \
-  <<< "$(bd show "$groom_id" --json)"
 
 check 'claim through update --claim' bd update "$id" --claim
 check 'heartbeat from the claiming session' bd heartbeat "$id"

@@ -14,13 +14,13 @@ const claim = (c) => ({
   ...c
 });
 
-test('releases only open, unleased claims held by a session', async () => {
+test('releases every holder on a task that is not in progress', async () => {
   const claims = [
     claim({ id: 'stale' }),
-    claim({ id: 'leased', expires: '2026-12-20T19:05:00Z' }),
     claim({ id: 'working', status: 'in_progress' }),
-    claim({ id: 'assigned', holder: 'pro' }),
-    claim({ id: 'person', holder: 'colm' }),
+    claim({ id: 'machine', holder: 'pro' }),
+    claim({ id: 'blocked', status: 'blocked' }),
+    claim({ id: 'deferred', status: 'deferred' }),
     claim({ id: 'moved' })
   ];
   /** @type {unknown[][]} */
@@ -32,10 +32,10 @@ test('releases only open, unleased claims held by a session', async () => {
       return /** @type {any} */ (args[2]).id === 'moved' ? 'moved' : 'released';
     }
   });
-  assert.deepEqual(released, ['stale']);
+  assert.deepEqual(released, ['stale', 'machine', 'blocked', 'deferred']);
   assert.deepEqual(
     calls.map((c) => /** @type {any} */ (c[2]).id),
-    ['stale', 'moved']
+    ['stale', 'machine', 'blocked', 'deferred', 'moved']
   );
   assert.equal(calls[0][5], 'hub reclaim');
   assert.equal(calls[0][6], 'hub-reaper', 'never counted as the owner');

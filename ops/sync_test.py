@@ -261,39 +261,6 @@ class Pulls(unittest.TestCase):
         self.assertEqual(sync.close_merged_claims("o/r", [merged], hub.beads, True), 1)
         self.assertEqual([cmd[-1] for cmd in hub.matching("bdh", "close")], ["hub-x", "hub-y"])
 
-    def test_claim_warning_is_independent_of_merge_checks_and_never_dispatches(self):
-        rows = {"hub-x": {"status": "open"}, "hub-y.2": {"status": "open", "assignee": ""}}
-        sync.command = Hub(prs=[pr(body="Fix\r\nBead: hub-x\r\nBead: hub-unknown",
-                                    headRefName="dispatch/hub-y.2-abcdef", isDraft=True)])
-        warning, = sync.pulls("o/r", {}, rows)
-        self.assertEqual(warning[:3:2], ("github:o/r:claim:7", "unclaimed"))
-        self.assertIn("Unclaimed: hub-x, hub-y.2", warning[3])
-        with patch.object(sync, "command", wraps=sync.command) as command:
-            sync.reconcile(warning, {}, True)
-            args = command.call_args.args
-            self.assertNotIn("dispatch", args[args.index("--labels") + 1])
-        rows["hub-x"]["assignee"] = "machine/agent"
-        sync.command = Hub(prs=[pr(headRefName="fix/hub-x", mergeable="CONFLICTING")])
-        self.assertEqual([item[2] for item in sync.pulls("o/r", {warning[0]: {"status": "open"}}, rows)],
-                         ["recovered", "stuck"])
-
-    def test_title_match_does_not_confuse_child_with_parent_or_prose_with_a_trailer(self):
-        rows = {"hub-x": {"status": "open"}, "hub-y": {"status": "open"}}
-        sync.command = Hub(prs=[pr(title="Fix hub-x.1 and hub-y", body="Related to hub-x")])
-        warning, = sync.pulls("o/r", {}, rows)
-        self.assertIn("Unclaimed: hub-y.", warning[3])
-        self.assertNotIn("hub-x", warning[3])
-
-    def test_only_exact_supervisor_wait_covers_a_released_claim(self):
-        rows = {"hub-x": {"status": "open", "metadata": {
-            "repo": "o/r", "dispatch_owner": "supervisor", "verify_pr": "7"}}}
-        sync.command = Hub(prs=[pr(headRefName="hub-x"), pr(number=8, headRefName="fix/hub-x")])
-        warning, = sync.pulls("o/r", {}, rows)
-        self.assertEqual(warning[0], "github:o/r:claim:8")
-        sync.command = Hub(views={"8": {"state": "MERGED", "url": "url"}})
-        cleared, = sync.pulls("o/r", {warning[0]: {"status": "open"}}, rows)
-        self.assertEqual(cleared[2], "merged")
-
     def test_stuck_pr_is_observed_and_healthy_untracked_pr_is_not(self):
         states = self.observe({}, [pr(mergeable="CONFLICTING"), pr(number=8)])
         self.assertEqual(states, {"github:o/r:pr:7": "stuck"})

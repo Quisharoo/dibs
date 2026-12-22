@@ -14,7 +14,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { authenticate } from './automation.js';
-import { RELEASE_ANY } from './cli.js';
 import { configureClient } from './local-client.js';
 
 /** @param {import('node:test').TestContext} t */
@@ -57,7 +56,6 @@ test('partial setup resumes from private credentials and pins the same project',
   const identity = await authenticate(registry, token);
   assert.equal(identity?.actor, 'hub');
   assert.ok(identity?.tools.includes('ready.list'));
-  assert.ok(!identity.tools.includes(RELEASE_ANY));
   assert.throws(() => setup('different'), /Project changed/);
   assert.equal(
     JSON.parse(readFileSync(target, 'utf8')).expect_project_id,

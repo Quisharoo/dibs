@@ -885,44 +885,18 @@ for body in ({"changed": False, "detail": "claim moved"}, {"detail": "claim move
                     BEADS_HUB_LEASE=".shell.x", BEADS_HUB_PROJECT="p", BEADS_HUB_URL="https://hub"), \\
          patch("subprocess.run", return_value=reply), redirect_stderr(io.StringIO()) as err:
         assert m["unclaim"]("hub-aki", False) == 1
-        assert "Only the holder or a coordinator can release" in err.getvalue()
+        assert "Only the holder can release" in err.getvalue()
         assert "claim moved" in err.getvalue()
 `);
 });
 
-test('unclaim --force names the current holder, needs a reason, and leaves other commands native', () => {
+test('unclaim takes one bead and leaves other forms to the native client', () => {
   python(`
-import json, os
-from subprocess import CompletedProcess
-from unittest.mock import patch
 parse = m["unclaim_arguments"]
-assert parse(["hub-aki"]) == ("hub-aki", False, False, None)
-assert parse(["hub-aki", "--force", "--reason", "idle 4 days", "--json"]) == ("hub-aki", True, True, "idle 4 days")
-assert parse(["hub-aki", "--reason=gone", "--force"]) == ("hub-aki", False, True, "gone")
+assert parse(["hub-aki"]) == ("hub-aki", False)
+assert parse(["hub-aki", "--json"]) == ("hub-aki", True)
 assert parse(["hub-aki", "hub-b"]) is None
-unclaim = m["unclaim"]
-assert unclaim("hub-aki", False, "bd", True, " ") == 2
-calls = []
-def run(args, **kwargs):
-    calls.append(args)
-    if args[0] == "curl":
-        sent = json.loads(args[args.index("--data") + 1])
-        assert sent == {"expected_assignee": "pro/codex/671beb9b69f9"}, sent
-        return CompletedProcess(args, 0, json.dumps({"changed": True, "issue": {"id": "hub-aki"}}))
-    return CompletedProcess(args, 0)
-show = json.dumps([{"id": "hub-aki", "status": "in_progress", "assignee": "pro/codex/671beb9b69f9"}])
-with patch.dict(os.environ, BEADS_ACTOR="vm/claude/abc", BEADS_DIR="/nonexistent",
-                BEADS_HUB_TOKEN_FILE=sys.argv[1], BEADS_HUB_LEASE=".claude.x", BEADS_HUB_PROJECT="p",
-                BEADS_HUB_URL="https://hub"), \\
-     patch("subprocess.run", side_effect=run), \\
-     patch("subprocess.check_output", return_value=show):
-    assert unclaim("hub-aki", False, "bd", True, "holder idle since Dec 17") == 0
-note = calls[-1]
-assert note[:3] == ["bd", "update", "hub-aki"] and "--append-notes" in note, note
-assert "pro/codex/671beb9b69f9" in note[-1] and "holder idle since Dec 17" in note[-1], note
-assert "vm/claude/abc" in note[-1], note
-with patch("subprocess.check_output", return_value=json.dumps([{"status": "open"}])):
-    assert unclaim("hub-aki", False, "bd", True, "x") == 1
+assert parse(["hub-aki", "--force"]) is None
 `);
 });
 
