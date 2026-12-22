@@ -99,4 +99,22 @@ hub_curl() { curl -q "$@"; }
     'More available. Use dibs ready --limit 0 for all.\n'
   );
   assert.ok(full.stdout.endsWith('\n'));
+
+  // pickup releases what its dead agent held, so it needs unclaim's hub access
+  // (hub-h3p95). Other commands do not get it.
+  await writeFile(
+    join(bin, 'beads-attribution.py'),
+    'import os\nprint(os.environ.get("BEADS_HUB_URL"), os.path.basename(os.environ.get("BEADS_HUB_TOKEN_FILE", "")))\n'
+  );
+  for (const [command, expected] of [
+    ['unclaim', 'https://hub.example.test machine.gateway.token\n'],
+    ['pickup', 'https://hub.example.test machine.gateway.token\n'],
+    ['show', 'None \n']
+  ]) {
+    const run = spawnSync('/bin/bash', [join(bin, 'bdh'), command, 'hub-1'], {
+      encoding: 'utf8',
+      env
+    });
+    assert.equal(run.stdout, expected, command + run.stderr);
+  }
 });

@@ -10,6 +10,7 @@ import re
 import subprocess
 import sys
 import time
+import uuid
 import tempfile
 
 AGENT_ENV = {
@@ -296,8 +297,8 @@ def heartbeat(binary, inherited_lock, pid, started, bead):
         time.sleep(LIVENESS_SECONDS)
 
 
-def heartbeat_lock(bead):
-    key = digest(os.environ["BEADS_ACTOR"] + "\0" + bead)
+def heartbeat_lock(bead, holder=None):
+    key = digest((holder or os.environ["BEADS_ACTOR"]) + "\0" + bead)
     return Path(os.environ["BEADS_DIR"]) / "heartbeats" / key
 
 
@@ -623,6 +624,30 @@ def pickup_prompt(label, ids):
             "dibs unclaim <id>. Work only on these tasks.\n")
 
 
+def free_dead_claim(binary, bead, session):
+    """Release bead if the agent pickup started as session died holding it.
+    None: that agent may still be working. True: released. False: nothing to do."""
+    shown = subprocess.run([binary, "show", bead, "--json"], capture_output=True, timeout=20)
+    rows = json.loads(shown.stdout or b"[]")
+    if shown.returncode or not rows:
+        return None
+    row = rows[0]
+    claim = (row.get("metadata") or {}).get("claimed_via") or {}
+    if (row["status"] != "in_progress" or claim.get("session") != session
+            or claim.get("holder") != row.get("assignee")):
+        return False
+    # The claim's heartbeat worker holds this lock for as long as the agent lives.
+    try:
+        with open(heartbeat_lock(bead, row["assignee"])) as beat:
+            fcntl.flock(beat, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return None  # Alive, or no heartbeat to judge by: the lease decides.
+    # As that session, so the hub refuses if anyone else holds it by now.
+    released = subprocess.run([sys.executable, __file__, binary, "unclaim", bead], stdout=subprocess.DEVNULL,
+                              env={**os.environ, "BEADS_CALLER": claim["caller"], "BEADS_CALLER_SESSION": session})
+    return True if released.returncode == 0 else None
+
+
 def pickup(binary, args, now=time.time):
     """One pass: start the command if work is waiting, else exit silently."""
     # An agent allowed to run dibs must not use pickup to run anything else.
@@ -641,24 +666,31 @@ def pickup(binary, args, now=time.time):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return 0  # The previous run is still working.
+        runs = json.loads(state.read_text()) if state.exists() else {}
+        for bead, run in runs.items():
+            freed = free_dead_claim(binary, bead, run["session"]) if run.get("session") else None
+            if freed is not None:
+                run.pop("session")
+            if freed:
+                print(f"{bead}: its agent stopped without finishing; released", flush=True)
+                if run["count"] == 1:
+                    run["at"] = 0  # Restart at once, but only the first time.
         query = ready_defaults(["ready", "--label", label, "--unassigned", "--limit", "0", "--json"])
         found = subprocess.run([binary, *query], capture_output=True, text=True, timeout=60)
         if found.returncode:
             sys.stderr.write(found.stderr)
             return found.returncode
         waiting = [row["id"] for row in json.loads(found.stdout or "[]") or []]
-        # A run that dies mid-task leaves it claimed until the lease lapses, so
-        # keep counts for tasks that are not waiting right now.
-        runs = json.loads(state.read_text()) if state.exists() else {}
+        # A claimed task is not waiting right now, but its count must survive.
         runs = {bead: run for bead, run in runs.items() if bead in waiting or now() - run["at"] < 7 * 86400}
-        due = []
+        due, session = [], str(uuid.uuid4())
         for bead in waiting:
             run = runs.get(bead, {"count": 0, "at": 0})
             if now() - run["at"] < PICKUP_BACKOFF * run["count"]:
                 continue
             if run["count"] < PICKUP_RUNS:
                 due.append(bead)
-                runs[bead] = {"count": run["count"] + 1, "at": now()}
+                runs[bead] = {"count": run["count"] + 1, "at": now(), "session": session}
                 continue
             note = (f"dibs pickup started {Path(command[0]).name} on {os.environ.get('BEADS_HUB_MACHINE', 'this machine')} "
                     f"{PICKUP_RUNS} times and this is still not done. Check its log there, then set this to open to try again.")
@@ -676,6 +708,7 @@ def pickup(binary, args, now=time.time):
         env = {k: v for k, v in os.environ.items()
                if not k.startswith(("BEADS_", "BD_")) or k == "BEADS_HUB_PROXY"}
         env["DIBS_PICKUP"] = label
+        env["BEADS_CALLER_SESSION"] = session  # So a later pass can tell this run's claims.
         env["PATH"] = f"{Path(binary).parent}{os.pathsep}{env.get('PATH', os.defpath)}"
         print(f"{time.strftime('%FT%TZ', time.gmtime())} starting {command[0]} for {' '.join(due)}", flush=True)
         agent = subprocess.run(command, input=pickup_prompt(label, due).encode(), env=env)
