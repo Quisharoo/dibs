@@ -746,3 +746,29 @@ test('claim guidance names only granted renewal paths', () => {
     assert.match(claim.description, /last confirmed expiry/);
   }
 });
+
+test('list passes closure windows and brief through with the paging cursor', async () => {
+  const args = {
+    status: 'closed',
+    closed_after: '2026-01-01T00:00:00Z',
+    closed_before: '2026-02-01T00:00:00Z',
+    brief: true,
+    limit: 10,
+    cursor: 'page-two'
+  };
+  await invokeTool(
+    async (name, actor, request) => {
+      assert.equal(name, 'list');
+      assert.equal(actor, 'reader');
+      assert.deepEqual(request, {
+        method: 'GET',
+        path: '/issues',
+        params: { ...args, brief: 'true' }
+      });
+      return { items: [] };
+    },
+    'list',
+    'reader',
+    args
+  );
+});

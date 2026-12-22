@@ -96,9 +96,10 @@ def timing(row, now):
     return "  [" + ", ".join(parts) + "]"
 
 
-def annotate(binary, args, output):
+def annotate(binary, args, output, result=None):
     # Keep native tree ordering, parent lines, truncation notices and colours.
-    result = subprocess.run([binary, *args, "--json"], capture_output=True)
+    if result is None:
+        result = subprocess.run([binary, *args, "--json"], capture_output=True)
     if result.returncode:
         sys.stderr.buffer.write(result.stderr)
         return result.returncode
@@ -300,12 +301,53 @@ def moved(binary, args):
     return 0
 
 
+def recent_closed(binary, args):
+    # The Beads HTTP client sorts closed_at after walking every matching page.
+    # A full window proves older rows cannot enter the top N. Use native list
+    # throughout: query includes infrastructure issues that list hides.
+    if args[0] != "list":
+        return args, None
+    options = {}
+    flags = iter(args[1:])
+    for arg in flags:
+        key, sep, value = arg.partition("=")
+        key = {"-s": "--status", "-n": "--limit"}.get(key, key)
+        if key in options:
+            return args, None
+        if key in ("--status", "--sort", "--limit"):
+            options[key] = value if sep else next(flags, "")
+        elif arg in ("--json", "--brief"):
+            options[key] = True
+        else:
+            return args, None
+    if (options.get("--status") != "closed" or options.get("--sort") != "closed"
+            or not re.fullmatch(r"[1-9][0-9]{0,2}", options.get("--limit", ""))):
+        return args, None
+    limit = int(options["--limit"])
+    cutoff = datetime.now(timezone.utc) - timedelta(days=2)
+    bounded = [*args, "--closed-after", cutoff.isoformat(timespec="seconds")]
+    # Text output already needs JSON for age annotations. Probe one extra
+    # row so native truncation notices stay correct at exactly N matches.
+    probe = bounded if "--json" in options else [*bounded, "--json", f"--limit={limit + 1}"]
+    result = subprocess.run([binary, *probe], capture_output=True)
+    if result.returncode:
+        return bounded, result
+    rows = json.loads(result.stdout) or []
+    if len(rows) < limit + ("--json" not in options):
+        return args, None
+    return bounded, result
+
+
 def main(binary, args):
     if args[0] == "moved":
         return moved(binary, args[1:])
     # Native backends, invalid commands and unrelated failures keep their exact
     # output and exit status. Never interpret authentication errors as no hits.
-    original = subprocess.run([binary, *args], capture_output=True)
+    args, recent = recent_closed(binary, args)
+    if recent is not None and ("--json" in args or recent.returncode):
+        original = recent
+    else:
+        original = subprocess.run([binary, *args], capture_output=True)
     if args[0] == "list":
         hint = ("For hub replies, check comment_count and comments_omitted in dibs list --json, "
                 "then run dibs comments <id> --json for the thread.")
@@ -329,7 +371,7 @@ def main(binary, args):
     if (args[0] in ("list", "children") and not original.returncode and original.stdout
             and not any(arg.split("=")[0] in native for arg in args)):
         sys.stderr.buffer.write(original.stderr)
-        return annotate(binary, args, original.stdout)
+        return annotate(binary, args, original.stdout, recent)
     missing = re.search(rb'capability "issues\.list\.(?:search|title)" not advertised', original.stderr)
     parsed = filtered_list(args) if original.returncode and missing else None
     if parsed is None:

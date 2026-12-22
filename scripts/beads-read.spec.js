@@ -300,3 +300,44 @@ assert rows[-1]["status"] == "in_progress"
   );
   assert.equal(result.status, 0, result.stderr);
 });
+
+test('recent closed reads bound the native walk and widen only on short pages', () => {
+  const args = ['list', '--status', 'closed', '--sort=closed', '--json'];
+  const hit = run([...args, '--limit', '1']);
+  assert.equal(hit.calls.length, 1);
+  assert.ok(hit.calls[0].includes('--closed-after'));
+  assert.equal(JSON.parse(hit.stdout)[0].id, 'test-2');
+  const short = run([...args, '--limit', '2']);
+  assert.equal(short.calls.length, 2);
+  assert.deepEqual(short.calls[1], [...args, '--limit', '2']);
+  const denied = run([...args, '-n', '1'], 'denied');
+  assert.equal(denied.status, 7);
+  assert.equal(denied.calls.length, 1);
+  for (const extra of [
+    ['--reverse'],
+    ['--closed-after', 'yesterday'],
+    ['--limit=0'],
+    ['--offset=1']
+  ]) {
+    const original = [...args, '--limit=1', ...extra];
+    assert.deepEqual(run(original).calls, [original]);
+  }
+});
+
+test('closed text keeps native layout and uses the probe for annotations', () => {
+  const args = [
+    'list',
+    '--status',
+    'closed',
+    '--sort',
+    'closed',
+    '--limit',
+    '2'
+  ];
+  const result = run(args, 'ages');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.calls.length, 2);
+  assert.ok(result.calls[0].includes('--limit=3'));
+  assert.ok(result.calls.every((call) => call.includes('--closed-after')));
+  assert.match(result.stdout, /├── ◐ test-3 P2 Lease +\[updated/);
+});
