@@ -8,6 +8,7 @@ import { readTokenFile } from './cache.js';
 import { ClaimConflict, guardClaim } from './claim-guard.js';
 import { bearerToken } from './http.js';
 import { FORGED_ANSWER, forgesAnswer } from './inbox.js';
+import { inheritLabels } from './inherit-labels.js';
 import {
   invalidPolicy,
   loadPolicy,
@@ -462,6 +463,34 @@ function mountGateway(app, directory, send, options) {
         if (reason) return refuse(res, 400, 'invalid_argument', reason);
         if (operation === 'issues.addComment') input.author = holder;
         else if (operation !== 'memories.remember') input.actor = holder;
+        /** @param {string} id */
+        const readIssue = async (id) => {
+          const token = await readTokenFile(options.token);
+          if (!token) throw new Error();
+          return send(core + '/v0/beads/issues/' + encodeURIComponent(id), {
+            method: 'GET',
+            redirect: 'error',
+            signal: AbortSignal.timeout(10000),
+            headers: {
+              Authorization: 'Bearer ' + token,
+              'Bd-Project-Id': project
+            }
+          });
+        };
+        try {
+          await inheritLabels(operation, input, async (id) => {
+            const shown = await readIssue(id);
+            if (!shown.ok) throw new Error();
+            return shown.json();
+          });
+        } catch {
+          return refuse(
+            res,
+            503,
+            'internal',
+            'Cannot read the parent to copy its labels. Retry, or pass the labels with --no-inherit-labels.'
+          );
+        }
         if (
           [
             'issues.update',
@@ -476,17 +505,7 @@ function mountGateway(app, directory, send, options) {
               path.slice('/v0/beads'.length),
               input,
               async (id) => {
-                const token = await readTokenFile(options.token);
-                if (!token) throw new Error();
-                const shown = await send(core + '/v0/beads/issues/' + id, {
-                  method: 'GET',
-                  redirect: 'error',
-                  signal: AbortSignal.timeout(10000),
-                  headers: {
-                    Authorization: 'Bearer ' + token,
-                    'Bd-Project-Id': project
-                  }
-                });
+                const shown = await readIssue(id);
                 if (!shown.ok) throw new ClaimConflict();
                 return shown.json();
               }

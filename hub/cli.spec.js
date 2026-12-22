@@ -72,6 +72,8 @@ test('native CLI gateway enforces registry, route, actor, project and lease boun
       });
     if (init?.method === 'GET' && String(url).endsWith('/issues/job-1'))
       return Response.json({ id: 'job-1', status: 'open', revision: '7' });
+    if (init?.method === 'GET' && String(url).endsWith('/issues/epic-1'))
+      return Response.json({ id: 'epic-1', labels: ['dispatch', 'repo:x'] });
     if (init?.method === 'PATCH' && !String(init.body).includes('"claim"'))
       return Response.json({ code: 'stale' }, { status: 409 });
     return Response.json({ url, body: JSON.parse(String(init?.body ?? '{}')) });
@@ -238,6 +240,21 @@ test('native CLI gateway enforces registry, route, actor, project and lease boun
     ).status,
     200
   );
+  // hub-39zd9.23: a child copies its parent's labels except dispatch.
+  const child = await call(
+    'issues',
+    'POST',
+    token,
+    'workspace',
+    JSON.stringify({ parent: 'epic-1', inherit_labels_from_parent: true })
+  );
+  assert.equal(child.status, 200);
+  assert.deepEqual((await child.json()).body, {
+    parent: 'epic-1',
+    inherit_labels_from_parent: false,
+    labels: ['repo:x'],
+    actor: 'desk'
+  });
   // Writes reach core with only the query parameters they read.
   const hitsBefore = hits;
   for (const path of [

@@ -150,7 +150,7 @@ const record = (value) =>
  * @param {unknown} body
  * @returns {Record<string, unknown>[]}
  */
-function createdIssues(operation, body) {
+export function createdIssues(operation, body) {
   const input = record(body);
   if (!input) return [];
   if (operation === 'issues.create') return [input];
