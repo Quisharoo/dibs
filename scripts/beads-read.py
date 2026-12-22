@@ -71,6 +71,13 @@ def age(now, value):
             return f"{seconds // size}{unit}"
 
 
+def lease_state(row, now):
+    expiry = row.get("lease_expires_at")
+    if not expiry:
+        return "No lease"
+    return "Expired" if timestamp(expiry) <= now else "Current"
+
+
 def timing(row, now):
     parts = ["updated " + age(now, row.get("updated_at"))]
     if row["status"] == "in_progress":
@@ -82,7 +89,7 @@ def timing(row, now):
         expiry = row.get("lease_expires_at")
         if expiry:
             parts.append("lease renewed " + age(now, row.get("heartbeat_at")))
-            if timestamp(expiry) <= now:
+            if lease_state(row, now) == "Expired":
                 parts.append("EXPIRED")
         else:
             parts.append("no lease")
@@ -139,8 +146,17 @@ def stale(binary, args):
 
 
 def movement(rows, gates, page, since, now, brief):
-    closed, active, stuck = [], [], []
+    closed, blocked = [], []
+    claims = {"Current": [], "Expired": [], "No lease": []}
+    # A task can move between parallel status reads. Keep its newest observation.
+    latest = {}
     for row in rows:
+        previous = latest.get(row["id"])
+        if previous and previous.get("updated_at") and (not row.get("updated_at") or
+                timestamp(previous["updated_at"]) > timestamp(row["updated_at"])):
+            continue
+        latest[row["id"]] = row
+    for row in latest.values():
         if row.get("issue_type") == "gate":
             continue
         status = row["status"]
@@ -149,28 +165,42 @@ def movement(rows, gates, page, since, now, brief):
             if since < at <= now:
                 closed.append(row)
         if status == "in_progress":
-            active.append(row)
-        if status == "blocked" or (status == "in_progress" and row.get("lease_expires_at")
-                                   and timestamp(row["lease_expires_at"]) <= now):
-            stuck.append(row)
+            claims[lease_state(row, now)].append(row)
+        if status == "blocked":
+            blocked.append(row)
     closed.sort(key=lambda r: timestamp(r["closed_at"]), reverse=True)
     merged = sum(1 for r in closed if re.search(
         r"\bmerged\b", r.get("close_reason") or "", re.I) and re.search(
         r"(?:#|/pull/|\bPR\s+)\d+", r["close_reason"], re.I))
     waiting = sum(g["status"] == "open" and g.get("await_type") == "human" for g in gates)
-    parts = [f"Dibs moved since {since.isoformat(timespec='seconds').replace('+00:00', 'Z')}",
-             f"{len(closed)} closed ({merged} citing a merged PR)"]
+    holders = {r["assignee"] for r in claims["Current"] if r.get("assignee")}
+    if page:
+        parts = [f"Dibs moved since {since.isoformat(timespec='seconds').replace('+00:00', 'Z')}",
+                 f"{len(closed)} closed ({merged} citing a merged PR)"]
+    else:
+        parts = [f"Dibs claims at {now.isoformat(timespec='seconds').replace('+00:00', 'Z')}"]
+    unit = "holder" if len(holders) == 1 else "holders"
+    parts.extend([f"{len(claims['Current'])} current ({len(holders)} {unit})",
+                  f"{len(claims['Expired'])} expired"])
+    if claims["No lease"]:
+        parts.append(f"{len(claims['No lease'])} without lease")
+    if page:
+        parts.extend([f"{len(blocked)} blocked", f"{waiting} waiting on you"])
     lines = []
-    for label, group in [("Closed", closed), ("In progress", active), ("Stuck", stuck)]:
-        if label != "Closed":
-            parts.append(f"{len(group)} {label.lower()}")
-        if not brief and group:
+    if not brief:
+        for label, group in [("Closed", closed), *claims.items(), ("Blocked", blocked)]:
+            if not group:
+                continue
             lines.append(label)
-            for row in group[:3]:
+            for row in (group[:3] if page else group):
                 title = " ".join(row["title"].split())
-                lines.append(f"  {row['id']} {title[:77] + '...' if len(title) > 80 else title}")
-    parts.append(f"{waiting} waiting on you")
-    return "\n".join([" · ".join(parts), *lines, page] if not brief else [" · ".join(parts + [page])])
+                detail = ""
+                if label in claims:
+                    detail = " · " + (row.get("assignee") or "unassigned") + timing(row, now)
+                lines.append(f"  {row['id']} {title[:77] + '...' if len(title) > 80 else title}{detail}")
+    if page:
+        (parts if brief else lines).append(page)
+    return "\n".join([" · ".join(parts), *lines])
 
 
 def moved(binary, args):
@@ -182,10 +212,12 @@ def moved(binary, args):
     parser = argparse.ArgumentParser(prog="dibs moved", description=(
         "Closed counts non-gate beads closed since the last successful report on this machine "
         "(first run: 24h). Merged counts those whose close reason mentions merged and a PR number. "
-        "In progress counts current in_progress beads, including expired leases. Stuck counts "
-        "blocked beads and expired in-progress leases. Waiting counts open human gates. "
+        "Current counts unexpired leases and distinct named holders. Expired, unleased and "
+        "blocked tasks are separate. Waiting counts open human gates. "
         "Shows up to three titles per group, newest closures first."))
-    parser.add_argument("--since", help="override the window with e.g. 2h, 7d or an ISO timestamp (UTC by default)")
+    window = parser.add_mutually_exclusive_group()
+    window.add_argument("--claims", action="store_true", help="one read of all in-progress tasks with holders and timing, without advancing the window")
+    window.add_argument("--since", help="override the window with e.g. 2h, 7d or an ISO timestamp (UTC by default)")
     parser.add_argument("--one-line", action="store_true", help="counts only, without advancing the window")
     options = parser.parse_args(args)
     now = datetime.now(timezone.utc)
@@ -238,6 +270,10 @@ def moved(binary, args):
             return issues("list", "--status=closed")
 
     try:
+        if options.claims:
+            rows = issues("list", "--status=in_progress")
+            print(movement(rows, [], None, since, datetime.now(timezone.utc), options.one_line))
+            return 0
         with ThreadPoolExecutor(max_workers=5) as pool:
             owner = pool.submit(read, Path(binary).with_name("bdh"), "open", "--print-only")
             gates = pool.submit(issues, "gate", "list")
