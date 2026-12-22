@@ -57,8 +57,9 @@ Status: Accepted 2026-12-14 (owner, hub-segw.7, onemore#3210, beads-hub#61)
   review scope. Same-vendor review is accepted; there is no second-vendor status
   (hub-3igp9).
 - Exception: work dispatched from text outsiders can write (Sentry, Better
-  Stack) opens a draft PR and an inbox task, so the owner reads it before it
-  lands. Stuck-PR beads keep a PR's title and branch fenced in the description.
+  Stack) opens a draft PR, which never merges itself, so the owner reads it
+  before it lands. Dispatch files no human gates (owner, 2026-12-22, hub-e28k6).
+  Stuck-PR beads keep a PR's title and branch fenced in the description.
 
 ## Owner merge when review is unavailable
 

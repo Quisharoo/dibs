@@ -49,8 +49,7 @@ what counts as the public interface.
   restarts a self-hosted runner offline for over 15 minutes. See
   [Infrastructure failures](docs/beads-hub.md#infrastructure-failures).
 - Configure task spaces independently with `space-<name>-policy.json`. Gate
-  instructions follow the active policy. Dispatch workers can opt into
-  `read_gate` in `dispatch.json`.
+  instructions follow the active policy.
 - The weekly row has a `signals` key: red time and episodes per watched
   workflow, detection coverage, fix holds and unwatched workflows, from GitHub
   Actions runs. `weekly.py --signals` prints what is red now. One P2 task is
@@ -164,6 +163,8 @@ what counts as the public interface.
 
 ### Removed
 
+- Dispatch files no human gates. Work it cannot finish becomes `blocked` with
+  the reason in its notes; set it to `open` for a fresh run (hub-e28k6).
 - Claims on tasks that are not in progress. The reclaim timer clears the holder
   of any open, blocked or deferred task, including one assigned to a bare
   machine or person name; use a label for standing ownership (hub-5ocz8).
