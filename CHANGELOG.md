@@ -11,6 +11,11 @@ what counts as the public interface.
 
 ## Unreleased
 
+### Security
+
+- The hub refuses a client write whose close reason contains `(answered by `.
+  Only the owner page signs an answer, so a job can rely on it (hub-flm87).
+
 ### Added
 
 - Pairing with `--no-wait` keeps the installer and prints one short command that
@@ -163,6 +168,15 @@ what counts as the public interface.
 
 ### Removed
 
+- The GitHub decision channel. Answer every human gate on the owner page,
+  including those a release job reads. Gone with it: `channels.json`,
+  `inbox-app.env`, `inbox-app.pem`, the gate-alerts timer, `github` logins in
+  `people.json` (remove them before upgrading, or the gateway stops with an
+  error naming them) and named approvers for gates. **`approvals_required: 2`
+  now covers connection approvals only: the owner alone answers gates.** A
+  deploy stops and removes the old units. Answer or note any open inbox issue on
+  the page, then delete the files and the GitHub App (hub-flm87).
+- `scripts/dispatch-report.js --inbox`.
 - Dispatch files no human gates. Work it cannot finish becomes `blocked` with
   the reason in its notes; set it to `open` for a fresh run (hub-e28k6).
 - Claims on tasks that are not in progress. The reclaim timer clears the holder

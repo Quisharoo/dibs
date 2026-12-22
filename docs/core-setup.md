@@ -291,7 +291,6 @@ Every hub unit runs in `beads-hub.slice`. Read from `hub/units`:
 | `beads-hub-backup.service`           |       256M |      25% |
 | `beads-hub-core.service`             |       256M |      25% |
 | `beads-hub-dolt.service`             |       768M |      50% |
-| `beads-hub-gate-alerts.service`      |       128M |      15% |
 | `beads-hub-handoff-wake.service`     |       128M |      15% |
 | `beads-hub-household.service`        |       128M |      25% |
 | `beads-hub-ops-sync.service`         | slice only |     none |
@@ -586,49 +585,47 @@ Every host the hub and clients contact, read from the code. "Account?" means you
 need your own account or credential with that service. Rows marked optional
 belong to features you can leave unconfigured.
 
-| Host                                                                  | When                                                                                     | Why                                                                                                 | Account?                          | Can it be avoided?                                                                                            |
-| --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `github.com`, `release-assets.githubusercontent.com` (release assets) | Hub step 1, prebuilt core preparation and every client install                           | Beads and Dolt release archives and the patched hub core                                            | No                                | Hub: fetch elsewhere, copy the files, check the digests above. Client: no mirror setting.                     |
-| `codeload.github.com`                                                 | Source builds only (`hub/prepare-core.sh`)                                               | Beads source tarball, checked against a pinned SHA-256                                              | No                                | No setting. An offline hub must serve an identical archive itself (a `curl` shim, per the homelab retest).    |
-| `proxy.golang.org`, `sum.golang.org` (Go toolchain and module proxy)  | Source builds only                                                                       | `GOTOOLCHAIN=go1.27.3` downloads that toolchain, then the core's modules                            | No                                | Possibly through your own `GOPROXY` mirror. Untested here.                                                    |
-| `registry.npmjs.org`                                                  | Every release preparation (`npm ci`)                                                     | Locked gateway dependencies; every `resolved` URL in `hub/package-lock.json` is on this host        | No                                | Possibly through an npm registry mirror. Untested here.                                                       |
-| `api.github.com` (through `gh`)                                       | Deploy, only if `cloud-hook-repos` lists repos; auto-deploy                              | Compares each listed repo's cloud hook with this release's, and auto-deploy opens a PR to update it | Yes: a GitHub login for `gh`      | Yes: leave `cloud-hook-repos` empty and auto-deploy unconfigured. Optional.                                   |
-| `github.com/web-flow.gpg`                                             | Once, when you set up auto-deploy signers                                                | Imports GitHub's commit-signing key (runbook, step 3)                                               | No                                | Yes: auto-deploy is optional; name your own signers instead. Optional.                                        |
-| `api.github.com`, `github.com` (`hub/inbox-github.js`, ops-sync)      | Runtime                                                                                  | Decision inbox issues through a GitHub App; ops-sync reads PRs and CI through `gh`                  | Yes: a GitHub App, a private repo | Yes: answer on the owner page, and leave `ops.json` absent. Optional.                                         |
-| The HTTPS webhook URLs you list in `handoff-wake.json`                | Runtime (`hub/handoff-wake.js`)                                                          | POSTs to wake an agent when a handoff waits                                                         | Whatever that service needs       | Yes: the timer stays off without its config. Optional.                                                        |
-| `api.github.com`, `github.com` (`hub/public.js`)                      | Runtime, only with `--enable-public`                                                     | GitHub OAuth sign-in for chat apps                                                                  | Yes: a GitHub OAuth app           | Yes: not part of the core path. Optional.                                                                     |
-| `sentry.io`, `uptime.betterstack.com`, `appstoreconnect.apple.com`    | Runtime, only if `ops.json` names them (`ops/sync.py`)                                   | Syncs incidents, monitors and build status into beads                                               | Yes: a token for each             | Yes: ops-sync exits 0 when not configured. Optional.                                                          |
-| Tailscale control plane and certificate issuer                        | Deploy (`tailscale status`) and runtime, Tailscale front door only                       | Node identity, Funnel and HTTPS certificates                                                        | Yes: a Tailscale account          | Yes: use the proxy front door.                                                                                |
-| A public certificate authority (Caddy's default)                      | Runtime, proxy front door only                                                           | Caddy obtains and renews the certificate for your DNS name                                          | No                                | Yes: Caddy's internal CA (`local_certs`) and a pinned CA on each client ([Private CA](client.md#private-ca)). |
-| Beads usage metrics host (`gastownhall-eventsapi.com`)                | Off: `hub/deploy.sh` and the client installer run `bd metrics off`                       | Anonymous usage metrics, on in stock Beads                                                          | No                                | Already avoided on the hub's stock `bd` and on clients. The source-built core is not separately checked.      |
-| Dolt usage metrics host (`eventsapi.dolthub.com`) and release check   | Off: deploy sets `metrics.disabled` and `versioncheck.disabled` in the hub's Dolt config | Dolt usage metrics and the "latest release" check                                                   | No                                | Already avoided under the hub's `DOLT_ROOT_PATH`. A `dolt` you run by hand elsewhere still has both on.       |
+| Host                                                                  | When                                                                                     | Why                                                                                                 | Account?                     | Can it be avoided?                                                                                            |
+| --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `github.com`, `release-assets.githubusercontent.com` (release assets) | Hub step 1, prebuilt core preparation and every client install                           | Beads and Dolt release archives and the patched hub core                                            | No                           | Hub: fetch elsewhere, copy the files, check the digests above. Client: no mirror setting.                     |
+| `codeload.github.com`                                                 | Source builds only (`hub/prepare-core.sh`)                                               | Beads source tarball, checked against a pinned SHA-256                                              | No                           | No setting. An offline hub must serve an identical archive itself (a `curl` shim, per the homelab retest).    |
+| `proxy.golang.org`, `sum.golang.org` (Go toolchain and module proxy)  | Source builds only                                                                       | `GOTOOLCHAIN=go1.27.3` downloads that toolchain, then the core's modules                            | No                           | Possibly through your own `GOPROXY` mirror. Untested here.                                                    |
+| `registry.npmjs.org`                                                  | Every release preparation (`npm ci`)                                                     | Locked gateway dependencies; every `resolved` URL in `hub/package-lock.json` is on this host        | No                           | Possibly through an npm registry mirror. Untested here.                                                       |
+| `api.github.com` (through `gh`)                                       | Deploy, only if `cloud-hook-repos` lists repos; auto-deploy                              | Compares each listed repo's cloud hook with this release's, and auto-deploy opens a PR to update it | Yes: a GitHub login for `gh` | Yes: leave `cloud-hook-repos` empty and auto-deploy unconfigured. Optional.                                   |
+| `github.com/web-flow.gpg`                                             | Once, when you set up auto-deploy signers                                                | Imports GitHub's commit-signing key (runbook, step 3)                                               | No                           | Yes: auto-deploy is optional; name your own signers instead. Optional.                                        |
+| `api.github.com`, `github.com` (ops-sync)                             | Runtime                                                                                  | ops-sync reads PRs and CI through `gh`                                                              | Yes: a GitHub login for `gh` | Yes: leave `ops.json` absent. Optional.                                                                       |
+| The HTTPS webhook URLs you list in `handoff-wake.json`                | Runtime (`hub/handoff-wake.js`)                                                          | POSTs to wake an agent when a handoff waits                                                         | Whatever that service needs  | Yes: the timer stays off without its config. Optional.                                                        |
+| `api.github.com`, `github.com` (`hub/public.js`)                      | Runtime, only with `--enable-public`                                                     | GitHub OAuth sign-in for chat apps                                                                  | Yes: a GitHub OAuth app      | Yes: not part of the core path. Optional.                                                                     |
+| `sentry.io`, `uptime.betterstack.com`, `appstoreconnect.apple.com`    | Runtime, only if `ops.json` names them (`ops/sync.py`)                                   | Syncs incidents, monitors and build status into beads                                               | Yes: a token for each        | Yes: ops-sync exits 0 when not configured. Optional.                                                          |
+| Tailscale control plane and certificate issuer                        | Deploy (`tailscale status`) and runtime, Tailscale front door only                       | Node identity, Funnel and HTTPS certificates                                                        | Yes: a Tailscale account     | Yes: use the proxy front door.                                                                                |
+| A public certificate authority (Caddy's default)                      | Runtime, proxy front door only                                                           | Caddy obtains and renews the certificate for your DNS name                                          | No                           | Yes: Caddy's internal CA (`local_certs`) and a pinned CA on each client ([Private CA](client.md#private-ca)). |
+| Beads usage metrics host (`gastownhall-eventsapi.com`)                | Off: `hub/deploy.sh` and the client installer run `bd metrics off`                       | Anonymous usage metrics, on in stock Beads                                                          | No                           | Already avoided on the hub's stock `bd` and on clients. The source-built core is not separately checked.      |
+| Dolt usage metrics host (`eventsapi.dolthub.com`) and release check   | Off: deploy sets `metrics.disabled` and `versioncheck.disabled` in the hub's Dolt config | Dolt usage metrics and the "latest release" check                                                   | No                           | Already avoided under the hub's `DOLT_ROOT_PATH`. A `dolt` you run by hand elsewhere still has both on.       |
 
 Sources: `scripts/install-binary.sh`, `hub/prepare-core.sh`, `hub/deploy.sh`,
-`hub/autodeploy.sh`, `hub/inbox-github.js`, `hub/handoff-wake.js`,
-`hub/public.js`, `ops/sync.py`, `hub/package-lock.json`. The two usage-metrics
-hostnames were seen in the binaries and in a blocked connection during a setup
-trial, not in this repo's code. Calls made by your OS package manager, or by the
-tools you install, are out of scope.
+`hub/autodeploy.sh`, `hub/handoff-wake.js`, `hub/public.js`, `ops/sync.py`,
+`hub/package-lock.json`. The two usage-metrics hostnames were seen in the
+binaries and in a blocked connection during a setup trial, not in this repo's
+code. Calls made by your OS package manager, or by the tools you install, are
+out of scope.
 
 ## What a default deploy also starts
 
 A default deploy starts Dolt, core, the gateway and a backup. It enables only
-the timers that work without setup: backup, reclaim and gate-alerts, which
-delivers decisions once you connect a channel. Every other timer stays off until
-the file in the last column exists. The public unit is installed, stopped and
-disabled. Read from `hub/units`:
+the timers that work without setup: backup and reclaim. Every other timer stays
+off until the file in the last column exists. The public unit is installed,
+stopped and disabled. Read from `hub/units`:
 
 <!-- generated:timers -->
 
-| Timer                          | Runs                               | Description                                          | On when this exists |
-| ------------------------------ | ---------------------------------- | ---------------------------------------------------- | ------------------- |
-| `beads-hub-autodeploy.timer`   | 5 minutes after the last run ends  | Check Beads Hub main for a new release               | Always              |
-| `beads-hub-backup.timer`       | `OnCalendar=*-*-* 03:05:00 UTC`    | Nightly Beads Hub backup                             | Always              |
-| `beads-hub-gate-alerts.timer`  | 20 seconds after the last run ends | Check for new Beads human gates                      | Always              |
-| `beads-hub-handoff-wake.timer` | 1 minute after the last run ends   | Check for unclaimed agent handoffs                   | `handoff-wake.json` |
-| `beads-hub-ops-sync.timer`     | `OnCalendar=*:0/10`                | Reconcile operational beads every ten minutes        | `ops.json`          |
-| `beads-hub-reclaim.timer`      | 2 minutes after the last run ends  | Check for expired Beads Hub leases                   | Always              |
-| `beads-hub-weekly.timer`       | `OnCalendar=*-*-* 04:15:00 UTC`    | Collect mature weekly cohorts and retry missed weeks | `ops.json`          |
+| Timer                          | Runs                              | Description                                          | On when this exists |
+| ------------------------------ | --------------------------------- | ---------------------------------------------------- | ------------------- |
+| `beads-hub-autodeploy.timer`   | 5 minutes after the last run ends | Check Beads Hub main for a new release               | Always              |
+| `beads-hub-backup.timer`       | `OnCalendar=*-*-* 03:05:00 UTC`   | Nightly Beads Hub backup                             | Always              |
+| `beads-hub-handoff-wake.timer` | 1 minute after the last run ends  | Check for unclaimed agent handoffs                   | `handoff-wake.json` |
+| `beads-hub-ops-sync.timer`     | `OnCalendar=*:0/10`               | Reconcile operational beads every ten minutes        | `ops.json`          |
+| `beads-hub-reclaim.timer`      | 2 minutes after the last run ends | Check for expired Beads Hub leases                   | Always              |
+| `beads-hub-weekly.timer`       | `OnCalendar=*-*-* 04:15:00 UTC`   | Collect mature weekly cohorts and retry missed weeks | `ops.json`          |
 
 <!-- /generated:timers -->
 
@@ -656,22 +653,20 @@ approval.
 None of these is needed for a working hub. Most belong to one owner's own setup.
 Skip them until the core works.
 
-| Extra          | What it is                                                                                                  | Where                                                                                                                                |
-| -------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| Dispatch       | Starts coding agents for ready work. **macOS launchd only today.** Nothing ships for Linux systemd or cron. | [dispatch.md](dispatch.md), `ops/install-dispatch.sh`                                                                                |
-| ops-sync       | A timer job that syncs PRs, CI and incidents into beads. Needs `ops.json`.                                  | [Where the watch list lives](beads-hub.md#where-the-watch-list-lives), `ops/`                                                        |
-| Auto-merge     | PRs from the owner merge themselves when checks pass. Armed by ops-sync, single author.                     | [Decision records](decisions/README.md)                                                                                              |
-| Codex review   | An automated review gate on pull requests.                                                                  | [Decision records](decisions/README.md)                                                                                              |
-| Decision inbox | Human decisions sent to GitHub issues. Needs the hub host's own `dibs` (step 7).                            | [Human gate alerts](beads-hub.md#human-gate-alerts)                                                                                  |
-| Handoff wake   | The hub POSTs to an agent's HTTPS webhook when work is handed to it.                                        | [Wake an agent](beads-hub.md#wake-an-agent-for-its-handoffs)                                                                         |
-| Backup extras  | Off-host copies and host health incidents. Local backups already run in a default deploy.                   | [Revocation and recovery](beads-hub.md#revocation-and-recovery), [Host and backup incidents](beads-hub.md#host-and-backup-incidents) |
-| Chat apps      | ChatGPT and Claude connectors over MCP. Needs `oauth-signing-key` and callback URLs in `enroll.json`.       | [ChatGPT and Claude](beads-hub.md#chatgpt-and-claude)                                                                                |
-| Named spaces   | Separate project and personal lists with their own tools.                                                   | [Create a space](beads-hub.md#create-a-space), [Chat guide](chat.md)                                                                 |
-| Weekly report  | A weekly summary job.                                                                                       | [weekly.md](weekly.md)                                                                                                               |
+| Extra         | What it is                                                                                                  | Where                                                                                                                                |
+| ------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Dispatch      | Starts coding agents for ready work. **macOS launchd only today.** Nothing ships for Linux systemd or cron. | [dispatch.md](dispatch.md), `ops/install-dispatch.sh`                                                                                |
+| ops-sync      | A timer job that syncs PRs, CI and incidents into beads. Needs `ops.json`.                                  | [Where the watch list lives](beads-hub.md#where-the-watch-list-lives), `ops/`                                                        |
+| Auto-merge    | PRs from the owner merge themselves when checks pass. Armed by ops-sync, single author.                     | [Decision records](decisions/README.md)                                                                                              |
+| Codex review  | An automated review gate on pull requests.                                                                  | [Decision records](decisions/README.md)                                                                                              |
+| Handoff wake  | The hub POSTs to an agent's HTTPS webhook when work is handed to it.                                        | [Wake an agent](beads-hub.md#wake-an-agent-for-its-handoffs)                                                                         |
+| Backup extras | Off-host copies and host health incidents. Local backups already run in a default deploy.                   | [Revocation and recovery](beads-hub.md#revocation-and-recovery), [Host and backup incidents](beads-hub.md#host-and-backup-incidents) |
+| Chat apps     | ChatGPT and Claude connectors over MCP. Needs `oauth-signing-key` and callback URLs in `enroll.json`.       | [ChatGPT and Claude](beads-hub.md#chatgpt-and-claude)                                                                                |
+| Named spaces  | Separate project and personal lists with their own tools.                                                   | [Create a space](beads-hub.md#create-a-space), [Chat guide](chat.md)                                                                 |
+| Weekly report | A weekly summary job.                                                                                       | [weekly.md](weekly.md)                                                                                                               |
 
-The runbook mentions machines such as hel, the Pro and a NAS, a private inbox
-repo and Better Stack. Those are the owner's own estate. Replace each with
-yours, or leave it out.
+The runbook mentions machines such as hel, the Pro and a NAS, and Better Stack.
+Those are the owner's own estate. Replace each with yours, or leave it out.
 
 ## Not verified here
 

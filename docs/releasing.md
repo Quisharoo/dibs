@@ -7,8 +7,8 @@ in the [changelog](../CHANGELOG.md):
 
 - the hub's HTTP API and MCP tools;
 - `dibs` commands and flags (`bdh` stays as an alias);
-- configuration files under `~/.config/beads-hub` (`deploy.env`,
-  `channels.json`, `policy.json` and the channel files);
+- configuration files under `~/.config/beads-hub` (`deploy.env`, `policy.json`
+  and `people.json`);
 - the installer at `/install` and the `/join` flow.
 
 Everything else, including `ops/`, the scripts' internals and test helpers, can

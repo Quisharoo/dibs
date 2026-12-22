@@ -2,8 +2,6 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { coreTransport, gateTargets } from './inbox.js';
-import { people } from './people.js';
 
 const gates = z.object({
   has_more: z.boolean(),
@@ -21,13 +19,11 @@ const gates = z.object({
  * @param {string} directory - Hub configuration directory.
  * @param {string} [core]
  * @param {typeof fetch} [send]
- * @param {string} [only] - Recheck just this gate during resolution.
  */
 export async function openHumanGates(
   directory,
   core = 'http://127.0.0.1:18131',
-  send = fetch,
-  only
+  send = fetch
 ) {
   const token = (
     await readFile(join(directory, 'gateway-token'), 'utf8')
@@ -42,36 +38,14 @@ export async function openHumanGates(
   const list = gates.parse(await result.json());
   if (list.has_more)
     throw new Error('Over 1000 open gates. Resolve stale ones: dibs gate list');
-  const open = list.items.filter(
-    (g) =>
-      (only === undefined || g.id === only) &&
-      g.await_type === 'human' &&
-      g.status !== 'closed'
+  return list.items.filter(
+    (g) => g.await_type === 'human' && g.status !== 'closed'
   );
-
-  const two = people(directory)?.approvals_required === 2;
-  const transport = coreTransport({ token, core, send });
-  const rows = [];
-  for (const gate of open) {
-    // External owners must be able to revisit the channel thread. Two-person
-    // decisions need the inbox's independent votes.
-    try {
-      const channelOnly =
-        two || (await gateTargets(transport, gate.id)).external.size > 0;
-      rows.push({ ...gate, channelOnly, unavailable: false });
-    } catch (error) {
-      // Keep the id visible to sync so it never retires a live card on a
-      // transient read failure. Neither create a card nor accept a page answer.
-      console.error('Cannot read waiting work for %s', gate.id, error);
-      rows.push({ ...gate, channelOnly: false, unavailable: true });
-    }
-  }
-  return rows;
 }
 
 /**
- * The alert timer and the owner page can race. Hold a process-independent
- * SQLite write lock across the fresh read and all writes to waiting beads.
+ * Two answers to one gate can race. Hold a process-independent SQLite write
+ * lock across the fresh read and all writes to waiting beads.
  * Closing the connection (including on process exit) releases it.
  *
  * @param {string} directory

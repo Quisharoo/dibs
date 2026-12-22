@@ -217,55 +217,17 @@ export function unlinkedReference(data) {
     : undefined;
 }
 
-/** @param {string[]} items */
-const numbered = (items) =>
-  items.map((item, i) => `${i + 1}. ${item}`).join('\n');
-
 /**
- * @param {string} id
+ * What taking the recommendation, or finishing the task, tells the agent.
+ *
  * @param {z.output<typeof gate>} ask
  */
-export function renderGate(id, ask) {
-  const footer = [
-    '### Details',
-    ...(ask.details ?? []),
-    `Beads gate: \`${id}\``
-  ];
-  if (ask.kind === 'task') {
-    return {
-      title: ask.what,
-      body: [
-        ask.what,
-        `**When and where**  \n${ask.when_where}`,
-        numbered(ask.steps),
-        `**Done when**  \n${ask.done_when}`,
-        '**Close when done.** Closing tells us you finished. An agent will check the result in the system.',
-        ...footer
-      ].join('\n\n'),
-      answer: `Owner reports done. Verify in the system before completing the work: ${ask.done_when}`
-    };
-  }
+export function acceptedAnswer(ask) {
+  if (ask.kind === 'task')
+    return `Owner reports done. Verify in the system before completing the work: ${ask.done_when}`;
   const choice = ask.options.find((c) => c.recommended);
   if (!choice) throw new Error('Missing recommended option');
-  return {
-    title: ask.question,
-    body: [
-      ask.question,
-      `**Why**  \n${ask.why}`,
-      '**Your part**  \n' +
-        (typeof ask.you_do === 'string'
-          ? 'Just decide.'
-          : numbered(ask.you_do)),
-      '### Options',
-      ...ask.options.map(
-        (c) =>
-          `- **${c.label}${c.recommended ? ' (recommended)' : ''}** — ${c.outcome}`
-      ),
-      `**Close without commenting to choose “${choice.label}”.** To choose differently, comment with your choice, then close.`,
-      ...footer
-    ].join('\n\n'),
-    answer: `Accepted the recommendation: ${choice.label}. ${choice.outcome}`
-  };
+  return `Accepted the recommendation: ${choice.label}. ${choice.outcome}`;
 }
 
 /** @param {GateFormat | false} format */

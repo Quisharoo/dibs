@@ -36,13 +36,28 @@ test('the admin page shows what is waiting on the owner, escaped', async () => {
   ]);
   assert.match(shown, /Needs your answer.*hub-a.*decision: &lt;b&gt;\?/s);
   assert.match(await page(async () => []), /Nothing waiting/);
+  // The owner reads evidence on a phone, so its links open.
+  const linked = await page(async () => [
+    {
+      id: 'hub-b',
+      description: JSON.stringify({
+        ...EXAMPLES[0],
+        details: ['Screens: https://x.test/a?b=1&c=2. <i>', 'javascript:x']
+      })
+    }
+  ]);
+  assert.match(
+    linked,
+    /Screens: <a href="https:\/\/x\.test\/a\?b=1&amp;c=2">[^<]+<\/a>\. &lt;i&gt;/
+  );
+  assert.doesNotMatch(linked, /href="javascript/);
   assert.match(
     await page(() => Promise.reject(new Error('down'))),
     /Could not read gates/
   );
 });
 
-test('owner page validates the live gate and applies channel answer semantics once', async (t) => {
+test('owner page validates the live gate and applies each answer once', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'gate-page-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const decision = {
@@ -54,8 +69,7 @@ test('owner page validates the live gate and applies channel answer semantics on
   };
   const gate = {
     id: 'hub-g1',
-    description: JSON.stringify(decision),
-    channelOnly: false
+    description: JSON.stringify(decision)
   };
   let open = true;
   const gates = async () => (open ? [gate] : []);
@@ -65,6 +79,7 @@ test('owner page validates the live gate and applies channel answer semantics on
   const send = async (url, init) => {
     if (String(url).endsWith('?include_dependents=true'))
       return Response.json({
+        id: gate.id,
         dependents: [{ id: 'hub-t1', dependency_type: 'blocks' }]
       });
     if (!init?.body) return Response.json({ id: 'hub-t1' });
@@ -133,10 +148,6 @@ test('owner page validates the live gate and applies channel answer semantics on
   assert.equal(await post('0', '', true), 403);
   assert.equal(await post('5'), 409);
   assert.equal(await post('comment', '   '), 409);
-  gate.channelOnly = true;
-  assert.doesNotMatch(await page(gates), /name="pick"/);
-  assert.equal(await post('0'), 409);
-  gate.channelOnly = false;
   await withGateLock(directory, async () => {
     assert.equal(await post('0'), 409);
     return true;

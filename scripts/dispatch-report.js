@@ -4,7 +4,7 @@
 // agent reading logs. Agents' close reasons are not used as evidence.
 //
 // Usage: dispatch-report.js [--log-dir DIR] [--labelled ISO] [--canary TOKEN]
-//          [--canary-bead ID] [--repos owner/a,owner/b] [--inbox owner/inbox] <bead-id>...
+//          [--canary-bead ID] [--repos owner/a,owner/b] <bead-id>...
 // --labelled is when the beads got their dispatch label; without it a bead's
 // creation time is used (right for beads created already labelled).
 import { execFileSync } from 'node:child_process';
@@ -251,9 +251,9 @@ export function main(argv, deps = {}) {
   for (const id of ids)
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id))
       throw new Error(`not a bead id: ${id}`);
-  if (!ids.length || !opt.repos || !opt.inbox)
+  if (!ids.length || !opt.repos)
     throw new Error(
-      'usage: dispatch-report.js --repos owner/a,owner/b --inbox owner/inbox [--labelled ISO] [--canary TOKEN --canary-bead ID] <bead-id>...'
+      'usage: dispatch-report.js --repos owner/a,owner/b [--labelled ISO] [--canary TOKEN --canary-bead ID] <bead-id>...'
     );
   const logPath = join(opt['log-dir'], 'dispatch.log');
   const runs = parseDispatchLog(
@@ -309,26 +309,6 @@ export function main(argv, deps = {}) {
     live
   });
   const out = [toMarkdown(s)];
-  const since = opt.labelled ?? beads.map((b) => b.created_at).sort()[0];
-  if (since) {
-    const inbox = JSON.parse(
-      exec('gh', [
-        'issue',
-        'list',
-        '--repo',
-        opt.inbox,
-        '--state',
-        'all',
-        '--search',
-        `created:>=${since.slice(0, 19)}Z`,
-        '--json',
-        'url',
-        '--limit',
-        '200'
-      ])
-    );
-    out.push(`Inbox issues created since ${since}: ${inbox.length}.`);
-  }
   if (opt.canary) {
     if (!opt['canary-bead'])
       throw new Error('--canary needs --canary-bead <id>');

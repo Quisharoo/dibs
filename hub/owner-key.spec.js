@@ -10,6 +10,7 @@ import process from 'node:process';
 import { test } from 'node:test';
 import { enrollment } from './enroll.js';
 import { LOOPBACK, createGatewayApp, createGatewayServer } from './http.js';
+import { signIns } from './people.js';
 import { approvalSteps } from './public.js';
 
 /** @import { TestContext } from 'node:test' */
@@ -413,4 +414,17 @@ test('a member can approve their own connector under the default rule', async (t
   const grant = approval.consume('c'.repeat(64));
   assert(grant && 'actor' in grant);
   assert.match(grant.actor, /^oauth-sam-/);
+});
+
+test('two people cannot share a sign-in', () => {
+  const team = {
+    approvals_required: /** @type {const} */ (1),
+    owner: { name: 'alex' },
+    members: [{ name: 'sam', tailscale: 'sam@example.test' }]
+  };
+  assert.equal(
+    signIns(team, { owner: 'alex@example.test' }).get('sam@example.test'),
+    'sam'
+  );
+  assert.throws(() => signIns(team, { owner: 'sam@example.test' }), /distinct/);
 });

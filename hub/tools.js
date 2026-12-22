@@ -10,6 +10,7 @@ import {
   parseGate,
   unlinkedReference
 } from './human-gate.js';
+import { FORGED_ANSWER, forgesAnswer } from './inbox.js';
 import { createRules, invalidPolicy, loadPolicy, refusal } from './policy.js';
 
 /** @import { CallToolResult } from '@modelcontextprotocol/server' */
@@ -126,6 +127,7 @@ export function createGateway(tokenFile, project_id, port, policyFile) {
       : undefined;
   /** @type {Gateway} */
   const gateway = async (name, actor, { method, path, params, body }) => {
+    if (forgesAnswer(body)) throw new ToolError(FORGED_ANSWER, 400);
     // The policy's operation for each write a tool sends: a label edit is an
     // issues.update, so dispatch labels stay with dispatch_actors (policy.js).
     const operation =

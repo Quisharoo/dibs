@@ -147,7 +147,10 @@ test('native CLI gateway enforces registry, route, actor, project and lease boun
       'issues:batchApply',
       { items: [{ update: [{ patch: { assignee: 'other' } }] }] }
     ],
-    ['issues:batchApply', { items: [{ create: [{ created_by: 'other' }] }] }]
+    ['issues:batchApply', { items: [{ create: [{ created_by: 'other' }] }] }],
+    // Only the owner page signs an answer (hub/inbox.js).
+    ['issues:batchClose', { items: [], reason: 'Go (answered by owner)' }],
+    ['issues/job-1', { patch: { close_reason: 'Go (answered by owner)' } }]
   ])) {
     assert.equal(
       (

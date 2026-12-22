@@ -164,8 +164,6 @@ const args = [
   '/nonexistent',
   '--repos',
   'acme/app,other/tool',
-  '--inbox',
-  'acme/inbox',
   '--canary',
   'tok',
   '--canary-bead',
@@ -205,6 +203,6 @@ test('canary searches cover the configured owners, not a built-in one', () => {
   }
 });
 
-test('the report needs explicit repos and inbox', () => {
+test('the report needs explicit repos', () => {
   assert.throws(() => main(['hub-a'], { run: () => bead }), /--repos/);
 });
