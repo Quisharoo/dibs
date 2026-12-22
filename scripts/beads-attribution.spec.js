@@ -873,7 +873,7 @@ for named, kept in ((False, False), (True, True)):
 `);
 });
 
-test('a worker re-executed after a script update keeps both idle clocks', (t) => {
+test('a worker re-executed after a script update keeps both idle clocks', () => {
   // Every deploy reinstalls the script. Restarting the windows there kept
   // abandoned claims renewed for as long as deploys kept coming.
   python(
@@ -910,7 +910,8 @@ for resumed, lock_age, idle_so_far, stops in ((True, 400, 0, True), (False, 400,
         except StopIteration:
             stopped = False
     assert stopped == stops, (resumed, lock_age, idle_so_far, stopped)
-`);
+`
+  );
 });
 
 test('a bdh command naming a held bead marks its claim worked on, without creating locks', (t) => {
