@@ -26,10 +26,10 @@ workspace. Only aggregates go into the private file.
 
 Each row's `signals` key comes from GitHub Actions runs of the workflows in
 `ops.json` `workflows` (repo `workflow_repo`), never from bead state, so closing
-or relabelling a bead cannot move it. Only runs on `main` count: `schedule` and
-`push`, plus `workflow_dispatch` runs of a `workflow_modes` workflow whose title
-is in its `titles` (those workflows run only by dispatch). Other manual reruns
-are ignored. A success whose title ends with `held_suffix` is a budget hold:
+or relabelling a bead cannot move it. The monitor counts `schedule`, `push` and
+`workflow_dispatch` runs on `main`. For workflows with a `workflow_modes` entry,
+it counts only dispatches on `main` whose title matches one of the configured
+`titles`. A success whose title ends with `held_suffix` is a budget hold:
 neither red nor green. Runs come from `gh run list` per workflow, newest 1000
 created in the last five weeks, so a busier workflow loses its oldest runs.
 

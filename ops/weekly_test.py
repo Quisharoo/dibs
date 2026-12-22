@@ -32,12 +32,23 @@ class Evidence(unittest.TestCase):
         self.assertEqual(weekly.outcomes("o/r", prs, [commit], bugs),
                          dict(merged=4, reverted=1, linked_bug=2, either=2))
 
-    def test_episodes_ignore_reruns_and_other_branches(self):
+    def test_episodes_ignore_pull_requests_and_other_branches(self):
         runs = [run("2026-12-07T03:00:00Z", "failure"), run("2026-12-08T03:00:00Z", "failure"),
-                run("2026-12-08T09:00:00Z", "success", event="workflow_dispatch"),   # manual rerun: ignored
-                run("2026-12-08T10:00:00Z", "success", branch="fix"),                # not main
+                run("2026-12-08T09:00:00Z", "success", event="pull_request"),
+                run("2026-12-08T10:00:00Z", "success", event="workflow_dispatch", branch="fix"),
                 run("2026-12-09T03:00:00Z", "failure"), run("2026-12-10T03:00:00Z", "success")]
         self.assertEqual([(e["start"].day, e["end"].day, e["runs"]) for e in weekly.episodes(runs)], [(7, 10, 3)])
+
+    def test_latest_main_dispatch_determines_red_status(self):
+        now = weekly.timestamp("2026-12-11T03:00:00Z")
+        for scheduled, dispatched, expected in [
+            ("failure", "success", None),
+            ("success", "failure", dict(since="2026-12-08T03:00:00+00:00", runs=1, hours=72.0)),
+        ]:
+            with self.subTest(dispatched=dispatched):
+                runs = [run("2026-12-08T03:00:00Z", dispatched, event="workflow_dispatch"),
+                        run("2026-12-07T03:00:00Z", scheduled)]
+                self.assertEqual(weekly.red_now(weekly.episodes(runs), now), expected)
 
     def test_budget_hold_is_neither_red_nor_green(self):
         mode = dict(titles=["Eval"], held_suffix="(held)", file="eval.yml")

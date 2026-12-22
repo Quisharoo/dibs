@@ -102,7 +102,7 @@ LOOKBACK = 5 * WEEK  # run history per workflow: the oldest mature week plus a s
 RUN_LIMIT = 1000     # gh run list's cap; a busier workflow loses its oldest runs, never its newest
 DETECT = timedelta(hours=1)
 HOLD = WEEK          # a fix holds if the workflow is not red again within this
-SIGNAL_EVENTS = {"schedule", "push"}
+SIGNAL_EVENTS = {"schedule", "push", "workflow_dispatch"}
 RUN_FIELDS = "databaseId,conclusion,createdAt,event,headBranch,displayTitle,url"
 
 
@@ -111,8 +111,8 @@ def watched(config):
 
 
 def counted(run, mode):
-    """Scheduled or default-branch push runs that finished success or red. Manual
-    dispatches are reruns, except for workflows run only by title (workflow_modes).
+    """Count schedules, pushes and dispatches on main. Workflow modes only
+    count dispatches with a matching title.
     A success whose title carries held_suffix is a budget hold: not red, not green."""
     if run["headBranch"] != "main" or run["conclusion"] not in FAILURES | {"success"}:
         return False
