@@ -1,9 +1,23 @@
+import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 import { parseGate } from './human-gate.js';
 import { askOf } from './inbox.js';
 
 // One bounded page per section. Counts describe only the rows returned.
 const limit = 100;
+const readyFilters = z
+  .strictObject({
+    exclude_type: z.string().min(1),
+    exclude_label: z.string().min(1)
+  })
+  .parse(
+    JSON.parse(
+      readFileSync(
+        new URL('../scripts/beads-ready.json', import.meta.url),
+        'utf8'
+      )
+    )
+  );
 const row = z.object({
   id: z.string().min(1).max(255),
   title: z.string().nullish(),
@@ -79,9 +93,16 @@ export async function activity(read, readyAllowed, clock = Date.now) {
     }
   }
   const [work, inbox, ready] = await Promise.all([
-    section('/issues', { status: ['in_progress', 'blocked'] }),
+    section('/issues', { status: ['in_progress', 'blocked'], brief: 'true' }),
     section('/issues', { status: 'open', type: 'gate' }),
-    readyAllowed ? section('/ready', {}) : null
+    // Match dibs ready before pagination. The pinned contract compares both pages.
+    readyAllowed
+      ? section('/ready', {
+          sort: 'priority',
+          ...readyFilters,
+          brief: 'true'
+        })
+      : null
   ]);
   const now = clock();
   const current = [],

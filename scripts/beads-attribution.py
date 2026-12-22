@@ -1092,12 +1092,13 @@ def ready_defaults(args):
         ready = next((arg for arg in reversed(flags) if arg.partition("=")[0] == "--ready"), "")
         if ready.lower() not in ("--ready", "--ready=true", "--ready=t", "--ready=1"):
             return args
+    policy = json.loads(Path(__file__).with_name("beads-ready.json").read_text())
     defaults = []
     if not any(arg.partition("=")[0] in ("-t", "--type", "--exclude-type") for arg in flags):
-        defaults.append("--exclude-type=epic")
-    # Naming parked in a filter opts back into work waiting on an external event.
-    if not any("parked" in arg for arg in flags):
-        defaults.append("--exclude-label=parked")
+        defaults.append("--exclude-type=" + policy["exclude_type"])
+    # Naming the excluded label explicitly opts back in.
+    if not any(policy["exclude_label"] in arg for arg in flags):
+        defaults.append("--exclude-label=" + policy["exclude_label"])
     return args[:end] + defaults + args[end:]
 
 

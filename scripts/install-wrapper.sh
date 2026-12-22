@@ -33,6 +33,9 @@ if command -v git >/dev/null; then git -C "$client" init -q --template=; fi
   fi
   printf 'client_release=%s\n' CLIENT_RELEASE_PLACEHOLDER
   printf 'hub_ca=%q\n' "$hub_ca"
+  ready_filters=$(python3 -I -c 'import json, sys, urllib.parse
+print(urllib.parse.urlencode(json.load(open(sys.argv[1]))))' "$scripts/beads-ready.json")
+  printf 'ready_filters=%q\n' "$ready_filters"
   declare -f use_hub_proxy hub_curl
   declare -p work_queue_only
   cat <<'CHECK'
@@ -222,7 +225,7 @@ if [[ -n $limit || ${1:-} == self-check || ${1:-} == health || ${1:-} == convent
       hub_curl -fsS --connect-timeout 2 --max-time 3 --retry 3 --retry-delay 1 --retry-connrefused -H @- -H "BD-Project-ID: $expected_project" "https://$endpoint/$1"
   }
   ready_read() {
-    probe "v0/beads/ready?limit=${limit:-1}&sort=priority&exclude_type=epic&exclude_label=parked&brief=true" |
+    probe "v0/beads/ready?limit=${limit:-1}&sort=priority&$ready_filters&brief=true" |
       python3 -c '
 import json, signal, sys
 # dibs ready | head: stop quietly when the reader closes, like other CLI tools.
@@ -420,6 +423,7 @@ CHECK
 # bd warns on every call unless its directory is private.
 chmod 700 "$client/.beads"
 install -m 644 "$scripts/beads-agent-setup.js" "$bin/beads-agent-setup.mjs"
+install -m 644 "$scripts/beads-ready.json" "$bin/beads-ready.json"
 install -m 644 "$scripts/beads-attribution.py" "$bin/beads-attribution.py"
 install -m 644 "$scripts/beads-read.py" "$bin/beads-read.py"
 install -m 755 "$stage/bdh" "$bin/bdh"
