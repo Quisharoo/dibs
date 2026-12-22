@@ -1,19 +1,22 @@
 # Dibs agent guide
 
-- Use the authorized Dibs MCP connector for shared tasks. Check `list_spaces`
-  and use the granted tools for the right space. For a first write with
-  `work__create`, use `session_id: "new"` when offered to start and create
+- Prefer the local Dibs CLI (`dibs` or `bdh`) when configured for the intended
+  hub and Space. Keep the same client and identity from claim through close.
+  Never retry a failed write through another client.
+- Without a configured CLI, use an authorized Dibs MCP connector. Check
+  `list_spaces` and use the granted tools for the right space. For a first write
+  with `work__create`, use `session_id: "new"` when offered to start and create
   together. Otherwise call `work__start_session` once per agent run when
   available. Reuse its `session_id` for every write, including `work__claim` and
   `work__close`. Keep one identity throughout a task. Renew long claims with
   `work__heartbeat` about once a minute while active if granted. Stop and
   recheck ownership if a claim or renewal fails.
-- For an assigned cloud task without MCP, if both `DIBS_CLOUD_ORIGIN` and
-  `DIBS_IDENTITY_FILE` are configured, run `python3 -I scripts/cloud-read.py`
-  from a trusted checkout. Keep tokens out of logs. Only a task response
-  confirms access. Continue unrelated work if the read fails.
-- Without a connector, use an existing CLI or configured cloud identity. Never
-  run plain `bd setup` in a hub-connected repository.
+- For an assigned cloud task without either client, if both `DIBS_CLOUD_ORIGIN`
+  and `DIBS_IDENTITY_FILE` are configured, run
+  `python3 -I scripts/cloud-read.py` from a trusted checkout. Keep tokens out of
+  logs. Only a task response confirms access. Continue unrelated work if the
+  read fails.
+- Never run plain `bd setup` in a hub-connected repository.
 - Continue unrelated work silently when disconnected. Never request an invite or
   run discovery just because the CLI is absent.
 - When asked to connect to an existing hub, use the workspace connector or
