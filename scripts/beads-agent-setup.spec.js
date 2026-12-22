@@ -114,6 +114,15 @@ test('replaces upstream project hooks and preserves unrelated settings', (t) => 
   );
   const instructions = readFileSync(join(root, 'AGENTS.md'), 'utf8');
   assert.match(instructions, /^# Project rules\n/);
+  assert.ok(instructions.includes('prefer the local Dibs CLI'));
+  assert.ok(
+    instructions.includes(
+      'Without a configured CLI, use an authorized Dibs MCP connector'
+    )
+  );
+  assert.ok(
+    instructions.includes('same client and identity from claim through close')
+  );
   assert.match(instructions, /work__start_session/);
   assert.match(instructions, /dibs ready/);
   assert.ok(
@@ -191,10 +200,8 @@ echo '{"hookSpecificOutput":{"additionalContext":"workflow"}}'
   );
   const result = setup(root);
   assert.equal(result.status, 0, result.stderr);
-  const guidance = readFileSync(join(root, 'AGENTS.md'), 'utf8')
-    .trim()
-    .split('\n')
-    .slice(-3, -1);
+  const instructions = readFileSync(join(root, 'AGENTS.md'), 'utf8');
+  const guidance = instructions.trim().split('\n').slice(-3, -1);
   assert.match(guidance[0], /Before designing.*need.*know.*helped/);
   assert.match(
     guidance[1],
@@ -216,7 +223,12 @@ echo '{"hookSpecificOutput":{"additionalContext":"workflow"}}'
     );
     assert.ok(
       JSON.parse(session.stdout).hookSpecificOutput.additionalContext.includes(
-        guidance.join('\n')
+        instructions
+          .slice(
+            instructions.indexOf('## Shared Dibs task list'),
+            instructions.indexOf('<!-- END BEADS HUB SETUP -->')
+          )
+          .trim()
       )
     );
     assert.equal(hooks.PreToolUse.length, 1);
