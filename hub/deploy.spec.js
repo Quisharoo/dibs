@@ -902,7 +902,9 @@ test('a deploy stops and removes units no release ships any more', async (t) => 
   const retired = [
     'beads-hub-telegram.service',
     'beads-hub-digest.timer',
-    'beads-hub-digest.service'
+    'beads-hub-digest.service',
+    'beads-hub-activity-feed.timer',
+    'beads-hub-activity-feed.service'
   ];
   for (const unit of retired) await writeFile(join(units, unit), '');
 

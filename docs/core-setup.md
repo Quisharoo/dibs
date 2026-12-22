@@ -287,7 +287,6 @@ Every hub unit runs in `beads-hub.slice`. Read from `hub/units`:
 
 | Unit                                 |  MemoryMax | CPUQuota |
 | ------------------------------------ | ---------: | -------: |
-| `beads-hub-activity-feed.service`    |       128M |      15% |
 | `beads-hub-automation.service`       |       128M |      25% |
 | `beads-hub-backup.service`           |       256M |      25% |
 | `beads-hub-core.service`             |       256M |      25% |
@@ -597,7 +596,6 @@ belong to features you can leave unconfigured.
 | `github.com/web-flow.gpg`                                             | Once, when you set up auto-deploy signers                                                | Imports GitHub's commit-signing key (runbook, step 3)                                               | No                                | Yes: auto-deploy is optional; name your own signers instead. Optional.                                        |
 | `api.github.com`, `github.com` (`hub/inbox-github.js`, ops-sync)      | Runtime                                                                                  | Decision inbox issues through a GitHub App; ops-sync reads PRs and CI through `gh`                  | Yes: a GitHub App, a private repo | Yes: answer on the owner page, and leave `ops.json` absent. Optional.                                         |
 | The HTTPS webhook URLs you list in `handoff-wake.json`                | Runtime (`hub/handoff-wake.js`)                                                          | POSTs to wake an agent when a handoff waits                                                         | Whatever that service needs       | Yes: the timer stays off without its config. Optional.                                                        |
-| The HTTPS URLs you list in `activity-feed.json`                       | Runtime (`hub/activity-feed.js`)                                                         | Posts bead status changes                                                                           | Whatever that service needs       | Yes: the timer stays off without its config. Optional.                                                        |
 | `api.github.com`, `github.com` (`hub/public.js`)                      | Runtime, only with `--enable-public`                                                     | GitHub OAuth sign-in for chat apps                                                                  | Yes: a GitHub OAuth app           | Yes: not part of the core path. Optional.                                                                     |
 | `sentry.io`, `uptime.betterstack.com`, `appstoreconnect.apple.com`    | Runtime, only if `ops.json` names them (`ops/sync.py`)                                   | Syncs incidents, monitors and build status into beads                                               | Yes: a token for each             | Yes: ops-sync exits 0 when not configured. Optional.                                                          |
 | Tailscale control plane and certificate issuer                        | Deploy (`tailscale status`) and runtime, Tailscale front door only                       | Node identity, Funnel and HTTPS certificates                                                        | Yes: a Tailscale account          | Yes: use the proxy front door.                                                                                |
@@ -607,10 +605,10 @@ belong to features you can leave unconfigured.
 
 Sources: `scripts/install-binary.sh`, `hub/prepare-core.sh`, `hub/deploy.sh`,
 `hub/autodeploy.sh`, `hub/inbox-github.js`, `hub/handoff-wake.js`,
-`hub/activity-feed.js`, `hub/public.js`, `ops/sync.py`, `hub/package-lock.json`.
-The two usage-metrics hostnames were seen in the binaries and in a blocked
-connection during a setup trial, not in this repo's code. Calls made by your OS
-package manager, or by the tools you install, are out of scope.
+`hub/public.js`, `ops/sync.py`, `hub/package-lock.json`. The two usage-metrics
+hostnames were seen in the binaries and in a blocked connection during a setup
+trial, not in this repo's code. Calls made by your OS package manager, or by the
+tools you install, are out of scope.
 
 ## What a default deploy also starts
 
@@ -622,16 +620,15 @@ disabled. Read from `hub/units`:
 
 <!-- generated:timers -->
 
-| Timer                           | Runs                               | Description                                          | On when this exists  |
-| ------------------------------- | ---------------------------------- | ---------------------------------------------------- | -------------------- |
-| `beads-hub-activity-feed.timer` | 1 minute after the last run ends   | Check for bead status changes to post                | `activity-feed.json` |
-| `beads-hub-autodeploy.timer`    | 5 minutes after the last run ends  | Check Beads Hub main for a new release               | Always               |
-| `beads-hub-backup.timer`        | `OnCalendar=*-*-* 03:05:00 UTC`    | Nightly Beads Hub backup                             | Always               |
-| `beads-hub-gate-alerts.timer`   | 20 seconds after the last run ends | Check for new Beads human gates                      | Always               |
-| `beads-hub-handoff-wake.timer`  | 1 minute after the last run ends   | Check for unclaimed agent handoffs                   | `handoff-wake.json`  |
-| `beads-hub-ops-sync.timer`      | `OnCalendar=*:0/10`                | Reconcile operational beads every ten minutes        | `ops.json`           |
-| `beads-hub-reclaim.timer`       | 2 minutes after the last run ends  | Check for expired Beads Hub leases                   | Always               |
-| `beads-hub-weekly.timer`        | `OnCalendar=*-*-* 04:15:00 UTC`    | Collect mature weekly cohorts and retry missed weeks | `ops.json`           |
+| Timer                          | Runs                               | Description                                          | On when this exists |
+| ------------------------------ | ---------------------------------- | ---------------------------------------------------- | ------------------- |
+| `beads-hub-autodeploy.timer`   | 5 minutes after the last run ends  | Check Beads Hub main for a new release               | Always              |
+| `beads-hub-backup.timer`       | `OnCalendar=*-*-* 03:05:00 UTC`    | Nightly Beads Hub backup                             | Always              |
+| `beads-hub-gate-alerts.timer`  | 20 seconds after the last run ends | Check for new Beads human gates                      | Always              |
+| `beads-hub-handoff-wake.timer` | 1 minute after the last run ends   | Check for unclaimed agent handoffs                   | `handoff-wake.json` |
+| `beads-hub-ops-sync.timer`     | `OnCalendar=*:0/10`                | Reconcile operational beads every ten minutes        | `ops.json`          |
+| `beads-hub-reclaim.timer`      | 2 minutes after the last run ends  | Check for expired Beads Hub leases                   | Always              |
+| `beads-hub-weekly.timer`       | `OnCalendar=*-*-* 04:15:00 UTC`    | Collect mature weekly cohorts and retry missed weeks | `ops.json`          |
 
 <!-- /generated:timers -->
 

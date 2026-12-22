@@ -969,41 +969,6 @@ Without `handoff-wake.json` a deploy leaves the timer off
 ([turning a job on](core-setup.md#what-a-default-deploy-also-starts)). Check
 `journalctl --user -u beads-hub-handoff-wake`.
 
-## Post an activity feed
-
-`beads-hub-activity-feed.timer` checks for beads whose status changed and posts
-one message per change: claimed, blocked, closed or reopened. Other edits post
-nothing. Messages carry the bead's id, title, status, previous status, actor and
-time, never its description, notes or any gate. The first run only records what
-exists, so enabling the feed posts no backlog. Configure
-`~/.config/beads-hub/activity-feed.json` (mode 600; webhook URLs are secrets):
-
-```json
-{
-  "targets": [
-    { "url": "https://example.com/hook" },
-    {
-      "url": "https://example.com/slack-hook",
-      "format": "slack",
-      "labels": ["ops"],
-      "maxPriority": 1
-    }
-  ]
-}
-```
-
-- `url` with no `format` gets a JSON POST of
-  `{"event", "id", "title", "status", "from", "actor", "at"}`.
-- `format` `slack`, `discord` or `ntfy` sends one text line in that service's
-  incoming-webhook shape.
-- `labels` keeps beads with any of those labels; `maxPriority` keeps P0 to that
-  number.
-
-A failed post is retried each run for a day, then dropped. A delivered one is
-never sent again. Without `activity-feed.json` a deploy leaves the timer off
-([turning a job on](core-setup.md#what-a-default-deploy-also-starts)). Check
-`journalctl --user -u beads-hub-activity-feed`.
-
 ## Approve on a phone
 
 Bookmark `https://<host>:10000/admin` on the device you approve from. With
