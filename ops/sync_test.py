@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from urllib.parse import unquote
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
 
@@ -350,6 +351,68 @@ class Pulls(unittest.TestCase):
                  "10": {"state": "CLOSED", "url": "u", "title": "t"}}
         self.assertEqual(self.observe(existing, [pr()], views),
                          {"github:o/r:pr:7": "unstuck", "github:o/r:pr:9": "merged", "github:o/r:pr:10": "closed"})
+
+
+
+class Unlanded(unittest.TestCase):
+    def run_source(self, merged, open_heads=(), tips=None, ahead=None, existing=None):
+        tips, ahead = tips or {}, ahead or {}
+        def route(*args, parse=True):
+            if args[:3] == ("gh", "pr", "list"):
+                return merged if "merged" in args else [{"headRefName": h} for h in open_heads]
+            if args[:2] == ("gh", "api") and "/branches/" in args[2]:
+                branch = unquote(args[2].rsplit("/", 1)[-1])
+                if branch not in tips:
+                    raise RuntimeError("gh exited 1")
+                return tips[branch] + "\n"
+            if args[:2] == ("gh", "api") and "/compare/" in args[2]:
+                base, tip = args[2].rsplit("/", 1)[-1].split("...")
+                later, on_main = ahead.get(tip, ([], []))
+                return [c for c in later if c not in on_main] if base == "main" else later
+            raise AssertionError(args)
+        with patch.object(sync, "command", route):
+            return list(sync.unlanded("o/r", existing or {}))
+
+    def merged(self, number=7, branch="feat/x", head="aaa"):
+        return dict(number=number, headRefName=branch, headRefOid=head, isCrossRepository=False,
+                    url=f"https://github.com/o/r/pull/{number}")
+
+    def test_commits_pushed_after_merge_are_flagged_for_dispatch(self):
+        items = self.run_source([self.merged()], tips={"feat/x": "bbb"}, ahead={"bbb": (["bbbbbbbbbX"], [])})
+        (ref, title, state, details, *_), = items
+        self.assertEqual((ref, state), ("github:o/r:unlanded:7", "unlanded"))
+        self.assertIn("merged without 1 later commit(s)", title)
+        self.assertIn("bbbbbbbbb", details)
+
+    def test_landed_deleted_covered_and_rebased_branches_are_quiet(self):
+        self.assertEqual(self.run_source([self.merged()], tips={"feat/x": "aaa"}), [])
+        self.assertEqual(self.run_source([self.merged()]), [])
+        self.assertEqual(self.run_source([self.merged()], open_heads=["feat/x"], tips={"feat/x": "bbb"},
+                                         ahead={"bbb": (["b1"], [])}), [])
+        self.assertEqual(self.run_source([self.merged()], tips={"feat/x": "ccc"}, ahead={"ccc": ([], [])}), [])
+        # Rebased onto newer main after the merge: every later commit is main's.
+        self.assertEqual(self.run_source([self.merged()], tips={"feat/x": "ddd"},
+                                         ahead={"ddd": (["m1", "m2"], ["m1", "m2"])}), [])
+        self.assertEqual(self.run_source([dict(self.merged(), isCrossRepository=True)], tips={"feat/x": "bbb"},
+                                         ahead={"bbb": (["b1"], [])}), [])
+
+    def test_a_tracked_leftover_clears_once_handled(self):
+        items = self.run_source([self.merged()], existing={"github:o/r:unlanded:7": {"status": "open"},
+                                                           "github:o/r:unlanded:5": {"status": "closed"}})
+        self.assertEqual([(i[0], i[2]) for i in items], [("github:o/r:unlanded:7", "recovered")])
+        self.assertIn("recovered", sync.CLEARED)
+
+    def test_unlanded_beads_go_to_the_repo_dispatch_queue(self):
+        calls = []
+        def route(*args, parse=True):
+            calls.append(args)
+            return {"id": "hub-new"}
+        item = sync.observation("github:o/onemore:unlanded:7", "t", "unlanded", "u", "d", "done", ["bbb"])
+        with patch.object(sync, "command", route):
+            sync.reconcile(item, {}, True)
+        create, = [c for c in calls if c[:2] == ("bdh", "create")]
+        labels = create[create.index("--labels") + 1]
+        self.assertEqual(labels, "ci,github-pr,repo:onemore,dispatch")
 
 
 class AutoMerge(unittest.TestCase):
