@@ -309,7 +309,7 @@ def run(now):
     record(STATE / "weekly.jsonl", now)
     file_red(now)
     file_attention(now)
-    flow.run(now)  # last: a fault here fails the unit without stopping the work above
+    flow.daily(now)  # last: a fault here fails the unit without stopping the work above
 
 
 if __name__ == "__main__":

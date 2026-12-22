@@ -57,10 +57,15 @@ one.
 The same daily run rewrites `~/.local/state/beads-hub/flow.jsonl`, one record
 per bead. It files no beads and raises no alarms. From the hub workspace:
 
-- `python3 ~/services/beads-hub/current/ops/flow.py` prints the report from the
-  saved records and explains its own columns. `--label repo:NAME` limits it to
-  one project, `--json` prints all of it, `--days` changes the 28-day window and
-  `--record` refreshes first.
+- `python3 ~/services/beads-hub/current/ops/flow.py` refreshes the records,
+  audits them and prints the report, in a few seconds after the first run. Run
+  it as often as you like. `--label repo:NAME` limits it to one project,
+  `--json` prints all of it and `--days` changes the 28-day window.
+- Each run compares the rebuilt status of about 50 random moments with Dolt
+  history. If one is wrong or unanswered, the page opens with `DO NOT RELY`, the
+  command exits 1 and the daily unit fails. A sample finds a widespread fault at
+  once and a rare one over many runs. A failed refresh prints an error, never
+  older figures.
 - It shows hours for closed beads (p50 from ten beads, p90 from thirty), what
   became of the beads created each week, the age of open work, and the extreme
   beads by a few measures. The extremes are places to start reading, not

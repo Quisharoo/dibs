@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 import argparse
 import json
 import os
+import random
 import sys
 import tempfile
 
@@ -21,6 +22,7 @@ BATCH = 25      # history lookups per query: two to five seconds, and the client
 SETTLE = 5      # seconds a write may take to reach history after its event
 MIN_P50 = 10    # fewer closed beads than this print no median
 MIN_P90 = 30    # nor a p90 below this: it would rest on two or three beads
+AUDIT = 50      # random moments checked against history on every refresh
 CONTAINERS = {"gate", "epic"}  # a question to the owner and a parent, not a piece of work
 
 
@@ -110,7 +112,9 @@ def record(issue, events, labels, known, now):
     # The rebuilt path must start when the bead did and end where it is now.
     asked = unknown(issue, events)
     ok = bool(path) and asked.keys() <= known.keys() and None not in [s for _, s in path] and path[-1][1] == issue["status"] \
-        and abs((timestamp(path[0][0]) - timestamp(issue["created_at"])).total_seconds()) <= 60
+        and abs((timestamp(path[0][0]) - timestamp(issue["created_at"])).total_seconds()) <= 60 \
+        and (issue["status"] != "closed" or not issue.get("closed_at")
+             or abs((timestamp(path[-1][0]) - timestamp(issue["closed_at"])).total_seconds()) <= 60)
     kinds = Counter(e["event_type"] for e in events)
     done = path[-1][0] if ok and issue["status"] == "closed" else None
     return dict(id=issue["id"], type=issue["issue_type"], priority=issue["priority"], labels=sorted(labels),
@@ -132,7 +136,7 @@ def collect(now, before=()):
         CASE WHEN event_type = 'status_changed' THEN new_value ELSE '' END AS new_value
         FROM events WHERE event_type IN ('created','claimed','unclaimed','lease_reclaimed',
             'reopened','status_changed','closed')""")
-    issues = select("SELECT id, issue_type, priority, status, created_at FROM issues")
+    issues = select("SELECT id, issue_type, priority, status, created_at, closed_at FROM issues")
     tags = {}
     for row in select("SELECT issue_id, label FROM labels"):
         tags.setdefault(row["issue_id"], []).append(row["label"])
@@ -283,7 +287,14 @@ def text(data):
     out = [f"Flow{' for ' + data['label'] if data['label'] else ''}, {data['as_of'][:16]} UTC. History from "
            f"{(data['history_from'] or 'never')[:10]}.",
            f"{data['beads']} beads; {len(data['unreconciled'])} could not be rebuilt to match the hub, left out of every figure.",
-           "* marks a part week. Gates and epics appear only under type.", ""]
+           "* marks a part week. Gates and epics appear only under type."]
+    if checked := data.get("audit"):
+        out.append(f"Audit: rebuilt status compared with history at {checked['answered']} random moments, "
+                   f"{len(checked['wrong'])} wrong.")
+        if checked["wrong"] or checked["answered"] < checked["asked"]:
+            out.insert(0, "DO NOT RELY ON THESE FIGURES: the audit failed. Wrong: "
+                       f"{', '.join(checked['wrong']) or 'none'}. Unanswered: {checked['asked'] - checked['answered']}.\n")
+    out.append("")
 
     def table(title, groups, columns, cap=None):
         out.append(title)
@@ -327,18 +338,53 @@ def text(data):
     return "\n".join([*out, "", NOTES])
 
 
+def audit(records, now, pick=random):
+    """Compare rebuilt statuses with Dolt history at moments the rebuild never read:
+    half anywhere in a bead's life, half inside a claimed, blocked or deferred span.
+    A disagreement also marks its record, so it leaves the figures and is asked again."""
+    spans = [(r, timestamp(at), timestamp(end), status) for r in records if r["ok"]
+             for (at, status), end in zip(r["steps"], [at for at, _ in r["steps"][1:]] + [now.isoformat()])]
+    margin = timedelta(seconds=SETTLE)
+    spans = [s for s in spans if s[2] - s[1] > 3 * margin]
+    busy = [s for s in spans if s[3] not in ("open", "closed")]
+    drawn = {}
+    for pool, share in ((spans, AUDIT - AUDIT // 2), (busy, AUDIT // 2)):
+        for r, start, end, status in pick.sample(pool, min(share, len(pool))):
+            at = start + margin + (end - start - 2 * margin) * pick.random()
+            drawn[r["id"], at.strftime("%Y-%m-%dT%H:%M:%SZ")] = (r, status)
+    found = states_at({key: timestamp(key[1]) for key in drawn})
+    wrong = sorted({key[0] for key, (_, status) in drawn.items() if key in found and found[key] != status})
+    for r, _ in drawn.values():
+        if r["id"] in wrong:
+            r.update(ok=False, closed=None, hours=None)
+    return dict(asked=len(drawn), answered=len(found), wrong=wrong)
+
+
 def run(now, path=RECORDS):
     records = collect(now, load(path))
+    checked = audit(records, now)
     save(records, path)
-    return records
+    return records, checked
 
 
-if __name__ == "__main__":
+def daily(now):
+    _, checked = run(now)
+    if checked["wrong"] or checked["answered"] < checked["asked"]:
+        raise RuntimeError(f"flow audit failed: {json.dumps(checked)}")
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--record", action="store_true", help="Refresh the records from the hub before reporting.")
     parser.add_argument("--json", action="store_true", help="Print the report as JSON.")
     parser.add_argument("--days", type=int, default=28, help="Window for the tables of closed beads that are not by week.")
     parser.add_argument("--label", help="Only beads with this label, for one project: repo:NAME.")
-    args, now = parser.parse_args(), datetime.now(timezone.utc)
-    result = report(run(now) if args.record else load(), now, args.days, args.label)
+    args, now = parser.parse_args(argv), datetime.now(timezone.utc)
+    # Always refreshed and audited: a failed refresh prints an error, never yesterday's figures.
+    records, checked = run(now)
+    result = dict(report(records, now, args.days, args.label), audit=checked)
     print(json.dumps(result) if args.json else text(result))
+    return 1 if checked["wrong"] or checked["answered"] < checked["asked"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

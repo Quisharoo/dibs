@@ -125,7 +125,7 @@ class Evidence(unittest.TestCase):
     @patch.object(weekly, "file_attention")
     def test_run_records_then_checks(self, attention_check):
         with patch.object(weekly, "record") as record, patch.object(weekly, "file_red") as red, \
-                patch.object(weekly.flow, "run", side_effect=RuntimeError) as flow_run:
+                patch.object(weekly.flow, "daily", side_effect=RuntimeError) as flow_run:
             with self.assertRaises(RuntimeError):  # a flow fault shows, after the rest has run
                 weekly.run(START)
         record.assert_called_once()

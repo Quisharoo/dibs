@@ -96,9 +96,10 @@ class Collect(unittest.TestCase):
                 if "FROM labels" in query else beads
         with tempfile.TemporaryDirectory() as folder, patch.object(flow, "select", select):
             path = Path(folder) / "flow.jsonl"
-            first = flow.run(NOW, path)
-            self.assertEqual(asked, [4])
-            self.assertEqual(flow.run(NOW, path), first)
+            with patch.object(flow, "audit"):
+                first = flow.run(NOW, path)[0]
+                self.assertEqual(asked, [4])
+                self.assertEqual(flow.run(NOW, path)[0], first)
             self.assertEqual(asked, [4])
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
             self.assertEqual([p.name for p in Path(folder).iterdir()], ["flow.jsonl"])
@@ -134,15 +135,52 @@ class Collect(unittest.TestCase):
             asked.append(bead)
             return [dict(id=bead, at=query.split("SELECT id, '")[1].split("'")[0], status="deferred")]
         with tempfile.TemporaryDirectory() as folder, patch.object(flow, "select", select), \
-                patch.object(flow, "BATCH", 1), patch("sys.stderr"):
+                patch.object(flow, "BATCH", 1), patch.object(flow, "audit"), patch("sys.stderr"):
             path = Path(folder) / "flow.jsonl"
-            self.assertEqual([r["ok"] for r in flow.run(NOW, path)], [True, False, False])
+            self.assertEqual([r["ok"] for r in flow.run(NOW, path)[0]], [True, False, False])
             broken[0] = False
-            self.assertEqual([r["ok"] for r in flow.run(NOW, path)], [True, True, True])
+            self.assertEqual([r["ok"] for r in flow.run(NOW, path)[0]], [True, True, True])
             self.assertEqual(asked, ["hub-0", "hub-1", "hub-2"])
             broken[0] = True
             with self.assertRaises(RuntimeError):  # nothing read at all is a failure, not progress
                 flow.states_at({("hub-1", "2026-12-10T01:00:00Z"): NOW})
+
+
+class Audit(unittest.TestCase):
+    def rows(self):
+        return [build("blocked", [event("created", "10T00:00"), event("status_changed", "11T00:00")],
+                      {"10T00:00": "open", "11T00:00": "blocked"})]
+
+    def check(self, truth):
+        rows = self.rows()
+        with patch.object(flow, "states_at", lambda asked: {k: truth(flow.timestamp(k[1])) for k in asked}):
+            return rows, flow.audit(rows, NOW)
+
+    def test_a_right_record_passes_and_a_wrong_one_is_named_and_dropped(self):
+        turn = flow.timestamp("2026-12-11T00:00:00Z")
+        rows, checked = self.check(lambda at: "blocked" if at >= turn else "open")
+        self.assertEqual((checked["wrong"], rows[0]["ok"]), ([], True))
+        self.assertEqual(checked["asked"], checked["answered"])
+        rows, checked = self.check(lambda at: "open")
+        self.assertEqual((checked["wrong"], rows[0]["ok"], rows[0]["hours"]), (["hub-a"], False, None))
+        page = flow.text(dict(flow.report(rows, NOW), audit=checked))
+        self.assertTrue(page.startswith("DO NOT RELY"))
+
+    def test_the_daily_job_and_the_command_fail_when_the_audit_does(self):
+        for checked, code in ((dict(asked=5, answered=5, wrong=[]), 0), (dict(asked=5, answered=4, wrong=[]), 1),
+                              (dict(asked=5, answered=5, wrong=["hub-a"]), 1)):
+            with patch.object(flow, "run", return_value=(self.rows(), checked)), patch("builtins.print"):
+                self.assertEqual(flow.main([]), code)
+                if code:
+                    self.assertRaises(RuntimeError, flow.daily, NOW)
+                else:
+                    flow.daily(NOW)
+
+    def test_a_close_time_the_hub_disputes_is_not_reported(self):
+        events = [event("created", "10T00:00"), event("claimed", "10T01:00"), event("closed", "10T02:00")]
+        for at, ok in (("10T02:00", True), ("10T09:00", False)):
+            row = flow.record(dict(issue("closed"), closed_at=f"2026-12-{at}:00Z"), events, [], {}, NOW)
+            self.assertEqual(row["ok"], ok)
 
 
 class Report(unittest.TestCase):
