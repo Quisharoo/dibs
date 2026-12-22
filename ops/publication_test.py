@@ -116,6 +116,7 @@ class Publication(unittest.TestCase):
             for folder in (".build", "node_modules/a", "hub/node_modules/b"):
                 (self.root / folder).mkdir(parents=True, exist_ok=True)
                 (self.root / folder / "file").write_text("x\n")
+            dispatch.call("git", "init", "-q", str(self.root / ".build/worker-test-repo"))
             (self.root / "example.txt").write_text(f"ignored: {ignored!r}\n")
             with self.subTest(ignored=ignored):
                 self.assertEqual(dispatch.changes(self.root).split()[-1], "example.txt")

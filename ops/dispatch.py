@@ -679,6 +679,8 @@ def checkout(repo, ident, target=None):
 
 
 def stage(root):
+    # Worker tests leave Git repositories in scratch, and git add fails on an empty one.
+    shutil.rmtree(root / SCRATCH, ignore_errors=True)
     # git add fails when an exclusion names an ignored path, so unstage instead.
     call("git", "add", "--all", cwd=root)
     call("git", "reset", "--quiet", "--", *UNPUBLISHED, cwd=root)
