@@ -856,8 +856,11 @@ def recover(row, reason):
     it on recovery and returns it only for a new failure, never a repeat."""
     note = f"{reason} Check {log_ref(row['id'])}."
     if observed(row):
-        return park(row, "--add-label", "needs:host", "--unset-metadata", "dispatch_owner",
-                    "--append-notes", note, state=("--status", "open"))
+        # The gateway releases a claim inside an update only when it parks the bead
+        # blocked, so mark it while still held, then unclaim: that reopens it unassigned.
+        call("bdh", "update", row["id"], "--add-label", "needs:host", "--unset-metadata",
+             "dispatch_owner", "--append-notes", note)
+        return call("bdh", "unclaim", row["id"])
     return park(row, "--set-metadata", "dispatch_attempts=0", "--set-metadata", "dispatch_cycles=0",
                 "--unset-metadata", "blocked_retry", "--append-notes", note, state=("--status", "blocked"))
 
