@@ -123,6 +123,7 @@ const scripts = new URL('../scripts/', import.meta.url);
 const assets = [
   'beads-attribution.py',
   'beads-read.py',
+  'beads-ready.json',
   'beads-agent-setup.js',
   'beads-task-hook'
 ];

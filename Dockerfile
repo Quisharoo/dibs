@@ -28,7 +28,7 @@ COPY --from=binaries /opt/dibs /opt/dibs
 COPY hub/package.json hub/package-lock.json hub/
 RUN npm ci --prefix hub --omit=dev --ignore-scripts
 COPY hub/*.js hub/local.sh hub/dolt-root.sh hub/work-prefix hub/
-COPY scripts/beads-attribution.py scripts/beads-read.py scripts/
+COPY scripts/beads-attribution.py scripts/beads-read.py scripts/beads-ready.json scripts/
 
 # Docker seeds the named volume with this private directory on first use.
 RUN install -d -o node -g node -m 700 /data/state \
