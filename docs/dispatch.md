@@ -145,10 +145,13 @@ One run starts at most 12 beads. Optional `dispatch.json` settings:
   the required ones, so a worker sees the failing lane behind a summary check.
 - For a conflicting PR the supervisor merges the PR's base into the worktree
   without committing. The worker resolves the conflicts. Publication commits the
-  merge with the base's other changes and rejects leftover markers. A run that
-  does not publish undoes the merge.
-- Publication uses a conventional single-line subject. If a hook or push fails,
-  inspect the gate, preserved worktree and remote before retrying.
+  merge with the base's other changes and rejects leftover markers.
+- Publication uses a conventional single-line subject. A failed hook or push is
+  retried like any other failure; a push that did land is found and reused.
+- A checkout never outlives its run. Changes that were not published are saved
+  as `<bead>.patch` beside the local logs and named in the notes. The next run
+  starts clean. Nothing needs inspecting before a retry; to reuse the work, run
+  `git apply` on the patch.
 - Work from a `sentry` or `betterstack` bead opens a draft PR: outsiders can
   write that text (a Sentry event needs only the app's public DSN), so it never
   merges itself. Dispatch checks both the source label and the external
@@ -167,8 +170,8 @@ One run starts at most 12 beads. Optional `dispatch.json` settings:
   recorded only in notes, goes into the worker's brief: the worker verifies it
   on main and changes code only for what is still missing.
 - Dispatch sets status to `blocked`, adds `parked` and clears the claim when
-  recording pr, awaiting_source or recovery metadata. ops-sync migrates existing
-  open waits and restores `open` when the last wait clears. Blocks without the
+  recording pr or awaiting_source metadata. ops-sync migrates existing open
+  waits and restores `open` when the last wait clears. Blocks without the
   `parked` label belong to other workflows.
 - pr suppresses dispatch until ops-sync sees the PR settle. A closed unmerged PR
   goes back for repair.
@@ -176,8 +179,7 @@ One run starts at most 12 beads. Optional `dispatch.json` settings:
   the bead `blocked` with the reason in its notes, and `dibs moved` counts it as
   stuck. Setting it to `open` buys a fresh run. A CI or PR bead instead stays
   open with `needs:host`: ops-sync closes it on recovery and returns it to
-  dispatch only for a new failure. Inspect the preserved changes and logs first.
-  Do not retry an uncertain remote write blindly.
+  dispatch only for a new failure.
 
 Set `log_archive` in `~/.config/beads-hub/dispatch.json` to
 `{"host": "<ssh host>", "dir": "<absolute path>"}` to archive worker logs on

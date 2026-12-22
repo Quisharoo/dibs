@@ -78,8 +78,8 @@ class Retirement(unittest.TestCase):
             self.resume(dict(row, **changes))
         for value in ("--web", "7 --web", "7,", ",7", "7,,8", "7, 8", "7,0", "7,８", "7\n", [7]):
             self.resume(task(pr=value))
-        for extra in (dict(verify_pr=8), dict(recovery="hold"),
-                      dict(verify_pr=""), dict(recovery=""), dict(repo="other/app"), dict(repo="")):
+        for extra in (dict(verify_pr=8),
+                      dict(verify_pr=""), dict(repo="other/app"), dict(repo="")):
             self.resume(task(pr=7, **extra))
         for repo in ("--repo=evil/app", "org/app extra", "org", "org/-app"):
             sync.resume_wait(task(pr=7, repo=repo), [repo], True)
@@ -97,7 +97,7 @@ class Retirement(unittest.TestCase):
                         dict(revision="bad"), dict(metadata=dict(pr="7,9", repo="org/app")),
                         dict(metadata=dict(pr="7,8", repo="org/lib")),
                         *(dict(metadata=dict(row["metadata"], **{key: "9"}))
-                          for key in ("recovery", "verify_pr"))):
+                          for key in ("verify_pr",))):
             with self.subTest(changes=changes):
                 self.command.reset_mock()
                 self.command.return_value = [dict(row, **changes)]

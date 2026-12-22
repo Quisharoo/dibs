@@ -1133,7 +1133,7 @@ def reconcile(item, existing, apply):
     # A recovered source supplies evidence, not the verdict for a separate verification.
     meta = (bead or {}).get("metadata") or {}
     if bead and bead["status"] != "closed" and state in CLEARED and any(
-            meta.get(k) for k in ("dispatch_owner", "pr", "verify_pr", "recovery")):
+            meta.get(k) for k in ("dispatch_owner", "pr", "verify_pr")):
         return
     marker = hashlib.sha256(json.dumps([state, fingerprint], sort_keys=True).encode()).hexdigest()[:16]
     matches = re.findall(r"\[ops-sync ([a-f0-9]{16}) (\w+)\]",
@@ -1318,7 +1318,7 @@ def resume_wait(row, repos, apply):
     if not isinstance(ident, str) or not re.fullmatch("[A-Za-z0-9][A-Za-z0-9._-]*", ident):
         return
     meta = row.get("metadata") or {}
-    if not isinstance(meta, dict) or meta.get("recovery") is not None or meta.get("awaiting_source"):
+    if not isinstance(meta, dict) or meta.get("awaiting_source"):
         return
     keys = [k for k in ("verify_pr", "pr") if meta.get(k) is not None]
     if len(keys) != 1:

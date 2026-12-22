@@ -43,10 +43,10 @@ class MissingRepo(Refusal):
     """A bead with no repo: label. Retrying cannot fix it, so it goes straight to the owner."""
 
 
-def changes(root, *flags):
+def changes(root):
     """git status of the checkout, without the worker's scratch or the
     dependencies the supervisor installed (install_dependencies)."""
-    return call("git", "status", "--porcelain", *flags, "--", *WORK_PATHS, cwd=root)
+    return call("git", "status", "--porcelain", "--", *WORK_PATHS, cwd=root)
 
 
 # A parallel worker thread's Beads caller identity. The serial path keeps it
@@ -81,7 +81,7 @@ def external_input(row):
 
 
 # run-latest executes dispatch.py alone. Sync imports the same parking rules.
-PARK_KEYS = ("pr", "awaiting_source", "recovery")
+PARK_KEYS = ("pr", "awaiting_source")
 PARKED = "parked"
 PARK = ("--status", "blocked", "--add-label", PARKED)
 UNPARK = ("--status", "open", "--remove-label", PARKED)
@@ -673,20 +673,42 @@ def checkout(repo, ident, target=None):
     if target and sha != target[2]:
         raise Refusal("PR moved before checkout")
     if root.exists():
-        if call("git", "rev-parse", "--show-toplevel", cwd=root) != str(root):
-            raise Refusal("Unexpected worktree")
-        old = call("git", "rev-parse", "HEAD", cwd=root)
-        if old != sha and call(
-            "git", "log", "-1", "--format=%H", sha + ".." + old, "--not", "--remotes", cwd=root
-        ):
-            raise Refusal("Preserved unpublished commit")
-        if changes(root):
-            raise Refusal("Preserved dirty checkout")
-        shutil.rmtree(root / SCRATCH, ignore_errors=True)
-        call("git", "switch", "--detach", sha, cwd=root)
-    else:
-        call("git", "worktree", "add", "--detach", str(root), sha, cwd=source)
+        discard(repo, ident, root, sha)  # A crash or reboot ended the last run early.
+    call("git", "worktree", "add", "--force", "--detach", str(root), sha, cwd=source)
     return root, sha
+
+
+def stage(root):
+    # git add fails when an exclusion names an ignored path, so unstage instead.
+    call("git", "add", "--all", cwd=root)
+    call("git", "reset", "--quiet", "--", *UNPUBLISHED, cwd=root)
+
+
+def discard(repo, ident, root, sha, save=True):
+    """No checkout outlives its run. Unpublished work becomes a patch, so the next
+    run starts clean and nothing waits for someone to inspect a leftover."""
+    if not root.is_relative_to(work_root()):
+        raise Refusal("Not a dispatch checkout")
+    patch = LOG / (ident + ".patch")
+    linked = (root / ".git").exists()
+    saved = False
+    if save and linked:
+        # The run is over, so a lock here is from a worker killed mid-command.
+        (root / call("git", "rev-parse", "--git-path", "index.lock", cwd=root)).unlink(missing_ok=True)
+        stage(root)
+        draft = patch.with_suffix(".patch.new")
+        call("git", "diff", "--cached", "--binary", "--output=" + str(draft),
+             call("git", "merge-base", "HEAD", sha, cwd=root), cwd=root)
+        saved = draft.stat().st_size > 0
+        if saved:
+            draft.replace(patch)  # An empty run must not erase an earlier patch.
+        else:
+            draft.unlink()
+    shutil.rmtree(root, ignore_errors=True)
+    if linked:
+        call("git", "worktree", "remove", "--force", str(root), cwd=HOME / "code" / repo.split("/")[1])
+    if saved:
+        call("bdh", "update", ident, "--append-notes", f"Unpublished changes saved in {patch}.")
 
 
 def merge_base(repo, ident, root, number, base):
@@ -711,13 +733,6 @@ def merge_base(repo, ident, root, number, base):
     conflicted = sorted(set(call("git", "diff", "--name-only", "--diff-filter=U", cwd=root).splitlines()))
     staged = sorted(set(call("git", "diff", "--cached", "--name-only", cwd=root).splitlines()) - set(conflicted))
     return {"base": main, "conflicted": conflicted, "staged": staged}
-
-
-def abort_merge(root):
-    """Undo the supervisor's merge when the worker did not publish it."""
-    if not subprocess.run(["git", "rev-parse", "-q", "--verify", "MERGE_HEAD"], cwd=root,
-                          capture_output=True, check=False).returncode:
-        call("git", "merge", "--abort", cwd=root)
 
 
 def publication_subject(row):
@@ -782,9 +797,7 @@ def publish(row, repo, root, sha, summary):
     branch = target[1] if target else "dispatch/" + row["id"] + "-" + sha[:10]
     if not target and previous_publication(repo, row["id"]):
         raise Refusal("Publication appeared during worker run")
-    # git add fails when an exclusion names an ignored path, so unstage instead.
-    call("git", "add", "--all", cwd=root)
-    call("git", "reset", "--quiet", "--", *UNPUBLISHED, cwd=root)
+    stage(root)
     staged = set(call("git", "diff", "--cached", "--name-only", "--no-renames", "-z", cwd=root).split("\0")) - {""}
     # A merge also stages what the base changed; the base already has those paths.
     for path in map(Path, staged - set(merge["staged"] if merge else ())):
@@ -871,22 +884,14 @@ def finish(row, repo, root, sha, report):
     if not note:
         raise Refusal("Evidence required")
     if result == "stuck":
-        if row.get("merge"):
-            abort_merge(root)
         return blocked(row, note)
     if row.get("merge") or changes(root):
         if "github-pr" in row.get("labels", []) and not row.get("repair"):
-            return recover(row, "Original PR closed before publication")
-        try:
-            number = publish(row, repo, root, sha, note)
-        except (ValueError, subprocess.SubprocessError, OSError) as exc:
-            # Do not expose command arguments or replay a possibly successful push.
-            step = type(exc).__name__
-            if isinstance(exc, subprocess.CalledProcessError) and isinstance(exc.cmd, (list, tuple)):
-                step = " ".join(exc.cmd[:2]) + f" exited {exc.returncode}"
             report["result"] = "stuck"
-            return recover(row, f"Publication stopped at {step}. Inspect {root} and remote branch/PR "
-                                f"before retrying. Check hooks and staged files. {note}")
+            return recover(row, "Original PR closed before publication")
+        # A failure here is retried like any other: previous_publication finds a push
+        # that did land, so a second run never publishes twice.
+        number = publish(row, repo, root, sha, note)
         return record_wait(row, repo, number, note)
     ref = log_ref(ident)
     note = f"No change needed at {sha}: {note} See {ref}."
@@ -946,7 +951,8 @@ def failure_note(ident, cycle, error):
     # Command arguments and exception messages can contain private inputs.
     detail = type(error).__name__
     if isinstance(error, subprocess.CalledProcessError):
-        detail += f" (exit {error.returncode})"
+        step = " ".join(error.cmd[:2]) + " " if error.cmd[0] in ("git", "gh") else ""
+        detail += f" ({step}exit {error.returncode})"
     elif isinstance(error, subprocess.TimeoutExpired):
         detail += f" after {error.timeout}s"
     elif isinstance(error, OSError) and error.errno:
@@ -1020,6 +1026,11 @@ def dry_run(ident, default, hub_slug):
         call("git", "worktree", "remove", "--force", str(root), cwd=source)
 
 
+def event(ident, state):
+    with (LOG / "dispatch.log").open("a") as log:
+        print(datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), ident, state, file=log)
+
+
 def dispatch(row, default, hub_slug="beads-hub"):
     ident = row["id"]
     caller = dict(BEADS_CALLER="dispatch", BEADS_CALLER_SESSION=uuid.uuid4().hex)
@@ -1086,42 +1097,28 @@ def dispatch(row, default, hub_slug="beads-hub"):
         worker_context(row, repo)
         call("bdh", "update", ident, *counters)
         counted = True
+        root, sha = checkout(repo, ident, target)
+        settled = False
         try:
-            root, sha = checkout(repo, ident, target)
             prepare_merge(row, repo, ident, root, target)
-        except ValueError as exc:
-            return recover(row, f"{exc}. Inspect the preserved checkout before resuming {ident}.")
-        with (LOG / "dispatch.log").open("a") as log:
-
-            def event(state):
-                print(
-                    datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                    ident,
-                    state,
-                    file=log,
-                    flush=True,
-                )
-
-            event("start")
+            event(ident, "start")
             worker_dependencies(ident, root, target)
             try:
-                try:
-                    report = work(row, repo, root, sha)
-                except subprocess.TimeoutExpired:
-                    # communicate() reports the deadline left, a hair under the limit; name the limit.
-                    note = f"Dispatch worker timeout after {WORKER_TIMEOUT}s. See {log_ref(ident)}"
-                    event(note)
-                    call("bdh", "update", ident, "--append-notes", note)
-                    return False  # Timeout already recorded. Continue the batch.
-                current = board("show", ident)[0]
-                if current.get("assignee") != holder or current["status"] != "in_progress":
-                    raise RuntimeError("Lost claim")
-                finish(row, repo, root, sha, report)
-                if report["result"] != "stuck" and not changes(root, "--ignored"):
-                    shutil.rmtree(root / SCRATCH, ignore_errors=True)
-                    call("git", "worktree", "remove", str(root), cwd=HOME / "code" / repo.split("/")[1])
-            finally:
-                event("end")
+                report = work(row, repo, root, sha)
+            except subprocess.TimeoutExpired:
+                # communicate() reports the deadline left, a hair under the limit; name the limit.
+                note = f"Dispatch worker timeout after {WORKER_TIMEOUT}s. See {log_ref(ident)}"
+                event(ident, note)
+                call("bdh", "update", ident, "--append-notes", note)
+                return False  # Timeout already recorded. Continue the batch.
+            current = board("show", ident)[0]
+            if current.get("assignee") != holder or current["status"] != "in_progress":
+                raise RuntimeError("Lost claim")
+            finish(row, repo, root, sha, report)
+            settled = report["result"] == "done"
+        finally:
+            event(ident, "end")
+            discard(repo, ident, root, sha, save=not settled)
     except Exception as exc:
         if counted:
             call("bdh", "update", ident, "--append-notes", failure_note(ident, cycles + 1, exc))

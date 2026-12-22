@@ -135,9 +135,8 @@ print(json.dumps(dict(result='done', summary='resolved')))
 class Lifecycle(unittest.TestCase):
     def setUp(self):
         # Flow tests fake git and gh; never let them reach a real npm ci.
-        patcher = patch.object(d, "install_dependencies")
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.enterContext(patch.object(d, "install_dependencies"))
+        self.enterContext(patch.object(d, "discard"))
 
     def test_hub_rename_preserves_open_tasks(self):
         row = dict(task(), labels=["repo:beads-hub"])
@@ -218,7 +217,7 @@ class Lifecycle(unittest.TestCase):
             self.assertEqual(hub.writes[-1], ("bdh", "close", row["id"]))
 
     def test_never_launch_pending_or_claimed(self):
-        for key in ("pr", "awaiting_source", "recovery"):
+        for key in ("pr", "awaiting_source"):
             self.assertFalse(d.eligible(task(**{key: "7"})))
         self.assertFalse(d.eligible(dict(task(), assignee="other")))
         self.assertTrue(d.eligible(task()))
@@ -443,7 +442,6 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
             patch.object(d, "checkout", return_value=(Path(temp), "abc")),
             patch.object(d, "merge_base", return_value=merge) as merged,
             patch.object(d, "work", return_value=dict(result="stuck", summary="x")) as work,
-            patch.object(d, "abort_merge") as aborted,
             patch.object(d, "install_dependencies") as install,
         ):
             d.dispatch(task(), "org/app")
@@ -455,7 +453,6 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
         self.assertEqual(row["merge"], merge)
         self.assertIn("Resolve every conflict", d.brief(row, "org/app", "abc"))
         self.assertEqual(d.task_data(row)["conflicted"], ["src/a.js"])
-        aborted.assert_called_once_with(Path(temp))
 
     def test_crash_records_error_and_log_before_unclaim(self):
         hub = Hub([task(dispatch_attempts=1)])
@@ -486,7 +483,6 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
                   dict(number=3292, title="fix: follow-up (hub-43.1)"),
                   dict(number=3293, title="chore: hub-430 cleanup")]
         hub = Hub([task()], prs=listed)
-        hub.reply("git", "status", "--porcelain", "--ignored", value="dirty")
         with hub.dispatch(d):
             self.assertEqual(d.merged_prs_naming("org/app", "hub-43"), [3291])
             self.assertIn('"hub-43" in:title', hub.calls[-1])
@@ -721,20 +717,6 @@ class Dependencies(unittest.TestCase):
             self.assertEqual(ran, [(["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"], root / where)
                                    for where in (".", "hub", "a/b")])
             self.assertIn("npm ci in hub exited 1", (root / "log").read_text())
-
-    def test_installed_dependencies_do_not_block_worktree_cleanup(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
-            (root / ".gitignore").write_text("node_modules/\n")
-            subprocess.run(["git", "add", "."], cwd=root, check=True)
-            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"], cwd=root, check=True)
-            for where in ("node_modules/a", "hub/node_modules/b"):
-                (root / where).mkdir(parents=True)
-                (root / where / "index.js").write_text("")
-            self.assertEqual(d.changes(root, "--ignored"), "")
-            (root / "stray.log").write_text("")
-            self.assertIn("stray.log", d.changes(root, "--ignored"))
 
     def test_a_folder_outside_git_installs_nothing(self):
         with tempfile.TemporaryDirectory() as tmp, open(Path(tmp) / "log", "w") as log:

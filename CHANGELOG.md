@@ -179,6 +179,10 @@ what counts as the public interface.
   `host_worker` command needs no change if it follows the prompt on stdin.
   Remove `ci` from `dispatch.json`: workers no longer start CI runs, and
   `dispatch_run` waits are gone (hub-gsq4z).
+- Dispatch's leftover checkouts. A run that does not publish saves its changes
+  as `<bead>.patch` beside the local logs, deletes the checkout and retries
+  within the usual limits. `recovery` metadata no longer holds a task
+  (hub-900q9).
 - "PR names unclaimed work" beads from ops-sync. Close any still open by hand
   (hub-5ocz8).
 

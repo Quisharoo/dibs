@@ -1,5 +1,7 @@
 import json
+from pathlib import Path
 import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -54,19 +56,15 @@ class Routing(unittest.TestCase):
                     self.assertIn("open", cmd.call_args.args)
                     self.assertNotIn("dispatch_attempts=0", cmd.call_args.args)
 
-    def test_publication_failure_records_step_and_keeps_work(self):
-        report = dict(result="done", summary="Evidence")
-        with patch.object(d, "changes", return_value="M file"), patch.object(d, "publish", side_effect=subprocess.CalledProcessError(1, ["git", "commit", "secret"])), \
-                patch.object(d, "recover") as recovery:
-            d.finish(task(), "org/app", "/tmp/work", "abc", report)
-            reason = recovery.call_args.args[1]
-            self.assertIn("git commit exited 1", reason)
-            self.assertNotIn("secret", reason)
-            self.assertEqual(report["result"], "stuck")
+    def test_failure_note_names_the_git_step_without_its_arguments(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(d, "LOG", Path(tmp)):
+            note = d.failure_note("hub-1", 1, subprocess.CalledProcessError(1, ["git", "commit", "secret"]))
+        self.assertIn("(git commit exit 1)", note)
+        self.assertNotIn("secret", note)
 
     def test_monitor_must_not_close_held_or_blocked_work(self):
         ref = "vps-health:host"
-        for row in (dict(task(), assignee="other"), dict(task(), status="blocked"), task(recovery="manual")):
+        for row in (dict(task(), assignee="other"), dict(task(), status="blocked"), task(pr="7")):
             with patch.object(sync, "command", return_value=[row]) as cmd:
                 sync.reconcile(sync.observation(ref, "t", "recovered", "", "green", ""), {ref: row}, True)
                 cmd.assert_called_once()
