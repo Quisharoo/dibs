@@ -327,6 +327,14 @@ class DisposableCheckout(unittest.TestCase):
         self.run_task(text="")
         self.assert_saved("crashed\n")
 
+    def test_checkout_hooks_cannot_link_operator_secrets(self):
+        hook = self.source / ".git/hooks/post-checkout"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\nln -s /etc/hosts .env.local\n")
+        hook.chmod(0o755)
+        root, _ = dispatch.checkout("org/app", "hub-43")
+        self.assertFalse((root / ".env.local").is_symlink())
+
     def test_never_deletes_outside_the_dispatch_folder(self):
         with self.assertRaisesRegex(ValueError, "Not a dispatch checkout"):
             dispatch.discard("org/app", "hub-43", self.source, "HEAD")

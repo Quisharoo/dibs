@@ -14,6 +14,9 @@ tsconfig.tsbuildinfo
 # npm run dev data
 /.dev/
 
+# Dispatch worker scratch
+/.build/
+
 # Python bytecode
 __pycache__/
 
