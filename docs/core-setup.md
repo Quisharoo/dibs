@@ -108,12 +108,12 @@ the tasks and credentials.
 For a trial on one machine, use the foreground launcher from the checkout. It
 binds Dolt, core and the CLI gateway to loopback ports 28130–28132 and keeps its
 state wherever you point it. No front door or systemd setup is needed. Changing
-Dibs itself? Use the
-[contributor dev hub](../AGENTS.md#dev-hub-for-contributors) instead: it runs
-your checkout's gateway with the client already on `PATH`. Use Bash, Node.js
-22.16+, npm, Git, Python 3, jq, OpenSSL and the pinned binaries below. On macOS
-15 or newer, Node.js and the Xcode Command Line Tools (`xcode-select --install`,
-for Git and Python 3) are enough: no Docker, Go or Homebrew.
+Dibs itself? Use the [contributor dev hub](#dev-hub-for-contributors) instead:
+it runs your checkout's gateway with the client already on `PATH`. Use Bash,
+Node.js 22.16+, npm, Git, Python 3, jq, OpenSSL and the pinned binaries below.
+On macOS 15 or newer, Node.js and the Xcode Command Line Tools
+(`xcode-select --install`, for Git and Python 3) are enough: no Docker, Go or
+Homebrew.
 
 Run it as a regular user, not root: Beads refuses a root-owned workspace. In a
 fresh container, create one first (`useradd -m dibs && su - dibs`).
@@ -681,3 +681,25 @@ Those are the owner's own estate. Replace each with yours, or leave it out.
 - Any GitHub Actions client setup.
 - That the optional timers stay quiet on a hub with none of their config, beyond
   reading their code.
+
+## Dev hub for contributors
+
+For changing Dibs itself. To try Dibs instead, use the
+[local trial](#try-it-on-one-machine), which runs pinned release binaries.
+`npm run dev` starts Dolt, the core and the gateway on loopback, with no systemd
+or Tailscale. It needs Dolt and the Beads 1.4.0 client (`bd-hub`, from the
+installer) on `PATH`, or `BEADS_DEV_DOLT`, `BEADS_DEV_CLIENT` and
+`BEADS_DEV_CORE` pointing at them. Data lives in `.dev/` (git-ignored, separate
+from the contract tests), so a restart keeps your tasks. Ctrl-C stops every
+server and frees ports 28140-28142 (`BEADS_DEV_PORT` moves them).
+
+In a second shell, `.dev/bdh` is the hub client wired to it. `--acceptance` says
+what done looks like and `-l repo:demo` labels the task with its repository; the
+dev hub's policy asks for both:
+
+```sh
+.dev/bdh create 'Try the dev hub' -d demo --acceptance 'closed below' -l repo:demo --silent
+.dev/bdh ready
+.dev/bdh update <id> --claim
+.dev/bdh close <id> --reason 'Dev hub works'
+```
