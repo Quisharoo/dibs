@@ -79,9 +79,17 @@ export async function activity(read, readyAllowed, clock = Date.now) {
     }
   }
   const [work, inbox, ready] = await Promise.all([
-    section('/issues', { status: ['in_progress', 'blocked'] }),
+    section('/issues', { status: ['in_progress', 'blocked'], brief: 'true' }),
     section('/issues', { status: 'open', type: 'gate' }),
-    readyAllowed ? section('/ready', {}) : null
+    // Match dibs ready before pagination. The pinned contract compares both pages.
+    readyAllowed
+      ? section('/ready', {
+          sort: 'priority',
+          exclude_type: 'epic',
+          exclude_label: 'parked',
+          brief: 'true'
+        })
+      : null
   ]);
   const now = clock();
   const current = [],

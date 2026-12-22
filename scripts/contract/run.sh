@@ -331,6 +331,14 @@ check_next() {
 }
 check 'ready returns actionable work first' check_next ready
 check 'list --ready returns actionable work first' check_next list --ready
+activity_matches_ready() {
+  local ready snapshot
+  ready=$(bdh_session reader ready --limit 100 --json) || return 1
+  snapshot=$(bdh_session reader activity --json) || return 1
+  jq -e --argjson expected "$(jq -c 'map(.id)' <<< "$ready")" '
+    (.ready.items | map(.id)) == $expected' <<< "$snapshot"
+}
+check 'activity uses the same actionable page as dibs ready' activity_matches_ready
 
 if ((failures)); then
   echo "$failures contract check(s) failed. Logs:" >&2

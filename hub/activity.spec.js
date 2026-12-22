@@ -30,6 +30,7 @@ test('one activity read uses the same expiry boundary for every holder and expos
     async (path, params) => {
       calls++;
       assert.equal(params.limit, 100);
+      assert.equal(params.brief, params.type === 'gate' ? undefined : 'true');
       if (path === '/ready') return { items: [{ id: 'next', status: 'open' }] };
       if (params.type === 'gate')
         return { items: [...gates, { ...gates[0], await_type: 'timer' }] };
