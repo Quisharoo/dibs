@@ -174,14 +174,14 @@ class Dispatch(unittest.TestCase):
             assignee="w", priority=2, created_at="2026-01-01", description="", acceptance_criteria="x")
         return row
 
-    def test_unlabelled_bead_goes_to_the_owner_without_spending_attempts(self):
+    def test_unlabelled_bead_is_blocked_without_spending_attempts(self):
         row = self.held()
         row["labels"] = ["dispatch"]
         calls = []
         with patch.object(d, "board", return_value=[row]), patch.object(d, "eligible", return_value=True), \
                 patch.object(d, "call", side_effect=lambda *a, **k: calls.append(a) or ""):
             d.dispatch(row, "org/app")
-        self.assertTrue(any(c[:3] == ("bdh", "gate", "create") for c in calls))
+        self.assertTrue(any("blocked" in c for c in calls))
         self.assertFalse([c for c in calls if "dispatch_attempts=1" in c])
 
     def test_gh_errors_back_off_without_burning_an_attempt_until_the_bound(self):
