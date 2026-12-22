@@ -19,7 +19,7 @@ what counts as the public interface.
 ### Added
 
 - `dibs pickup` starts an agent from cron when a task labelled for it is
-  waiting.
+  waiting. If that agent dies, its task is freed within a minute or so.
 - `handoff-wake.json` targets accept `filed_by`: the agent also hears when
   another machine closes a handoff it filed.
 - Pairing with `--no-wait` keeps the installer and prints one short command that

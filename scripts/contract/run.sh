@@ -131,6 +131,26 @@ check 'released bead is open without owner or lease' jq -e \
   '.[0] | .status == "open" and (.assignee // "") == "" and .lease_expires_at == null and .heartbeat_at == null' \
   <<< "$(bd show "$id" --json)"
 
+# An agent that dies holding a task must not leave it stuck until the lease lapses.
+dead=$(bd create 'dead agent' -d probe --acceptance 'closed by the test' -l ops,repo:contract,handoff-contract --json | jq -r .id)
+cat > "$work/dying-agent" <<EOF
+#!/usr/bin/env bash
+cat > /dev/null
+"$work/client/bdh" update "$dead" --claim
+echo run >> "$work/dying-agent.runs"
+EOF
+chmod +x "$work/dying-agent"
+pickup() { "$work/client/bdh" pickup --label handoff-contract -- "$work/dying-agent"; }
+check 'pickup starts an agent for a waiting task' pickup
+check 'the agent died holding its claim' jq -e '.[0].status == "in_progress"' <<< "$(bd show "$dead" --json)"
+sleep 6 # The heartbeat worker looks for its holder every 3 seconds.
+check 'the next pickup frees it and starts again' pickup
+check 'the agent ran twice' test "$(wc -l < "$work/dying-agent.runs")" -eq 2
+sleep 6
+check 'a second death is freed too' pickup
+check 'but waits before a third start' test "$(wc -l < "$work/dying-agent.runs")" -eq 2
+check 'close the freed task' bd close "$dead" --reason 'contract test'
+
 # Exercise the real session wrapper. Core may reuse started_at on reacquisition.
 (
   git init -q "$work/contract"

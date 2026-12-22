@@ -1297,7 +1297,8 @@ with patch.dict(os.environ, HOME=str(home), BEADS_ACTOR="server/shell/x", BEADS_
     assert run("--label", "handoff-claude") == 0 and prompts() == 3, "stops after three"
     assert "update hub-a --status blocked --append-notes" in (home / "calls").read_text()
     assert "--exclude-type=epic --exclude-label=parked" in (home / "calls").read_text(), "same rules as dibs ready"
-    assert (home / "leaked").read_text() == "", "the agent gets its own identity"
+    leaked = (home / "leaked").read_text().split()
+    assert len(set(leaked)) == 3 and all(l.startswith("BEADS_CALLER_SESSION=") for l in leaked), "each run gets its own identity"
     assert run("--label", "handoff-claude") == 1 and prompts() == 4, "reopening tries again"
     with patch.dict(os.environ, DIBS_PICKUP="handoff-claude"):
         try:
@@ -1311,6 +1312,68 @@ with patch.dict(os.environ, HOME=str(home), BEADS_ACTOR="server/shell/x", BEADS_
             raise SystemExit("accepted " + str(bad))
         except ValueError as error:
             assert "Usage: dibs pickup" in str(error)
+`
+  );
+});
+
+test('pickup frees what its dead agent held and restarts at once, only the first time (hub-h3p95)', (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'pickup-dead-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const fake = join(home, 'bd');
+  writeFileSync(
+    fake,
+    '#!/bin/sh\necho "$BEADS_CALLER $BEADS_CALLER_SESSION $@" >> "$HOME/calls"\n[ -f "$HOME/$1" ] && cat "$HOME/$1"\nexit 0\n',
+    { mode: 0o755 }
+  );
+  const agent = join(home, 'agent');
+  writeFileSync(
+    agent,
+    '#!/bin/sh\necho "$BEADS_CALLER_SESSION" >> "$HOME/started"\n',
+    {
+      mode: 0o755
+    }
+  );
+  python(
+    `
+import fcntl, json, os
+from pathlib import Path
+from unittest.mock import patch
+home = Path(${JSON.stringify(home)})
+(home / "heartbeats").mkdir()
+clock = [1_000_000]
+holder = "server/claude/abc"
+def run():
+    assert m["pickup"](${JSON.stringify(fake)}, ["--label", "handoff-claude", "--", ${JSON.stringify(agent)}], now=lambda: clock[0]) == 0
+    clock[0] += 60
+sessions = lambda: (home / "started").read_text().split()
+released = lambda: (home / "calls").read_text().count(" unclaim hub-a")
+def claimed(session, status="in_progress"):
+    (home / "ready").write_text("[]")
+    (home / "show").write_text(json.dumps([{"id": "hub-a", "status": status, "assignee": holder,
+        "metadata": {"claimed_via": {"caller": "claude", "session": session, "holder": holder}}}]))
+waiting = lambda: (home / "ready").write_text('[{"id": "hub-a"}]')
+with patch.dict(os.environ, HOME=str(home), BEADS_DIR=str(home), BEADS_ACTOR="server/shell/x", BEADS_HUB_MACHINE="server"):
+    os.environ.pop("BEADS_HUB_SESSION_TOKEN", None)
+    beat = m["heartbeat_lock"]("hub-a", holder)
+    waiting(); run()
+    first = sessions()[0]
+    claimed(first); run()
+    assert released() == 0, "no heartbeat to judge by: leave it to the lease"
+    with open(beat, "w") as alive:
+        fcntl.flock(alive, fcntl.LOCK_EX)
+        run()
+        assert released() == 0, "a live agent keeps its claim"
+    claimed("someone-else"); run()
+    assert released() == 0, "another session's claim is not ours to free"
+    clock[0] += 600; waiting(); run()
+    second = sessions()[1]
+    state = home / ".local/state/dibs/pickup/handoff-claude.json"
+    state.write_text(json.dumps({"hub-a": {"count": 1, "at": clock[0], "session": second}}))
+    claimed(second); waiting(); run()
+    assert released() == 1 and "claude " + second + " unclaim hub-a" in (home / "calls").read_text()
+    assert len(sessions()) == 3, "first restart is immediate"
+    claimed(sessions()[2]); waiting(); run()
+    assert released() == 2 and len(sessions()) == 3, "the second waits, so a crash loop cannot spend"
 `
   );
 });
