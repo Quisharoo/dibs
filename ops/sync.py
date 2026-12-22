@@ -369,7 +369,7 @@ def github(workflow, existing, apply=False):
         details = (f"main at {run['headSha']}, run attempt {run['attempt']}, updated {run['updatedAt']}.\n"
                    f"{job_info}")
         yield observation(ref, f"CI {workflow} — {jobs[0]['name']}", state, run["url"], details,
-                          "the cause is assessed and the matching job passes on main.", run_updated=run["updatedAt"])
+                          "the cause is fixed, or shown to need no change, and the matching job passes on main.", run_updated=run["updatedAt"])
 
 
 def required_checks(repo, gh="gh", *, require_strict=False):
@@ -1133,7 +1133,7 @@ def reconcile(item, existing, apply):
     # A recovered source supplies evidence, not the verdict for a separate verification.
     meta = (bead or {}).get("metadata") or {}
     if bead and bead["status"] != "closed" and state in CLEARED and any(
-            meta.get(k) for k in ("dispatch_owner", "dispatch_run", "pr", "verify_pr", "recovery")):
+            meta.get(k) for k in ("dispatch_owner", "pr", "verify_pr", "recovery")):
         return
     marker = hashlib.sha256(json.dumps([state, fingerprint], sort_keys=True).encode()).hexdigest()[:16]
     matches = re.findall(r"\[ops-sync ([a-f0-9]{16}) (\w+)\]",
@@ -1201,6 +1201,7 @@ def reconcile(item, existing, apply):
                 return
             # Keep a closed task closed. A confirmed recurrence gets a linked reference.
             ref = f"{ref}:recurrence:{bead['id']}:{marker}"
+            done = f"{done.rstrip('.')}. {bead['id']} closed and it came back: the change stops it recurring."
             bead = None
     note = f"[ops-sync {marker} {state}]\n{details}"
     action = f"update {bead['id']}" if bead else "create"
@@ -1310,7 +1311,7 @@ def park_label(row, apply):
 
 
 def resume_wait(row, repos, apply):
-    """Close merged PR waits or wake dispatch for repair and completed runs."""
+    """Close merged PR waits or wake dispatch for repair."""
     if not managed(row) or row.get("assignee") not in (None, "") or row.get("issue_type") == "gate":
         return
     ident = row.get("id")
@@ -1319,7 +1320,7 @@ def resume_wait(row, repos, apply):
     meta = row.get("metadata") or {}
     if not isinstance(meta, dict) or meta.get("recovery") is not None or meta.get("awaiting_source"):
         return
-    keys = [k for k in ("dispatch_run", "verify_pr", "pr") if meta.get(k) is not None]
+    keys = [k for k in ("verify_pr", "pr") if meta.get(k) is not None]
     if len(keys) != 1:
         return
     key, number = keys[0], str(meta[keys[0]])
@@ -1345,47 +1346,39 @@ def resume_wait(row, repos, apply):
     if apply and not re.fullmatch("-?[0-9]+", str(row.get("revision"))):
         return
     progress = []
-    if key == "dispatch_run":
-        run = command("gh", "run", "view", number, "-R", repo, "--json", "status,conclusion")
-        if run["status"] != "completed" or not run["conclusion"]:
-            return
-        if run["conclusion"] == "success" and str(meta.get("last_success")) != number:
-            progress = ["--set-metadata", "dispatch_attempts=0", "--set-metadata", "last_success="+number]
-        evidence = f"https://github.com/{repo}/actions/runs/{number} completed: {run['conclusion']}"
-    else:
-        fields = "state" if len(numbers) > 1 else "state,isDraft,updatedAt,mergeable,reviewDecision,statusCheckRollup"
-        for linked in numbers:
-            pr = command("gh", "pr", "view", "-R", repo, "--json", fields, "--", linked)
-            state = pr["state"]
-            if len(numbers) > 1 and state != "MERGED":
-                return  # A single repair cannot replace the other linked PRs.
-        if state == "MERGED":
-            # Retire legacy verify_pr waits on merge, independent of later rule changes.
-            if key == "pr" and len(numbers) == 1 and meta.get("dispatch_owner") == "supervisor":
-                if not required_checks_pass(pr, required_checks(repo)):
-                    return
-            if "github-actions" in (row.get("labels") or []) and (row.get("external_ref") or "").startswith("github:"):
-                # Only the matching job on main can clear a CI incident.
-                if apply:
-                    command("bdh", "update", ident, "--if-revision", str(row["revision"]),
-                            "--unset-metadata", key, "--unset-metadata", "dispatch_owner",
-                            "--set-metadata", "awaiting_source=true", *PARK, parse=False)
+    fields = "state" if len(numbers) > 1 else "state,isDraft,updatedAt,mergeable,reviewDecision,statusCheckRollup"
+    for linked in numbers:
+        pr = command("gh", "pr", "view", "-R", repo, "--json", fields, "--", linked)
+        state = pr["state"]
+        if len(numbers) > 1 and state != "MERGED":
+            return  # A single repair cannot replace the other linked PRs.
+    if state == "MERGED":
+        # Retire legacy verify_pr waits on merge, independent of later rule changes.
+        if key == "pr" and len(numbers) == 1 and meta.get("dispatch_owner") == "supervisor":
+            if not required_checks_pass(pr, required_checks(repo)):
                 return
-            reason = f"Linked PRs merged: {number} ({repo})"
-            print(f"close {ident}: {reason}")
+        if "github-actions" in (row.get("labels") or []) and (row.get("external_ref") or "").startswith("github:"):
+            # Only the matching job on main can clear a CI incident.
             if apply:
-                command("bdh", "close", "--if-revision", str(row["revision"]),
-                        "--reason", reason, "--", ident, parse=False)
+                command("bdh", "update", ident, "--if-revision", str(row["revision"]),
+                        "--unset-metadata", key, "--unset-metadata", "dispatch_owner",
+                        "--set-metadata", "awaiting_source=true", *PARK, parse=False)
             return
-        if state == "OPEN" and meta.get("dispatch_owner") == "supervisor":
-            reasons = stuck_reasons(pr, required_checks(repo), datetime.now(timezone.utc))
-            if not reasons:
-                return
-            state = "blocked: " + safe("; ".join(reasons))
-            progress = ["--set-metadata", "repair_pr="+number]
-        elif state != "CLOSED":
+        reason = f"Linked PRs merged: {number} ({repo})"
+        print(f"close {ident}: {reason}")
+        if apply:
+            command("bdh", "close", "--if-revision", str(row["revision"]),
+                    "--reason", reason, "--", ident, parse=False)
+        return
+    if state == "OPEN" and meta.get("dispatch_owner") == "supervisor":
+        reasons = stuck_reasons(pr, required_checks(repo), datetime.now(timezone.utc))
+        if not reasons:
             return
-        evidence = f"https://github.com/{repo}/pull/{number} {state}. Verify acceptance or repair."
+        state = "blocked: " + safe("; ".join(reasons))
+        progress = ["--set-metadata", "repair_pr="+number]
+    elif state != "CLOSED":
+        return
+    evidence = f"https://github.com/{repo}/pull/{number} {state}. Verify acceptance or repair."
     print(row["id"], evidence)
     if apply:
         command("bdh", "update", row["id"], "--if-revision", str(row["revision"]),

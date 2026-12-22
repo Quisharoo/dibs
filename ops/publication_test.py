@@ -71,7 +71,7 @@ class Publication(unittest.TestCase):
         self.git("switch", "-q", "--detach", self.sha)
         (self.root / "example.txt").write_text("new content\n")
         self.row = dict(id="hub-43", title="Fix the helper.")
-        self.report = dict(files=["example.txt"], summary="Verified the helper")
+        self.report = "Verified the helper"
 
     def git(self, *args):
         return dispatch.call("git", *args, cwd=self.root)
@@ -96,11 +96,28 @@ class Publication(unittest.TestCase):
         (self.root / dispatch.SCRATCH / "tmp").mkdir(parents=True)
         (self.root / dispatch.SCRATCH / "repro.sh").write_text("exit 0\n")
         self.assertEqual(dispatch.publish(self.row, "org/app", self.root, self.sha, self.report), "42")
-        (self.root / "stray.txt").write_text("not reported\n")
-        self.git("switch", "-q", "--detach", self.sha)
-        (self.root / "example.txt").write_text("again\n")
-        with self.assertRaisesRegex(ValueError, "Unreported changes"):
-            dispatch.publish(self.row, "org/app", self.root, self.sha, self.report)
+        self.assertEqual(self.git("show", "--name-only", "--format=", "HEAD"), "example.txt")
+
+    def test_secrets_and_paths_outside_the_checkout_are_never_published(self):
+        for unsafe in (".env", "config/.env.local", "outside"):
+            path = self.root / unsafe
+            path.parent.mkdir(exist_ok=True)
+            path.symlink_to("/etc/hosts") if unsafe == "outside" else path.write_text("TOKEN=x\n")
+            with self.subTest(unsafe), self.assertRaisesRegex(ValueError, "Invalid publication paths"):
+                dispatch.publish(self.row, "org/app", self.root, self.sha, self.report)
+            self.git("reset", "-q")
+            path.unlink()
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.sha)
+        self.assertEqual(dispatch.call("git", "for-each-ref", cwd=self.origin), "")
+
+    def test_added_edited_and_deleted_files_are_all_published(self):
+        dispatch.publish(self.row, "org/app", self.root, self.sha, self.report)
+        sha = self.git("rev-parse", "HEAD")
+        (self.root / "example.txt").unlink()
+        (self.root / "name with space.txt").write_text("new\n")
+        dispatch.publish(self.row, "org/app", self.root, sha, self.report)
+        self.assertEqual(self.git("show", "--name-status", "--no-renames", "--format=", "HEAD").splitlines(),
+                         ["D\texample.txt", "A\tname with space.txt"])
 
     def test_internal_source_opens_ready_pr(self):
         row = dict(self.row, labels=["ci", "github-actions", "dispatch"])
@@ -120,7 +137,7 @@ class Publication(unittest.TestCase):
         self.assertEqual(
             self.hub.matching("gh", "pr", "create")[-1][1:],
             ("pr", "create", "-R", "org/app", "--head", branch, "--title", subject,
-             "--body", self.report["summary"]),
+             "--body", self.report),
         )
 
     def test_rejected_commit_preserves_staged_work_without_publishing(self):
@@ -184,18 +201,15 @@ class ConflictingRepair(unittest.TestCase):
     def test_supervisor_merges_base_and_publication_commits_the_resolved_merge(self):
         self.assertEqual(self.merge(), {"base": self.main, "conflicted": ["shared.txt"], "staged": ["other.txt"]})
         (self.root / "shared.txt").write_text("pr and main\n")
-        report = dict(files=["shared.txt"], summary="Resolved the conflict")
-        self.assertEqual(dispatch.publish(self.row, "org/app", self.root, self.sha, report), "42")
+        self.assertEqual(dispatch.publish(self.row, "org/app", self.root, self.sha, "Resolved the conflict"), "42")
         self.assertEqual(self.git("rev-parse", "HEAD^1", "HEAD^2").splitlines(), [self.sha, self.main])
         self.assertEqual(self.git("show", "HEAD:other.txt"), "from main")
         self.assertEqual(self.git("show", "HEAD:shared.txt"), "pr and main")
 
     def test_unresolved_conflicts_are_never_published(self):
         self.merge()
-        with self.assertRaisesRegex(ValueError, "Unresolved merge conflicts"):
-            dispatch.publish(self.row, "org/app", self.root, self.sha, dict(files=["other.txt"], summary="x"))
         with self.assertRaises(subprocess.CalledProcessError) as markers:
-            dispatch.publish(self.row, "org/app", self.root, self.sha, dict(files=["shared.txt"], summary="x"))
+            dispatch.publish(self.row, "org/app", self.root, self.sha, "x")
         self.assertEqual(markers.exception.cmd[:3], ("git", "diff", "--cached"))
         self.assertEqual(dispatch.call("git", "for-each-ref", "--format=%(refname)", cwd=self.origin), "refs/heads/main")
         self.assertEqual(self.git("rev-parse", "HEAD"), self.sha)
@@ -207,7 +221,7 @@ class ConflictingRepair(unittest.TestCase):
         self.git("commit", "-q", "-m", "chore: pr adds a file")
         self.sha = self.git("rev-parse", "HEAD")
         self.assertEqual(self.merge()["conflicted"], [])
-        dispatch.publish(self.row, "org/app", self.root, self.sha, dict(files=[], summary="Merged main"))
+        dispatch.publish(self.row, "org/app", self.root, self.sha, "Merged main")
         self.assertEqual(self.git("rev-parse", "HEAD^2"), self.main)
 
     def test_nothing_to_merge_and_unpublished_merges_leave_a_clean_checkout(self):

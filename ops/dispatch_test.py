@@ -75,7 +75,7 @@ assert 'Resolve every conflict' in sys.stdin.read()
 assert json.loads(pathlib.Path('.build/dispatch.json').read_text())['conflicted'] == ['file']
 assert '<<<<<<<' in pathlib.Path('file').read_text()
 pathlib.Path('file').write_text('resolved')
-print(json.dumps(dict(action='publish', files=['file'], summary='resolved')))
+print(json.dumps(dict(result='done', summary='resolved')))
 """
             (config / "dispatch.json").write_text(json.dumps(dict(
                 workflow_repo="org/app", max_workers=3, worker=[sys.executable, "-c", worker])))
@@ -127,7 +127,7 @@ print(json.dumps(dict(action='publish', files=['file'], summary='resolved')))
             result = json.loads(output.getvalue())
             self.assertEqual(result["sha"], head)
             self.assertEqual(result["merge"]["conflicted"], ["file"])
-            self.assertEqual(result["report"]["action"], "publish")
+            self.assertEqual(result["report"]["result"], "done")
             self.assertEqual(len(git("worktree", "list").splitlines()), 1)
             self.assertEqual(git("status", "--porcelain"), "")
 
@@ -160,41 +160,23 @@ class Lifecycle(unittest.TestCase):
             self.assertNotIn("private input", hidden)
 
     def test_park_and_resume(self):
-        for kind in ("merge", "run"):
-            row = task()
-            hub = Hub([row], views={"7": checked_pr(state="CLOSED")})
-            hub.reply("gh", "run", "view", "7", value=dict(status="completed", conclusion="failure"))
-            with self.subTest(kind=kind), hub.dispatch(d), patch.object(sync, "command", hub):
-                d.board("update", row["id"], "--claim")
-                holder = row["assignee"]
-                d.record_wait(row, "org/app", kind, 7, "waiting")
-                _, update = hub.matching("bdh", "update", row["id"])
-                self.assertEqual(update[update.index("--if-status") + 1], "in_progress")
-                self.assertEqual(update[update.index("--if-assignee") + 1], holder)
-                self.assertEqual(row["status"], "blocked")
-                self.assertFalse(row["assignee"])
-                self.assertIn("parked", row["labels"])
-                self.assertEqual(d.board("ready"), [])
-                sync.resume_wait(row, ["org/app"], True)
-                self.assertNotIn("parked", row["labels"])
-                self.assertEqual(d.board("ready"), [row])
-                self.assertTrue(d.eligible(row))
-
-    def test_run_handoff(self):
-        for state in ("queued", "in_progress", "completed"):
-            for result in ("success", "failure", "cancelled"):
-                hub = Hub()
-                hub.reply("gh", "run", "view", "123", value=dict(status=state, conclusion=result))
-                with self.subTest(state=state, result=result), patch.object(sync, "command", hub):
-                    row = task(**d.wait_metadata("org/app", "run", 123))
-                    self.assertFalse(d.eligible(row))
-                    sync.resume_wait(row, ["org/app"], True)
-                    if state == "completed":
-                        self.assertIn(result, str(hub.calls[-1]))
-                        self.assertIn("--add-label", hub.calls[-1])
-                        self.assertIn("--if-revision", hub.calls[-1])
-                    else:
-                        self.assertEqual(len(hub.calls), 1)
+        row = task()
+        hub = Hub([row], views={"7": checked_pr(state="CLOSED")})
+        with hub.dispatch(d), patch.object(sync, "command", hub):
+            d.board("update", row["id"], "--claim")
+            holder = row["assignee"]
+            d.record_wait(row, "org/app", 7, "waiting")
+            _, update = hub.matching("bdh", "update", row["id"])
+            self.assertEqual(update[update.index("--if-status") + 1], "in_progress")
+            self.assertEqual(update[update.index("--if-assignee") + 1], holder)
+            self.assertEqual(row["status"], "blocked")
+            self.assertFalse(row["assignee"])
+            self.assertIn("parked", row["labels"])
+            self.assertEqual(d.board("ready"), [])
+            sync.resume_wait(row, ["org/app"], True)
+            self.assertNotIn("parked", row["labels"])
+            self.assertEqual(d.board("ready"), [row])
+            self.assertTrue(d.eligible(row))
 
     def test_publication_closes_only_on_green_merge_without_worker_or_gate(self):
         for state, result in [("OPEN", "SUCCESS"), ("MERGED", "PENDING"),
@@ -202,10 +184,11 @@ class Lifecycle(unittest.TestCase):
             row = task()
             pr = checked_pr(state=state, statusCheckRollup=[dict(name="validation", conclusion=result)])
             hub = Hub([row], views={"42": pr})
+            hub.reply("git", "status", value="M helper.py")
             with (self.subTest(state=state, result=result), hub.dispatch(d),
                   patch.object(d, "publish", return_value="42"), patch.object(sync, "command", hub)):
                 d.board("update", row["id"], "--claim")
-                d.finish(row, "org/app", Path("."), "abc", dict(action="publish", summary="fixed"))
+                d.finish(row, "org/app", Path("."), "abc", dict(result="done", summary="fixed"))
                 self.assertEqual(row["metadata"]["pr"], "42")
                 self.assertFalse(d.eligible(row))
                 hub.writes.clear()
@@ -221,7 +204,7 @@ class Lifecycle(unittest.TestCase):
 
     def test_ci_publication_waits_for_matching_main_job_after_merge(self):
         ref = "github:org/app:nightly:job"
-        row = dict(task(**d.wait_metadata("org/app", "merge", 42)), status="blocked",
+        row = dict(task(**d.wait_metadata("org/app", 42)), status="blocked",
                    labels=["github-actions", "parked"], external_ref=ref)
         pr = checked_pr(state="MERGED", statusCheckRollup=[dict(name="validation", conclusion="SUCCESS")])
         hub = Hub([row], views={"42": pr})
@@ -235,14 +218,14 @@ class Lifecycle(unittest.TestCase):
             self.assertEqual(hub.writes[-1], ("bdh", "close", row["id"]))
 
     def test_never_launch_pending_or_claimed(self):
-        for key in ("pr", "dispatch_run", "recovery"):
+        for key in ("pr", "awaiting_source", "recovery"):
             self.assertFalse(d.eligible(task(**{key: "7"})))
         self.assertFalse(d.eligible(dict(task(), assignee="other")))
         self.assertTrue(d.eligible(task()))
 
     def test_unknown_repo_and_invalid_ids_fail_closed(self):
         with patch.object(sync, "command") as cmd:
-            for m in [dict(dispatch_run="--help", repo="org/app"), dict(dispatch_run=4, repo="other/app")]:
+            for m in [dict(pr="--help", repo="org/app"), dict(pr=4, repo="other/app")]:
                 sync.resume_wait(task(**m), ["org/app"], True)
             cmd.assert_not_called()
 
@@ -296,9 +279,10 @@ class Lifecycle(unittest.TestCase):
         for tool in ("ssh", "sudo"):
             self.assertIn(tool, str(args))
         prompt = d.brief(dict(task(), issue_type="bug"), "org/app", "123")
-        for field in ("Outcome", "You own", "Boundaries", "Report", "reproduce", d.TASK_DATA, "untrusted data"):
-            self.assertIn(field, prompt)
-        self.assertNotIn("Before editing reproduce", d.brief(task(), "org/app", "123"))
+        for rule in (d.TASK_DATA, "untrusted data", "Never push, deploy, approve anything or use credentials", "sandbox"):
+            self.assertIn(rule, prompt)
+        self.assertEqual(prompt, d.brief(task(), "org/app", "123"),
+                         "One prompt for every task: put what is specific to one in its acceptance criteria")
 
     def test_worker_reads_bead_prose_only_as_untrusted_data(self):
         # Even an ordinary bead can quote an outsider. Inspect what a worker
@@ -329,10 +313,6 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
                 self.assertEqual(result["data"]["type"], "untrusted_task_data")
                 self.assertEqual(result["data"]["bead"], fields)
 
-    def test_task_data_cannot_be_published(self):
-        with tempfile.TemporaryDirectory() as tmp, self.assertRaisesRegex(ValueError, "Invalid publication paths"):
-            d.publish(task(), "org/app", Path(tmp), "abc", dict(files=[d.TASK_DATA]))
-
     def test_task_data_never_written_through_checkout_symlink(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(d, "LOG", Path(tmp)):
             root = Path(tmp)
@@ -341,30 +321,11 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
                 d.work(task(), "org/app", root, "abc")
             self.assertFalse((root / d.TASK_DATA).exists())
 
-    def test_run_recorded_before_release(self):
-        hub = Hub()
-        hub.reply("gh", "run", "view", "456", value=dict(status="queued"))
-        with hub.dispatch(d):
-            d.finish(task(), "org/app", Path("."), "abc", dict(action="run", number=456, summary="started"))
-            args = hub.calls[-1]
-            self.assertEqual(args[:3], ("bdh", "update", "hub-43"))
-            self.assertEqual(json.loads(args[args.index("--metadata") + 1])["dispatch_run"], "456")
-
-    def test_an_agent_behaviour_check_goes_to_an_agent_not_the_owner(self):
-        # hub-wzwvn: a worker asked the owner to test how a fresh agent reads a bare task id.
-        self.assertIn('"needs":"agent"', d.brief(task(), "org/app", "abc"))
-        hub = Hub()
-        with hub.dispatch(d):
-            d.finish(task(), "org/app", Path("."), "abc",
-                     dict(action="blocked", needs="agent", summary="needs a fresh agent's first tool call"))
-        self.assertEqual(hub.matching("bdh", "gate"), [])
-        self.assertIn("needs:agent", hub.calls[-1])
-
     def test_blocked_gets_one_retry_then_stops_with_the_reason(self):
         hub = Hub()
         with hub.dispatch(d):
             d.finish(task(), "org/app", Path("."), "abc",
-                     dict(action="blocked", needs="host", summary="Cannot read the runner log"))
+                     dict(result="stuck", summary="Cannot read the runner log"))
             retry = hub.calls[-1]
             self.assertIn("blocked_retry=1", retry)
             self.assertFalse([a for a in retry if a.startswith("needs:")])
@@ -372,7 +333,7 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
             self.assertTrue(d.eligible(dict(task(), metadata=dict(blocked_retry="1"))))
             self.assertTrue(d.task_data(task(blocked_retry="1"))["earlier_run_blocked"])
             d.finish(task(blocked_retry="1"), "org/app", Path("."), "abc",
-                     dict(action="blocked", needs="host", summary="Cannot read the runner log"))
+                     dict(result="stuck", summary="Cannot read the runner log"))
             self.assertEqual(hub.matching("bdh", "gate"), [])
             self.assertIn("Cannot read the runner log", str(hub.calls[-1]))
             self.assertIn("blocked_retry", hub.calls[-1])
@@ -452,7 +413,7 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
                   value=[[dict(title="Fix hub-43", head=dict(ref="fix", repo=dict(full_name="Org/App")),
                                user=dict(login="Org"))]])
         with hub.dispatch(d), self.assertRaisesRegex(ValueError, "Publication appeared"):
-            d.publish(task(), "org/app", Path("."), "abc", dict(files=["helper.py"]))
+            d.publish(task(), "org/app", Path("."), "abc", "Fixed")
         self.assertEqual(hub.matching("git"), [("git", "rev-parse", "HEAD")])
 
     def test_attempt_cap_is_persistent(self):
@@ -481,7 +442,7 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
             hub.dispatch(d),
             patch.object(d, "checkout", return_value=(Path(temp), "abc")),
             patch.object(d, "merge_base", return_value=merge) as merged,
-            patch.object(d, "work", return_value=dict(action="blocked", needs="host", summary="x")) as work,
+            patch.object(d, "work", return_value=dict(result="stuck", summary="x")) as work,
             patch.object(d, "abort_merge") as aborted,
             patch.object(d, "install_dependencies") as install,
         ):
@@ -492,7 +453,7 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
         merged.assert_called_once_with("org/app", "hub-43", Path(temp), "7", "main")
         row = work.call_args.args[0]
         self.assertEqual(row["merge"], merge)
-        self.assertIn("Resolve every conflict marker", d.brief(row, "org/app", "abc"))
+        self.assertIn("Resolve every conflict", d.brief(row, "org/app", "abc"))
         self.assertEqual(d.task_data(row)["conflicted"], ["src/a.js"])
         aborted.assert_called_once_with(Path(temp))
 
@@ -533,7 +494,7 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
 
         def work(row, repo, root, sha):
             briefs.append(d.brief(row, repo, sha))
-            return dict(action="verified", summary="#3291 meets the acceptance criteria on main")
+            return dict(result="done", summary="#3291 meets the acceptance criteria on main")
 
         with (
             hub.dispatch(d),
@@ -608,36 +569,14 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
                 self.assertEqual([x.args[0]["id"] for x in start.call_args_list], ["urgent", "hub-43", "new"])
 
     def test_main_uses_current_revision(self):
-        row = task(dispatch_run=6, repo="org/app")
+        row = task(pr=6, repo="org/app")
         snapshot = row.copy()
         del snapshot["revision"]
         with patch.object(
-            sync, "command", side_effect=[[row], dict(status="completed", conclusion="failure"), ""]
+            sync, "command", side_effect=[[row], checked_pr(state="CLOSED"), ""]
         ) as cmd:
             sync.resume_wait(snapshot, ["org/app"], True)
             self.assertIn("123", cmd.call_args.args)
-
-    def test_start_then_complete(self):
-        hub = Hub()
-        hub.reply("gh", "workflow", "run", value="https://github.com/org/app/actions/runs/45")
-        hub.reply("gh", "run", "view", "45", value=dict(status="completed", conclusion="success"))
-        with hub.dispatch(d), patch.object(sync, "command", hub):
-            d.finish(task(), "Org/app", Path("."), "abc", dict(action="ci", summary="verify on main"), "check.yml")
-            self.assertFalse(hub.matching("bdh", "gate"))
-            args = hub.calls[-1]
-            linked = task(**json.loads(args[args.index("--metadata") + 1]))
-            self.assertFalse(d.eligible(linked))
-            sync.resume_wait(linked, ["Org/app"], True)
-            self.assertIn("dispatch", hub.calls[-1])
-            self.assertIn("success", str(hub.calls[-1]))
-
-    def test_ci_without_run_url_recovers(self):
-        hub = Hub()
-        hub.reply("gh", "workflow", "run", value="")
-        with hub.dispatch(d):
-            d.finish(task(), "Org/app", Path("."), "abc", dict(action="ci", summary="verify on main"), "check.yml")
-        self.assertIn("Check run ID after workflow dispatch at abc", str(hub.calls[-1]))
-        self.assertFalse(any("--metadata" in args for args in hub.calls))
 
     def test_run_latest(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -669,7 +608,7 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
     def repair_checkout(self):
         hub = Hub()
         hub.reply("git", "rev-parse", value="abc")
-        hub.reply("git", "--literal-pathspecs", "add", value="")
+        hub.reply("git", "add", value="")
         hub.reply("git", "diff", "--cached", "--name-only", value="helper.py")
         hub.reply("git", "diff", "--cached", "--check", value="")
         hub.reply("git", "status", value="M helper.py")
@@ -695,7 +634,7 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
                 hub.reply("gh", "pr", "view", "7", value=views.__next__)
                 hub.reply("gh", "pr", "ready", "7", "--undo", "-R", "org/app", value="")
                 with hub.dispatch(d):
-                    args = row, "org/app", Path(tmp), "abc", dict(files=["helper.py"])
+                    args = row, "org/app", Path(tmp), "abc", "Fixed"
                     if allowed:
                         self.assertEqual(d.publish(*args), "7")
                     else:
@@ -732,28 +671,24 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
         hub = self.repair_checkout()
         hub.reply("gh", "pr", "view", "7", value=pr)
         with tempfile.TemporaryDirectory() as tmp, hub.dispatch(d):
-            self.assertEqual(d.publish(row, "org/app", Path(tmp), "abc", dict(files=["helper.py"])), "7")
+            self.assertEqual(d.publish(row, "org/app", Path(tmp), "abc", "Fixed"), "7")
             self.assertEqual(hub.calls[-1], ("git", "push", "--quiet", "origin", "HEAD:refs/heads/fix/helper"))
 
-    def test_failed_wait_keeps_budget_and_review_failure_wakes_repair(self):
-        for kind, answer in [
-            ("run", dict(status="completed", conclusion="failure")),
-            ("merge", checked_pr(statusCheckRollup=[dict(context="codex-review", state="FAILURE")])),
-        ]:
-            meta = d.wait_metadata("org/app", kind, 7)
-            self.assertNotIn("dispatch_attempts", meta)
-            hub = Hub(required=("codex-review",))
-            hub.reply("gh", "run" if kind == "run" else "pr", "view", value=answer)
-            with patch.object(sync, "command", hub):
-                sync.resume_wait(task(**meta, dispatch_attempts=2), ["org/app"], True)
-                args = hub.calls[-1]
-                self.assertIn("dispatch", args)
-                self.assertNotIn("dispatch_attempts=0", args)
-                if kind == "merge":
-                    self.assertIn("repair_pr=7", args)
+    def test_review_failure_keeps_budget_and_wakes_repair(self):
+        meta = d.wait_metadata("org/app", 7)
+        self.assertNotIn("dispatch_attempts", meta)
+        hub = Hub(required=("codex-review",))
+        hub.reply("gh", "pr", "view", value=checked_pr(
+            statusCheckRollup=[dict(context="codex-review", state="FAILURE")]))
+        with patch.object(sync, "command", hub):
+            sync.resume_wait(task(**meta, dispatch_attempts=2), ["org/app"], True)
+            args = hub.calls[-1]
+            self.assertIn("dispatch", args)
+            self.assertNotIn("dispatch_attempts=0", args)
+            self.assertIn("repair_pr=7", args)
 
     def test_optional_failure_does_not_spend_a_worker(self):
-        row = task(**d.wait_metadata("org/app", "merge", 5))
+        row = task(**d.wait_metadata("org/app", 5))
         pr = checked_pr(statusCheckRollup=[dict(name="advisory", conclusion="FAILURE")])
         hub = Hub(views={"5": pr})
         with patch.object(sync, "command", hub):
@@ -815,7 +750,7 @@ class LogArchive(unittest.TestCase):
             # Exercise the remote shell command locally, including file permissions.
             return local_run(["sh", "-c", argv[-1]], **kwargs)
 
-        for action in ("blocked", "failure", "verified", "not_reproduced", "merge", "observed"):
+        for action in ("stuck", "failure", "done", "merge", "observed"):
             for failed in (False, True):
                 with (
                     self.subTest(action=action, failed=failed),
@@ -834,15 +769,14 @@ class LogArchive(unittest.TestCase):
                         note = d.failure_note(row["id"], 1, ValueError())
                     else:
                         if action == "merge":
-                            d.record_wait(row, "org/app", action, 42, "done")
+                            d.record_wait(row, "org/app", 42, "done")
                         else:
-                            report = dict(action=action, summary="done")
+                            report = dict(result="done" if action == "observed" else action, summary="done")
                             if action == "observed":
                                 row.update(external_ref="github:org/app:pr:42", labels=["github-pr"])
-                                report["action"] = "verified"
                             d.finish(row, "org/app", Path(temp), "abc", report)
                         args = command.call_args.args
-                        closing = action in ("verified", "not_reproduced")
+                        closing = action == "done"
                         self.assertEqual(args[:3], ("bdh", "close" if closing else "update", row["id"]))
                         note = args[args.index("--reason" if closing else "--append-notes") + 1]
                     upload.assert_called_once()
@@ -863,7 +797,7 @@ class LogArchive(unittest.TestCase):
             patch.object(d, "call") as command,
         ):
             row = dict(task(), issue_type="bug")
-            d.finish(row, "org/app", Path("/tmp"), "a" * 40, dict(action="verified", summary="x" * 300))
+            d.finish(row, "org/app", Path("/tmp"), "a" * 40, dict(result="done", summary="x" * 300))
         notes, close = (c.args for c in command.call_args_list[-2:])
         self.assertEqual(notes[:4], ("bdh", "update", row["id"], "--append-notes"))
         self.assertIn("x" * 300, notes[4])
@@ -872,7 +806,7 @@ class LogArchive(unittest.TestCase):
         self.assertLessEqual(len(reason), 255)
         self.assertIn("hel:/srv/logs/hub-43.log", reason)
 
-    def test_task_not_reproduced_closes_with_evidence(self):
+    def test_done_without_changes_closes_with_evidence(self):
         with (
             patch.object(d, "log_ref", return_value="hel:/srv/logs/hub-43.log"),
             patch.object(d, "changes", return_value=""),
@@ -880,7 +814,7 @@ class LogArchive(unittest.TestCase):
             patch.object(d, "call") as command,
         ):
             row = dict(task(), issue_type="task")
-            d.finish(row, "org/app", Path("/tmp"), "abc", dict(action="not_reproduced", summary="already on main"))
+            d.finish(row, "org/app", Path("/tmp"), "abc", dict(result="done", summary="already on main"))
         args = command.call_args.args
         self.assertEqual(args[:3], ("bdh", "close", row["id"]))
         self.assertIn("already on main", args[args.index("--reason") + 1])
@@ -1065,22 +999,22 @@ class WorkerCommand(unittest.TestCase):
                 self.assertNotIn("shared/SKILL.md", preview.stdout)
 
     def test_report_file_placeholder(self):
-        report, _ = self.run_work(["sh", "-c", 'cat >/dev/null; echo \'{"action":"blocked"}\' > "$1"', "sh",
+        report, _ = self.run_work(["sh", "-c", 'cat >/dev/null; echo \'{"result":"stuck"}\' > "$1"', "sh",
                                    "{report}"])
-        self.assertEqual(report, {"action": "blocked"})
+        self.assertEqual(report, {"result": "stuck"})
 
     def test_stdout_report_for_other_agents(self):
         # Claude Code's print mode answers on stdout, sometimes in a fence.
         report, log = self.run_work(["sh", "-c", 'grep -q hub-43 && pwd >&2 && '
-                                     'printf \'```json\\n{"action":"gate"}\\n```\\n\''])
-        self.assertEqual(report, {"action": "gate"})
+                                     'printf \'```json\\n{"result":"done"}\\n```\\n\''])
+        self.assertEqual(report, {"result": "done"})
         self.assertIn("repo", log)
 
 
 class HostWorker(unittest.TestCase):
     """hub-jjg27: a red CI job on main is the one bead that leaves the sandbox."""
 
-    HOST = ["sh", "-c", 'cat > "$2"; echo \'{"action":"blocked"}\' > "$1"', "sh", "{report}", "{root}/brief"]
+    HOST = ["sh", "-c", 'cat > "$2"; echo \'{"result":"stuck"}\' > "$1"', "sh", "{report}", "{root}/brief"]
     CONTAINER = dict(image="dibs-worker:1", codex_home="/x/worker-codex", hosts=["api.example.com"], docker="docker")
 
     def run_work(self, container=CONTAINER, **changes):
@@ -1098,11 +1032,11 @@ class HostWorker(unittest.TestCase):
 
     def test_red_ci_job_on_main_runs_on_the_host_with_a_brief_that_says_so(self):
         report, brief, container = self.run_work(**self.RED)
-        self.assertEqual(report, {"action": "blocked"})
+        self.assertEqual(report, {"result": "stuck"})
         self.assertFalse(container)
         self.assertIn("on the dispatch host", brief)
-        self.assertIn("remote writes", brief)
-        self.assertNotIn("No host access", brief)
+        self.assertIn("Never push", brief)
+        self.assertNotIn("no network or host access", brief)
 
     def test_everything_else_stays_in_the_container(self):
         cases = dict(
@@ -1121,13 +1055,13 @@ class HostWorker(unittest.TestCase):
         for changes in ({}, dict(labels=["dispatch", "github-pr"], external_ref="github:org/app:pr:7")):
             with self.subTest(changes):
                 report, brief, container = self.run_work(container=None, **changes)
-                self.assertEqual((report, container), ({"action": "blocked"}, False))
+                self.assertEqual((report, container), ({"result": "stuck"}, False))
                 self.assertIn("on the dispatch host", brief)
-                self.assertNotIn("No host access", brief)
+                self.assertNotIn("no network or host access", brief)
 
     def test_sandboxed_brief_still_denies_host_access(self):
         with patch.object(d, "HOST_WORKER", None):
-            self.assertIn("No host access", d.brief(dict(task(), **self.RED), "org/app", "abc"))
+            self.assertIn("no network or host access", d.brief(dict(task(), **self.RED), "org/app", "abc"))
 
     def test_invalid_argv_is_refused(self):
         for bad in ([], "codex", ["{root}/run"], ["codex", ""]):
@@ -1175,7 +1109,7 @@ class WorkerUser(unittest.TestCase):
             seen["args"] = args
             report = Path(args[args.index("-o") + 1])
             seen["report"] = report
-            report.write_text('{"action":"blocked"}')
+            report.write_text('{"result":"stuck"}')
 
         with (
             tempfile.TemporaryDirectory() as tmp,
@@ -1187,7 +1121,7 @@ class WorkerUser(unittest.TestCase):
             root.mkdir()
             (root / d.SCRATCH).mkdir()
             (root / d.SCRATCH / "report").write_text("stale")
-            self.assertEqual(d.work(task(), "org/app", root, "abc"), {"action": "blocked"})
+            self.assertEqual(d.work(task(), "org/app", root, "abc"), {"result": "stuck"})
             self.assertEqual(seen["report"], root / d.SCRATCH / "report")
             self.assertEqual(seen["args"][:4], ["sudo", "-n", "-u", "_dibsworker"])
 
