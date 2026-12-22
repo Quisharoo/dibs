@@ -1296,6 +1296,7 @@ with patch.dict(os.environ, HOME=str(home), BEADS_ACTOR="server/shell/x", BEADS_
         clock[0] += 600 * n
     assert run("--label", "handoff-claude") == 0 and prompts() == 3, "stops after three"
     assert "update hub-a --status blocked --append-notes" in (home / "calls").read_text()
+    assert "--exclude-type=epic --exclude-label=parked" in (home / "calls").read_text(), "same rules as dibs ready"
     assert (home / "leaked").read_text() == "", "the agent gets its own identity"
     assert run("--label", "handoff-claude") == 1 and prompts() == 4, "reopening tries again"
     for bad in (["--label", "ops"], [], ["--label", "handoff-claude", "--wat", "1"]):

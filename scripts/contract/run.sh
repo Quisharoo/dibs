@@ -197,7 +197,7 @@ refused 'the old holder can no longer heartbeat' '' bdh_session abandoner heartb
 check 'the released bead can be claimed again' bdh_session holder update "$held" --claim
 
 refused 'prior holder cannot change priority after transfer' 'Claim changed' bdh_session abandoner update "$held" --priority 1
-refused 'prior holder cannot close after transfer' 'assignee' bdh_session abandoner close "$held"
+refused 'prior holder cannot close after transfer' 'another session on this machine holds it' bdh_session abandoner close "$held"
 refused 'unguarded force cannot close after transfer' 'Claim changed' bdh_session abandoner close "$held" --force
 old_revision=$(bd show "$held" --json | jq -er '.[0].revision')
 check 'release for same-session reacquisition' bdh_session holder unclaim "$held"

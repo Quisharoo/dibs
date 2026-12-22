@@ -631,8 +631,8 @@ def pickup(binary, args, now=time.time):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return 0  # The previous run is still working.
-        found = subprocess.run([binary, "ready", "--label", label, "--unassigned", "--exclude-type=epic",
-                                "--limit", "0", "--json"], capture_output=True, text=True, timeout=60)
+        query = ready_defaults(["ready", "--label", label, "--unassigned", "--limit", "0", "--json"])
+        found = subprocess.run([binary, *query], capture_output=True, text=True, timeout=60)
         if found.returncode:
             sys.stderr.write(found.stderr)
             return found.returncode
