@@ -110,6 +110,19 @@ class Publication(unittest.TestCase):
         self.assertEqual(self.git("rev-parse", "HEAD"), self.sha)
         self.assertEqual(dispatch.call("git", "for-each-ref", cwd=self.origin), "")
 
+    def test_scratch_and_dependencies_stay_out_whether_or_not_git_ignores_them(self):
+        for ignored in ("", "node_modules\n.build\n"):
+            (self.root / ".git/info/exclude").write_text(ignored)
+            for folder in (".build", "node_modules/a", "hub/node_modules/b"):
+                (self.root / folder).mkdir(parents=True, exist_ok=True)
+                (self.root / folder / "file").write_text("x\n")
+            (self.root / "example.txt").write_text(f"ignored: {ignored!r}\n")
+            with self.subTest(ignored=ignored):
+                self.assertEqual(dispatch.changes(self.root).split()[-1], "example.txt")
+                dispatch.publish(self.row, "org/app", self.root, self.git("rev-parse", "HEAD"), self.report)
+                self.assertEqual(self.git("show", "--name-only", "--format=", "HEAD"), "example.txt")
+                self.assertEqual(dispatch.changes(self.root), "")
+
     def test_added_edited_and_deleted_files_are_all_published(self):
         dispatch.publish(self.row, "org/app", self.root, self.sha, self.report)
         sha = self.git("rev-parse", "HEAD")

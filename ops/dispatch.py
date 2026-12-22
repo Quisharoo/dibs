@@ -30,7 +30,8 @@ TRANSIENT_LIMIT = 6
 # temp dirs, build output) goes here and publication ignores it: a stray file
 # there stopped hub-v5lr's finished fix and hub-8a79's no-change report.
 SCRATCH = ".build"
-WORK_PATHS = (".", ":(exclude)" + SCRATCH, ":(exclude,glob)**/node_modules/**", ":(exclude,glob)node_modules/**")
+UNPUBLISHED = (SCRATCH, ":(glob)**/node_modules/**")
+WORK_PATHS = (".", ":(exclude)" + SCRATCH, ":(exclude,glob)**/node_modules/**")
 
 
 
@@ -781,7 +782,9 @@ def publish(row, repo, root, sha, summary):
     branch = target[1] if target else "dispatch/" + row["id"] + "-" + sha[:10]
     if not target and previous_publication(repo, row["id"]):
         raise Refusal("Publication appeared during worker run")
-    call("git", "add", "--all", "--", *WORK_PATHS, cwd=root)
+    # git add fails when an exclusion names an ignored path, so unstage instead.
+    call("git", "add", "--all", cwd=root)
+    call("git", "reset", "--quiet", "--", *UNPUBLISHED, cwd=root)
     staged = set(call("git", "diff", "--cached", "--name-only", "--no-renames", "-z", cwd=root).split("\0")) - {""}
     # A merge also stages what the base changed; the base already has those paths.
     for path in map(Path, staged - set(merge["staged"] if merge else ())):
