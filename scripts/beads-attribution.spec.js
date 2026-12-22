@@ -873,6 +873,47 @@ for named, kept in ((False, False), (True, True)):
 `);
 });
 
+test('a worker re-executed after a script update keeps both idle clocks', () => {
+  // Every deploy reinstalls the script. Restarting the windows there kept
+  // abandoned claims renewed for as long as deploys kept coming.
+  python(
+    `
+import os, tempfile
+from contextlib import ExitStack
+from subprocess import CompletedProcess
+from unittest.mock import patch
+heartbeat = m["heartbeat"]
+for resumed, lock_age, idle_so_far, stops in ((True, 400, 0, True), (False, 400, None, False),
+                                              (True, 0, 590, True), (True, 0, 0, False)):
+    now = [0]
+    with tempfile.NamedTemporaryFile() as lock, ExitStack() as stack:
+        os.utime(lock.name, (1e9 - lock_age,) * 2)
+        def snapshot(*args):
+            # A busy tree on the first sample only, then idle.
+            return {10: m["Process"](10, 1, "start", "S", "codex", "0.00")}  # idle tree
+        def advance(seconds):
+            now[0] += seconds
+            if now[0] > 120:
+                raise StopIteration
+        stack.enter_context(patch.dict(os.environ, BEADS_HUB_IDLE_SECONDS="600",
+                                       BEADS_HUB_ISSUE_IDLE_SECONDS="300"))
+        stack.enter_context(patch.dict(heartbeat.__globals__, processes=snapshot))
+        stack.enter_context(patch("time.monotonic", side_effect=lambda: now[0]))
+        stack.enter_context(patch("time.time", side_effect=lambda: 1e9 + now[0]))
+        stack.enter_context(patch("time.sleep", side_effect=advance))
+        stack.enter_context(patch("subprocess.run", side_effect=lambda *a, **k: CompletedProcess(a, 0)))
+        real_utime = os.utime
+        stack.enter_context(patch("os.utime", side_effect=lambda f, *a, **k: real_utime(f, (1e9 + now[0],) * 2)))
+        try:
+            heartbeat("fake", lock.fileno(), 10, "start", "test", idle_so_far)
+            stopped = True
+        except StopIteration:
+            stopped = False
+    assert stopped == stops, (resumed, lock_age, idle_so_far, stopped)
+`
+  );
+});
+
 test('a bdh command naming a held bead marks its claim worked on, without creating locks', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'bdh-touch-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
