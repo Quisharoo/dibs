@@ -18,6 +18,11 @@ what counts as the public interface.
 
 ### Added
 
+- The MCP `list` tool accepts `closed_after`, `closed_before` and `brief` to
+  narrow history reads before paging. Keep the same filters on each page.
+  `dibs list --status closed --sort closed --limit 150` now checks recent
+  closures first and searches older history when needed.
+
 - `dibs activity` groups current claims by holder and separates expired leases,
   unleased work and blocked tasks. It includes ready work and human gate
   headlines. `dibs activity --json` and the Space's MCP `activity` tool return

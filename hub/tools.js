@@ -359,7 +359,7 @@ async function withRevision(gateway, actor, result) {
 
 const TOOLS = Object.freeze({
   list: tool(
-    'Filter issues on the server before pagination. Keep filters unchanged when passing next_cursor as cursor.',
+    'Filter issues before pagination. For recent closures use status closed with closed_after. Set brief to omit long text. Keep filters unchanged when passing next_cursor as cursor.',
     {
       status: STATUS.or(z.array(STATUS).min(1).max(4)).optional(),
       ...labelFilters,
@@ -370,6 +370,9 @@ const TOOLS = Object.freeze({
         .max(255)
         .optional()
         .describe('Search title or ID, case insensitive.'),
+      closed_after: z.iso.datetime({ offset: true }).optional(),
+      closed_before: z.iso.datetime({ offset: true }).optional(),
+      brief: z.boolean().optional(),
       due_before: z.iso.datetime({ offset: true }).optional(),
       due_after: z.iso.datetime({ offset: true }).optional(),
       limit: LIMIT,
@@ -378,7 +381,7 @@ const TOOLS = Object.freeze({
     (params) => ({
       method: 'GET',
       path: '/issues',
-      params
+      params: { ...params, brief: params.brief ? 'true' : undefined }
     })
   ),
   show: tool(
