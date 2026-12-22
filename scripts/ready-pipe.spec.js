@@ -46,7 +46,7 @@ read -r _
 case \${@: -1} in
   */identity) printf 'desk work context ready.list\\n200' ;;
   */identity\\?*) echo 'desk work context ready.list core=1.4.0 client=fixture' ;;
-  */v0/beads/ready*) cat "$HOME/ready.json" ;;
+  */v0/beads/ready*exclude_type=epic*exclude_label=parked*) cat "$HOME/ready.json" ;;
   *) exit 1 ;;
 esac
 `,

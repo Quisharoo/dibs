@@ -33,6 +33,21 @@ test('ready leaves epics out by default', () => {
   ]);
 });
 
+test('list applies ready defaults only when enabled and keeps explicit filters', () => {
+  for (const flags of [[], ['--ready', '--ready=false'], ['--', '--ready']]) {
+    const args = ['list', '--json', ...flags];
+    assert.deepEqual(run(...args), args);
+  }
+  const ready = ['list', '--json', '--ready=true'];
+  assert.deepEqual(run(...ready), [
+    ...ready,
+    '--exclude-type=epic',
+    '--exclude-label=parked'
+  ]);
+  const explicit = [...ready, '-t', 'epic', '--label', 'parked'];
+  assert.deepEqual(run(...explicit), explicit);
+});
+
 test('ready shows parked work only when a filter names it', () => {
   assert.deepEqual(run('ready', '--label', 'parked'), [
     'ready',
