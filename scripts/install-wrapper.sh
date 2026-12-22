@@ -215,7 +215,7 @@ if [[ -n $limit || ${1:-} == self-check || ${1:-} == health || ${1:-} == convent
       hub_curl -fsS --connect-timeout 2 --max-time 3 --retry 3 --retry-delay 1 --retry-connrefused -H @- -H "BD-Project-ID: $expected_project" "https://$endpoint/$1"
   }
   ready_read() {
-    probe "v0/beads/ready?limit=${limit:-1}&sort=priority&exclude_type=epic&brief=true" |
+    probe "v0/beads/ready?limit=${limit:-1}&sort=priority&exclude_type=epic&exclude_label=parked&brief=true" |
       python3 -c '
 import json, signal, sys
 # dibs ready | head: stop quietly when the reader closes, like other CLI tools.
