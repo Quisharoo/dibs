@@ -154,14 +154,23 @@ class Publication(unittest.TestCase):
              "--body", self.report),
         )
 
+    def test_repository_hooks_never_run_on_the_host(self):
+        # hub-gf728: a PR head's pre-commit hook ran on the host and failed on missing tools.
+        for name in ("pre-commit", "commit-msg", "pre-push"):
+            hook = self.root / ".git/hooks" / name
+            hook.parent.mkdir(exist_ok=True)
+            hook.write_text("#!/bin/sh\ntouch \"$GIT_DIR/../ran-" + name + "\"; exit 1\n")
+            hook.chmod(0o755)
+        self.assertEqual(dispatch.publish(self.row, "org/app", self.root, self.sha, self.report), "42")
+        self.assertEqual(list(self.root.glob("ran-*")), [])
+
     def test_rejected_commit_preserves_staged_work_without_publishing(self):
-        hook = self.root / ".git/hooks/commit-msg"
-        hook.parent.mkdir(exist_ok=True)
-        hook.write_text("#!/bin/sh\nexit 1\n")
-        hook.chmod(0o755)
+        # Signing with a program that fails makes the commit itself fail.
+        self.git("config", "commit.gpgsign", "true")
+        self.git("config", "gpg.program", "false")
         with self.assertRaises(subprocess.CalledProcessError) as failure:
             dispatch.publish(self.row, "org/app", self.root, self.sha, self.report)
-        self.assertEqual(failure.exception.cmd[:2], ("git", "commit"))
+        self.assertEqual(failure.exception.cmd[-3:-2], ("commit",))
         self.assertEqual(self.git("rev-parse", "HEAD"), self.sha)
         self.assertEqual(self.git("show", ":example.txt"), "new content")
         self.assertEqual(self.git("status", "--porcelain"), "A  example.txt")
@@ -297,15 +306,14 @@ class DisposableCheckout(unittest.TestCase):
                       self.hub.calls)
 
     def test_failed_publication_saves_a_patch_and_the_next_run_publishes(self):
-        hook = self.source / ".git/hooks/commit-msg"
-        hook.parent.mkdir(exist_ok=True)
-        hook.write_text("#!/bin/sh\nexit 1\n")
-        hook.chmod(0o755)
+        # Signing with a program that fails makes the commit itself fail.
+        self.git("config", "commit.gpgsign", "true")
+        self.git("config", "gpg.program", "false")
         with self.assertRaises(subprocess.CalledProcessError):
             self.run_task()
         self.assert_saved("new\n")
         self.assertEqual(self.row["status"], "open")
-        hook.unlink()
+        self.git("config", "--unset", "commit.gpgsign")
         self.run_task()
         self.assertEqual(self.row["metadata"]["pr"], "42")
         self.assertFalse(self.root.exists())
