@@ -292,6 +292,21 @@ check 'atomic graph retries and readiness' node "$here/road.mjs" "$work/config/g
 check 'two MCP sessions cannot hold or renew the same task' node "$here/workspace.mjs" "$work/config/gateway-token" "$project" "$core_port"
 check "cloud reader authenticates, refuses redirects and honors withdrawal" bash "$here/cloud-read.sh" "$work" "$project" "$core_port"
 
+# Apply the ready exclusions before the server selects the first result.
+queue_item() {
+  bd create "$1" -d probe --acceptance 'selected by readiness' -l repo:queue -p "$2" --json "${@:3}" | jq -er .id
+}
+queue_item 'Epic' 0 -t epic >/dev/null
+queue_item 'Parked' 0 -l parked >/dev/null
+next=$(queue_item 'Actionable' 1)
+queue_item 'Blocked' 0 --deps "$next" >/dev/null
+check_next() {
+  bdh_session reader "$@" -l repo:queue --sort priority --limit 1 --json |
+    jq -e --arg id "$next" 'map(.id) == [$id]'
+}
+check 'ready returns actionable work first' check_next ready
+check 'list --ready returns actionable work first' check_next list --ready
+
 if ((failures)); then
   echo "$failures contract check(s) failed. Logs:" >&2
   tail -n 15 "$work/gateway.log" "$work/core.log" >&2

@@ -926,6 +926,22 @@ def relay(binary, args, rename):
     return result.returncode
 
 
+def ready_defaults(args):
+    end = args.index("--") if "--" in args else len(args)
+    flags = args[1:end]
+    if args[0] == "list":
+        ready = next((arg for arg in reversed(flags) if arg.partition("=")[0] == "--ready"), "")
+        if ready.lower() not in ("--ready", "--ready=true", "--ready=t", "--ready=1"):
+            return args
+    defaults = []
+    if not any(arg.partition("=")[0] in ("-t", "--type", "--exclude-type") for arg in flags):
+        defaults.append("--exclude-type=epic")
+    # Naming parked in a filter opts back into work waiting on an external event.
+    if not any("parked" in arg for arg in flags):
+        defaults.append("--exclude-label=parked")
+    return args[:end] + defaults + args[end:]
+
+
 def main(machine, binary, args):
     try:
         process, ancestor_tool = owner(os.getppid(), processes("-ax"))
@@ -980,17 +996,11 @@ def main(machine, binary, args):
             return 2
     if len(args) == 3 and args[0] == "--task-hook-claim":
         return hook_claim(binary, args[1], args[2], metadata, process)
+    if args and args[0] in ("ready", "list"):
+        args = ready_defaults(args)
     if args and args[0] in ("search", "list", "children", "stale"):
         read = Path(__file__).with_name("beads-read.py")
         os.execv(sys.executable, [sys.executable, str(read), binary, *args])
-    if args and args[0] == "ready" and not any(
-        arg.split("=")[0] in ("-t", "--type", "--exclude-type") for arg in args
-    ):
-        args = [*args, "--exclude-type=epic"]
-    # Parked work waits on a PR, a run or a source observation: not ready for
-    # a new claimant. Naming the label in any filter opts back in.
-    if args and args[0] == "ready" and not any("parked" in arg for arg in args[1:]):
-        args = [*args, "--exclude-label=parked"]
     native = ("--help", "-h", "--db", "--database", "--global", "-C", "--directory", "--actor")
     if args and args[0] in ("ready", "update"):
         end = args.index("--") if "--" in args else len(args)
