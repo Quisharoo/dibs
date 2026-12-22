@@ -674,7 +674,8 @@ def checkout(repo, ident, target=None):
         raise Refusal("PR moved before checkout")
     if root.exists():
         discard(repo, ident, root, sha)  # A crash or reboot ended the last run early.
-    call("git", "worktree", "add", "--force", "--detach", str(root), sha, cwd=source)
+    # A repo's checkout hook can link the operator's local secrets into a new worktree.
+    call("git", "-c", "core.hooksPath=/dev/null", "worktree", "add", "--force", "--detach", str(root), sha, cwd=source)
     return root, sha
 
 

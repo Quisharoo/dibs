@@ -47,7 +47,8 @@ policy and a subsequent clean run resolves the incident.
 ## Dispatch lifecycle
 
 The supervisor holds a process lock, claims the current revision, fetches the
-remote default branch and uses a separate worktree for each task.
+remote default branch and uses a separate worktree for each task. Checkout hooks
+don't run there, so a repository's own setup can't link your local secrets in.
 
 Every task gets the same short prompt (`brief` in `ops/dispatch.py`): fix the
 cause, stay within the task, prove it, never publish. Put what is specific to a
