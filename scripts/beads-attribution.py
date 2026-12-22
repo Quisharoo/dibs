@@ -618,6 +618,7 @@ def pickup_prompt(label, ids):
             "Dibs is your shared task list (CLI: dibs). For each id: read it with dibs show <id>, claim it with "
             "dibs update <id> --claim, do only what it asks, record the result with "
             'dibs comments add <id> "<result>", then close it with dibs close <id> --reason "<outcome>". '
+            "Run each command on its own, never chained with ; or &&: a strict permission list blocks the whole line. "
             "If a claim is refused, skip that task. If you cannot finish one, comment why and run "
             "dibs unclaim <id>. Work only on these tasks.\n")
 
