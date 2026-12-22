@@ -1096,6 +1096,18 @@ for (const mode of ['project', 'read', 'parallel', 'reconnect']) {
             ]
           : ['show']
       );
+      if (unified && (parallel || mode === 'reconnect')) {
+        const claim = result.result.tools.find(
+          /** @param {{name:string}} tool */ (tool) =>
+            tool.name === 'work__claim'
+        );
+        assert.match(claim.description, /Repeating claim does not renew/);
+        assert.match(claim.description, /lease_expires_at with work__show/);
+        assert.match(
+          claim.description,
+          parallel ? /Use work__heartbeat/ : /No renewal granted/
+        );
+      }
       const [grant] = oauth.grants.list();
       assert.deepEqual(grant.grants, {
         ...(unified

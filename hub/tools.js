@@ -764,8 +764,28 @@ export async function createBatch(gateway, actor, holder, prefix, input) {
 
 /** @param {string} name
  * @param {string} base
- * @param {Record<string,string>} guidance */
-function describeTool(name, base, guidance) {
+ * @param {Record<string,string>} guidance
+ * @param {string[]} allowed
+ * @param {string} prefix */
+function describeTool(name, base, guidance, allowed, prefix = '') {
+  if (name === 'claim') {
+    const writes = [...RENEWS_LEASE]
+      .filter((key) => allowed.includes(key))
+      .map((key) => prefix + key);
+    const renewal = allowed.includes('heartbeat')
+      ? `Use ${prefix}heartbeat about once a minute while active.`
+      : writes.length
+        ? `No direct heartbeat grant. Genuine progress via ${writes.join(' or ')} attempts renewal. Never send filler.`
+        : 'No renewal granted. Finish within the lease.';
+    const verify = allowed.includes('show')
+      ? ` Verify holder and lease_expires_at with ${prefix}show.`
+      : ' Stop at the last confirmed expiry.';
+    return (
+      base +
+      (guidance[name] ?? '') +
+      ` Repeating claim does not renew. Keep the same identity. ${renewal}${verify} Stop on failure or lapse.`
+    );
+  }
   if (name === 'gate' && guidance.gate) return guidance.gate;
   return base + (guidance[name] ?? '');
 }
@@ -778,7 +798,7 @@ function describeTool(name, base, guidance) {
 export function toolIndex(scopes, guidance = {}, schemas = {}) {
   return scopes.filter(isTool).map((name) => ({
     name,
-    description: describeTool(name, TOOLS[name].description, guidance),
+    description: describeTool(name, TOOLS[name].description, guidance, scopes),
     inputSchema: z.toJSONSchema(schemas[name] ?? TOOLS[name].schema, {
       io: 'input'
     })
@@ -875,7 +895,13 @@ export async function registerTools(
   }
   for (const [name, tool] of available) {
     const starts = name === 'create' || name === 'create_batch';
-    const description = describeTool(name, tool.description, guidance);
+    const description = describeTool(
+      name,
+      tool.description,
+      guidance,
+      allowed,
+      prefix
+    );
     const schema =
       (name === 'create' ? schemas.create : undefined) ?? tool.schema;
     const scoped = !workReadTools.includes(name) ? sessions : undefined;
