@@ -138,3 +138,80 @@ test('rejects a non-https webhook', async (t) => {
     }
   );
 });
+
+test('tells the filer once when another machine closes its handoff', async (t) => {
+  const { directory, stateFile } = await setup(t);
+  await writeFile(
+    join(directory, 'handoff-wake.json'),
+    JSON.stringify({
+      targets: [
+        {
+          label: 'handoff-bot',
+          url: 'https://bot.test/wake',
+          filed_by: 'bot'
+        }
+      ]
+    })
+  );
+  const done = {
+    id: 'a',
+    closed_at: '2026-01-02T00:00:00Z',
+    created_by: 'bot/shell/1',
+    assignee: 'server/claude/2',
+    labels: ['handoff-claude']
+  };
+  let closed = [
+    done,
+    { ...done, id: 'own', assignee: 'bot/shell/9' },
+    { ...done, id: 'other', created_by: 'botany/shell/1' },
+    { ...done, id: 'plain', labels: ['ops'] }
+  ];
+  let coreStatus = 200;
+  let hookStatus = 503;
+  /** @type {unknown[]} */
+  const posts = [];
+  /** @type {typeof fetch} */
+  const send = async (url, init) => {
+    const u = new URL(String(url));
+    if (u.hostname === '127.0.0.1') {
+      if (u.searchParams.get('status') === 'open')
+        return Response.json({ has_more: false, items: [] });
+      assert.equal(
+        u.searchParams.get('closed_after'),
+        '2026-01-01T00:00:00.000Z'
+      );
+      return Response.json(
+        { has_more: false, items: closed },
+        { status: coreStatus }
+      );
+    }
+    posts.push(JSON.parse(String(init?.body)));
+    return new Response(null, { status: hookStatus });
+  };
+  const run = () =>
+    handoffWake({
+      directory,
+      stateFile,
+      send,
+      now: () => Date.parse('2026-01-02T00:00:00Z')
+    });
+
+  assert.equal(await run(), 0, 'webhook down');
+  hookStatus = 200;
+  assert.equal(await run(), 1, 'retried');
+  assert.deepEqual(posts.at(-1), {
+    label: 'handoff-bot',
+    ids: ['a'],
+    event: 'closed'
+  });
+  assert.equal(await run(), 0, 'told once');
+
+  coreStatus = 500;
+  assert.equal(await run(), 0);
+  coreStatus = 200;
+  assert.equal(await run(), 0, 'a failed read forgets nothing');
+
+  closed = [{ ...done, closed_at: '2026-01-02T01:00:00Z' }];
+  assert.equal(await run(), 1, 'closed again after a reopen');
+  assert.equal(posts.length, 3);
+});

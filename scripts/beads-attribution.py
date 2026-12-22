@@ -595,6 +595,83 @@ def wait(binary, args, sleep=time.sleep, clock=time.monotonic, out=sys.stdout):
         sleep(min(every, max(deadline - clock(), 0)))
 
 
+PICKUP_USAGE = """Usage: dibs pickup --label handoff-<agent> -- <command>...
+Start an agent only when a task with this label is ready and unclaimed. Run it
+from cron on the agent's machine, for example every minute:
+  * * * * * $HOME/.local/bin/dibs pickup --label handoff-claude -- timeout 1h claude -p --allowedTools "Bash(dibs:*)" >>$HOME/dibs-pickup.log 2>&1
+The command gets the task ids and what to do on stdin. It never overlaps itself.
+What the agent may do is up to the flags you give it: anyone who can file a task
+with this label can ask it for work. A task still waiting after 3 runs is set to
+blocked with a note; set it to open to try again."""
+PICKUP_RUNS = 3
+PICKUP_BACKOFF = 600
+
+
+def pickup_prompt(label, ids):
+    return (f"Dibs tasks labelled {label} are waiting for you: {' '.join(ids)}\n"
+            "Dibs is your shared task list (CLI: dibs). For each id: read it with dibs show <id>, claim it with "
+            "dibs update <id> --claim, do only what it asks, record the result with "
+            'dibs comments add <id> "<result>", then close it with dibs close <id> --reason "<outcome>". '
+            "If a claim is refused, skip that task. If you cannot finish one, comment why and run "
+            "dibs unclaim <id>. Work only on these tasks.\n")
+
+
+def pickup(binary, args, now=time.time):
+    """One pass: start the command if work is waiting, else exit silently."""
+    split = args.index("--") if "--" in args else len(args)
+    flags, command = args[:split], args[split + 1:]
+    options = dict(zip(flags[::2], flags[1::2]))
+    label = options.pop("--label", "")
+    if options or len(flags) % 2 or not command or not re.fullmatch(r"handoff-[a-z0-9-]+", label):
+        raise ValueError(PICKUP_USAGE)
+    state = Path.home() / ".local/state/dibs/pickup" / f"{label}.json"
+    state.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with open(state.with_suffix(".lock"), "w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return 0  # The previous run is still working.
+        found = subprocess.run([binary, "ready", "--label", label, "--unassigned", "--exclude-type=epic",
+                                "--limit", "0", "--json"], capture_output=True, text=True, timeout=60)
+        if found.returncode:
+            sys.stderr.write(found.stderr)
+            return found.returncode
+        waiting = [row["id"] for row in json.loads(found.stdout or "[]") or []]
+        # A run that dies mid-task leaves it claimed until the lease lapses, so
+        # keep counts for tasks that are not waiting right now.
+        runs = json.loads(state.read_text()) if state.exists() else {}
+        runs = {bead: run for bead, run in runs.items() if bead in waiting or now() - run["at"] < 7 * 86400}
+        due = []
+        for bead in waiting:
+            run = runs.get(bead, {"count": 0, "at": 0})
+            if now() - run["at"] < PICKUP_BACKOFF * run["count"]:
+                continue
+            if run["count"] < PICKUP_RUNS:
+                due.append(bead)
+                runs[bead] = {"count": run["count"] + 1, "at": now()}
+                continue
+            note = (f"dibs pickup started {Path(command[0]).name} on {os.environ.get('BEADS_HUB_MACHINE', 'this machine')} "
+                    f"{PICKUP_RUNS} times and this is still not done. Check its log there, then set this to open to try again.")
+            if subprocess.run([binary, "update", bead, "--status", "blocked", "--append-notes", note],
+                              stdout=subprocess.DEVNULL).returncode == 0:
+                runs.pop(bead)
+                print(f"{bead}: {note}", file=sys.stderr)
+        # Count the run before starting it, so a crash cannot retry for ever.
+        staged = state.with_suffix(".tmp")
+        staged.write_text(json.dumps(runs))
+        staged.replace(state)
+        if not due:
+            return 0
+        # The agent's own dibs calls must get their own identity, not this one's.
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith(("BEADS_", "BD_")) or k == "BEADS_HUB_PROXY"}
+        env["PATH"] = f"{Path(binary).parent}{os.pathsep}{env.get('PATH', os.defpath)}"
+        print(f"{time.strftime('%FT%TZ', time.gmtime())} starting {command[0]} for {' '.join(due)}", flush=True)
+        agent = subprocess.run(command, input=pickup_prompt(label, due).encode(), env=env)
+        print(f"{time.strftime('%FT%TZ', time.gmtime())} {command[0]} exited {agent.returncode}", flush=True)
+        return 0 if agent.returncode == 0 else 1
+
+
 GATE_USAGE = """Build the human-gate --reason from flags instead of JSON:
   Decision: --authority taste|voice|money|irreversible_risk|permission --question "<one sentence>"
             --why "<one or two sentences>" --option "<label>=<outcome>" --option "<label>=<outcome>"
@@ -887,8 +964,26 @@ def task_worktree(binary, bead):
     print(root)
 
 
+HELD_CLOSE = re.compile(r'cannot close (\S+): assignee is "([^"]+)", actor is "([^"]+)"; reclaim or use --force to override')
+
+
+def explain_held_close(match):
+    """The native advice, reclaim or --force, is refused by the hub. Say what works."""
+    bead, holder, actor = match.groups()
+    if holder.partition("/")[0] != actor.partition("/")[0]:
+        return f"cannot close {bead}: {holder} holds it. Leave it with them."
+    return (f"cannot close {bead}: another session on this machine holds it ({holder}, you are {actor}). "
+            "If another agent is working there, leave it. If you claimed it in an earlier shell, each new shell "
+            "counts as a new session. Set the same two values in every command of a job: "
+            "export BEADS_CALLER=<your name> BEADS_CALLER_SESSION=<one id for this job>. "
+            f"The old claim lapses minutes after its shell ends; when dibs show {bead} says open, "
+            "claim it again with those set and close it.")
+
+
 def close_claims(binary, args):
-    status = subprocess.run([binary, *args]).returncode
+    result = subprocess.run([binary, *args], stderr=subprocess.PIPE)
+    status = result.returncode
+    sys.stderr.write(HELD_CLOSE.sub(explain_held_close, (result.stderr or b"").decode(errors="replace")))
     # A reason or another option value can itself be a task ID. Confirm the
     # closed state before signalling a worker, including on partial success.
     for bead in set(args[1:]):
@@ -992,6 +1087,15 @@ def main(machine, binary, args):
         try:
             return wait(binary, args[1:])
         except ValueError as error:
+            print(error, file=sys.stderr)
+            return 2
+    if args and args[0] == "pickup":
+        if args[1:2] in (["-h"], ["--help"]):
+            print(PICKUP_USAGE)
+            return 0
+        try:
+            return pickup(binary, args[1:])
+        except (ValueError, OSError, subprocess.SubprocessError) as error:
             print(error, file=sys.stderr)
             return 2
     if len(args) == 3 and args[0] == "--task-hook-claim":

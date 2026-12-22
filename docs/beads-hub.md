@@ -874,16 +874,18 @@ only secrets):
 
 `targets`: One entry per agent to wake.
 
-| Field    | Required | Meaning                                                                            |
-| -------- | -------- | ---------------------------------------------------------------------------------- |
-| `label`  | Yes      | Wake for open, unclaimed beads with this label, such as `handoff-example`.         |
-| `url`    | Yes      | HTTPS webhook the hub POSTs `{"label", "ids"}` to. Secret.                         |
-| `bearer` | No       | Key sent as `Authorization: Bearer <bearer>`, for receivers that need one. Secret. |
+| Field      | Required | Meaning                                                                                                                                                     |
+| ---------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `label`    | Yes      | Wake for open, unclaimed beads with this label, such as `handoff-example`.                                                                                  |
+| `url`      | Yes      | HTTPS webhook the hub POSTs `{"label", "ids"}` to. Secret.                                                                                                  |
+| `bearer`   | No       | Key sent as `Authorization: Bearer <bearer>`, for receivers that need one. Secret.                                                                          |
+| `filed_by` | No       | This agent's machine name in Dibs. Set it to also POST `{"label", "ids", "event": "closed"}` when another machine closes a `handoff-*` bead this one filed. |
 
 <!-- /generated:handoff-wake-config -->
 
-An agent without a webhook, such as one on a laptop or in a chat app, is not
-woken. Start it yourself and give it the bead id.
+An agent with a command line but no webhook, such as Claude Code on a Linux
+server, starts from cron on its own machine: see `dibs pickup --help`. A chat
+app without a webhook is not woken. Start it yourself and give it the bead id.
 
 Without `handoff-wake.json` a deploy leaves the timer off
 ([turning a job on](core-setup.md#what-a-default-deploy-also-starts)). Check

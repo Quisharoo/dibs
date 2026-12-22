@@ -1,4 +1,5 @@
-// Wake an agent by webhook when a handoff addressed to it is waiting.
+// Wake an agent by webhook when a handoff addressed to it is waiting, or when
+// one it filed has been closed by another machine.
 // Polling the hub costs nothing; the agent only spends a turn when there is work.
 import { realpathSync } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
@@ -7,6 +8,10 @@ import { dirname, join } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
+
+// How far back to look for finished handoffs, so a hub or webhook outage
+// shorter than this loses none.
+export const CLOSED_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 // Re-send a handoff nobody has claimed, so one lost webhook cannot lose it.
 export const RESEND_MS = 60 * 60 * 1000;
@@ -38,6 +43,13 @@ export const config = z.object({
             .optional()
             .describe(
               'Key sent as `Authorization: Bearer <bearer>`, for receivers that need one. Secret.'
+            ),
+          filed_by: z
+            .string()
+            .regex(/^[a-zA-Z0-9_.-]+$/)
+            .optional()
+            .describe(
+              'This agent\'s machine name in Dibs. Set it to also POST `{"label", "ids", "event": "closed"}` when another machine closes a `handoff-*` bead this one filed.'
             )
         })
         .describe('Webhook target')
@@ -88,6 +100,22 @@ const issues = z.object({
     })
   )
 });
+
+const closedIssues = z.object({
+  has_more: z.boolean(),
+  items: z.array(
+    z.object({
+      id: z.string(),
+      closed_at: z.string(),
+      created_by: z.string().nullish(),
+      assignee: z.string().nullish(),
+      labels: z.array(z.string()).nullish()
+    })
+  )
+});
+
+/** @param {string | null | undefined} actor - `machine/tool/session`. */
+const machineOf = (actor) => (actor ?? '').split('/')[0];
 
 /** @param {string} file */
 async function readJson(file) {
@@ -169,6 +197,7 @@ export async function handoffWake({
     sent += due.length;
     console.info('woke %s ids=%s', label, due.join(','));
   }
+  await reportClosed();
   await mkdir(dirname(stateFile), { recursive: true, mode: 0o700 });
   await writeFile(stateFile + '.tmp', JSON.stringify(next) + '\n', {
     mode: 0o600
@@ -177,21 +206,79 @@ export async function handoffWake({
   return sent;
 
   /**
+   * Tell the agent that filed a handoff that another machine closed it. A
+   * failure here must not lose the record of wakes already sent above.
+   */
+  async function reportClosed() {
+    const asking = targets.filter((target) => target.filed_by);
+    if (!asking.length) return;
+    for (const key in previous)
+      if (key.startsWith('closed:')) next[key] = previous[key];
+    const after = new Date(now() - CLOSED_WINDOW_MS).toISOString();
+    try {
+      const result = await send(
+        core +
+          '/v0/beads/issues?status=closed&limit=1000&closed_after=' +
+          encodeURIComponent(after),
+        {
+          headers: { Authorization: 'Bearer ' + token },
+          redirect: 'error',
+          signal: AbortSignal.timeout(10000)
+        }
+      );
+      if (!result.ok) throw new Error('core answered ' + result.status);
+      const list = closedIssues.parse(await result.json());
+      if (list.has_more)
+        console.error('Over 1000 beads closed in a day; some may be missed');
+      const seen = new Set(list.items.map(closedKey));
+      for (const key in next)
+        if (key.startsWith('closed:') && !seen.has(key)) delete next[key];
+      for (const { label, url, bearer, filed_by } of asking) {
+        const due = list.items.filter(
+          (i) =>
+            machineOf(i.created_by) === filed_by &&
+            machineOf(i.assignee) !== filed_by &&
+            i.labels?.some((name) => name.startsWith('handoff-')) &&
+            !(closedKey(i) in next)
+        );
+        if (!due.length) continue;
+        const ids = due.map((i) => i.id);
+        const failure = await deliver({ url, bearer }, label, ids, 'closed');
+        if (failure) {
+          console.error('%s closed wake failed: %s', label, failure);
+          continue;
+        }
+        for (const i of due) next[closedKey(i)] = now();
+        sent += due.length;
+        console.info('told %s closed ids=%s', label, ids.join(','));
+      }
+    } catch (error) {
+      console.error('Closed handoffs not checked: %s', error);
+    }
+  }
+
+  /** @param {{id:string, closed_at:string}} issue - Reopened and closed again is news. */
+  function closedKey({ id, closed_at }) {
+    return `closed:${id}:${closed_at}`;
+  }
+
+  /**
    * Ids only: the agent reads the beads itself, with its own credentials.
    *
    * @param {{url:string, bearer?:string}} hookTarget
    * @param {string} label
    * @param {string[]} ids
+   * @param {'closed'} [event]
    * @returns {Promise<string|null>} Why it failed, or null.
    */
-  async function deliver({ url, bearer }, label, ids) {
+  async function deliver({ url, bearer }, label, ids, event) {
     /** @type {Record<string,string>} */
     const headers = { 'Content-Type': 'application/json' };
     if (bearer) headers.Authorization = 'Bearer ' + bearer;
     const hook = await send(url, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ label, ids }),
+      body: JSON.stringify({ label, ids, event }),
       redirect: 'error',
       signal: AbortSignal.timeout(10000)
     });
