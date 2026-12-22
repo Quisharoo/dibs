@@ -547,11 +547,10 @@ def unlanded(repo, existing, now=None):
         branch = pr["headRefName"]
         if pr["isCrossRepository"] or branch in open_heads:
             continue
-        try:
-            tip = command("gh", "api", f"repos/{repo}/branches/{quote(branch, safe='')}",
-                          "--jq", ".commit.sha", parse=False).strip()
-        except RuntimeError:
-            continue  # Deleted after merge: nothing left behind.
+        # matching-refs answers [] for a deleted branch, so any failure is a real one
+        # and must not read as "deleted": that would retire open recovery work.
+        refs = command("gh", "api", f"repos/{repo}/git/matching-refs/heads/{quote(branch, safe='/')}")
+        tip = next((r["object"]["sha"] for r in refs if r["ref"] == f"refs/heads/{branch}"), None)
         if not tip or tip == pr["headRefOid"]:
             continue
         # Commits after the merged head that main does not have either. A branch

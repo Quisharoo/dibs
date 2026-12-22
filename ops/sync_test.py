@@ -362,11 +362,13 @@ class Unlanded(unittest.TestCase):
                 return list(merged) if "merged" in args else [{"headRefName": h} for h in open_heads]
             if args[:3] == ("gh", "pr", "view"):
                 return self.merged(number=int(args[3]), branch=f"old/{args[3]}")
-            if args[:2] == ("gh", "api") and "/branches/" in args[2]:
-                branch = unquote(args[2].rsplit("/", 1)[-1])
-                if branch not in tips:
-                    raise RuntimeError("gh exited 1")
-                return tips[branch] + "\n"
+            if args[:2] == ("gh", "api") and "/matching-refs/heads/" in args[2]:
+                branch = unquote(args[2].split("/matching-refs/heads/", 1)[1])
+                if branch == "fail/api":
+                    raise RuntimeError("gh api exited 1")
+                # Prefix match, as GitHub does: feat/x also matches feat/x-2.
+                return [{"ref": f"refs/heads/{name}", "object": {"sha": sha}}
+                        for name, sha in tips.items() if name.startswith(branch)]
             if args[:2] == ("gh", "api") and "/compare/" in args[2]:
                 base, tip = args[2].rsplit("/", 1)[-1].split("...")
                 later, on_main = ahead.get(tip, ([], []))
@@ -404,6 +406,14 @@ class Unlanded(unittest.TestCase):
         self.assertEqual([(i[0], i[2]) for i in items], [("github:o/r:unlanded:3", "unlanded")])
         self.assertEqual([(i[0], i[2]) for i in self.run_source([], existing=existing)],
                          [("github:o/r:unlanded:3", "recovered")])
+
+    def test_a_failed_branch_lookup_never_retires_recovery_work(self):
+        existing = {"github:o/r:unlanded:7": {"status": "open"}}
+        with self.assertRaises(RuntimeError):
+            self.run_source([self.merged(branch="fail/api")], existing=existing)
+
+    def test_a_branch_whose_name_prefixes_another_is_not_confused_with_it(self):
+        self.assertEqual(self.run_source([self.merged()], tips={"feat/x-2": "bbb"}, ahead={"bbb": (["b1"], [])}), [])
 
     def test_a_tracked_leftover_clears_once_handled(self):
         items = self.run_source([self.merged()], existing={"github:o/r:unlanded:7": {"status": "open"},
