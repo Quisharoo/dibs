@@ -597,12 +597,18 @@ def wait(binary, args, sleep=time.sleep, clock=time.monotonic, out=sys.stdout):
 
 PICKUP_USAGE = """Usage: dibs pickup --label handoff-<agent> -- <command>...
 Start an agent only when a task with this label is ready and unclaimed. Run it
-from cron on the agent's machine, for example every minute:
-  * * * * * $HOME/.local/bin/dibs pickup --label handoff-claude -- timeout 1h claude -p --allowedTools "Bash(dibs:*)" >>$HOME/dibs-pickup.log 2>&1
+every minute on the agent's machine, from cron or, where cron is not installed,
+a systemd user timer. For Claude Code, save this as a script and schedule that:
+  cd ~/dibs-work && dibs pickup --label handoff-claude -- timeout 1h claude -p \\
+    --setting-sources "" --strict-mcp-config --permission-mode dontAsk --tools Bash \\
+    --allowedTools "Bash(dibs show:*)" "Bash(dibs update:*)" "Bash(dibs comments:*)" \\
+    "Bash(dibs close:*)" "Bash(dibs unclaim:*)"
+Add only the commands its tasks need. Anyone who can file a task with this label
+can ask it for work. Without the first four flags it also gets every permission
+you have given Claude on that machine.
 The command gets the task ids and what to do on stdin. It never overlaps itself.
-What the agent may do is up to the flags you give it: anyone who can file a task
-with this label can ask it for work. A task still waiting after 3 runs is set to
-blocked with a note; set it to open to try again."""
+A task still waiting after 3 runs is set to blocked with a note; set it to open
+to try again."""
 PICKUP_RUNS = 3
 PICKUP_BACKOFF = 600
 
@@ -618,6 +624,9 @@ def pickup_prompt(label, ids):
 
 def pickup(binary, args, now=time.time):
     """One pass: start the command if work is waiting, else exit silently."""
+    # An agent allowed to run dibs must not use pickup to run anything else.
+    if os.environ.get("DIBS_PICKUP"):
+        raise ValueError("dibs pickup cannot run inside an agent that dibs pickup started.")
     split = args.index("--") if "--" in args else len(args)
     flags, command = args[:split], args[split + 1:]
     options = dict(zip(flags[::2], flags[1::2]))
@@ -665,6 +674,7 @@ def pickup(binary, args, now=time.time):
         # The agent's own dibs calls must get their own identity, not this one's.
         env = {k: v for k, v in os.environ.items()
                if not k.startswith(("BEADS_", "BD_")) or k == "BEADS_HUB_PROXY"}
+        env["DIBS_PICKUP"] = label
         env["PATH"] = f"{Path(binary).parent}{os.pathsep}{env.get('PATH', os.defpath)}"
         print(f"{time.strftime('%FT%TZ', time.gmtime())} starting {command[0]} for {' '.join(due)}", flush=True)
         agent = subprocess.run(command, input=pickup_prompt(label, due).encode(), env=env)
