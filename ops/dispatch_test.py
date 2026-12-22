@@ -13,6 +13,11 @@ import sync
 from fake_commands import Hub
 
 
+def claimed(row):
+    """Recovery only runs on a bead dispatch has claimed."""
+    return dict(row, assignee="pro", status="in_progress")
+
+
 def task(**meta):
     return dict(
         id="hub-43",
@@ -331,7 +336,7 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
             self.assertEqual(hub.matching("bdh", "gate"), [])
             self.assertTrue(d.eligible(dict(task(), metadata=dict(blocked_retry="1"))))
             self.assertTrue(d.task_data(task(blocked_retry="1"))["earlier_run_blocked"])
-            d.finish(task(blocked_retry="1"), "org/app", Path("."), "abc",
+            d.finish(claimed(task(blocked_retry="1")), "org/app", Path("."), "abc",
                      dict(result="stuck", summary="Cannot read the runner log"))
             self.assertEqual(hub.matching("bdh", "gate"), [])
             self.assertIn("Cannot read the runner log", str(hub.calls[-1]))
@@ -343,7 +348,7 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
                              ("Dispatch exhausted 6 total cycles.", dict(dispatch_cycles=6))):
             hub = Hub()
             with self.subTest(reason=reason), hub.dispatch(d):
-                d.recover(task(**meta), reason)
+                d.recover(claimed(task(**meta)), reason)
                 self.assertEqual(hub.matching("bdh", "create"), [])
                 self.assertEqual(hub.matching("bdh", "gate"), [])
                 self.assertIn(reason, str(hub.calls[-1]))
@@ -354,14 +359,16 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
     def test_exhausted_ci_bead_ignores_a_repeat_failure_and_closes_on_recovery(self):
         # dibs#449 review (P1): awaiting_source reopened it on every sync while the job stayed red.
         ref = "github:org/app:nightly:job"
-        row = dict(task(dispatch_attempts=2, dispatch_owner="supervisor"), labels=["github-actions"], external_ref=ref)
+        row = dict(claimed(task(dispatch_attempts=2, dispatch_owner="supervisor")), labels=["github-actions"], external_ref=ref)
         hub = Hub()
         with hub.dispatch(d):
             d.recover(row, "Dispatch exhausted 2 attempts.")
-        args = hub.calls[-1]
-        for value in ("open", "needs:host", "dispatch_owner"):
-            self.assertIn(value, args)
-        self.assertNotIn("dispatch_attempts=0", args)
+        # hub-fc9gy looped all day on 22 Dec: the hub refused one update that reopened and released.
+        marked, released = hub.calls[-2:]
+        for value in ("needs:host", "dispatch_owner"):
+            self.assertIn(value, marked)
+        self.assertNotIn("dispatch_attempts=0", marked)
+        self.assertEqual(released, ("bdh", "unclaim", row["id"]))
 
         failed = sync.observation(ref, "t", "failed", "url", "fact", "done")
         marker = sync.hashlib.sha256(json.dumps([failed[2], failed[4]], sort_keys=True).encode()).hexdigest()[:16]
