@@ -1,7 +1,7 @@
 # Commands that act on the work queue only, so `dibs --space` refuses them.
 # This line is their one definition: the generated wrapper below, the
 # client guide (scripts/docs-gen.js) and hub/enroll.spec.js all read it.
-work_queue_only=(setup agent-hook self-update self-check health doctor conventions unclaim open moved)
+work_queue_only=(setup agent-hook self-update self-check health doctor conventions unclaim open moved pickup)
 # Never hide or overwrite another program. Old clients can still self-update.
 dibs_path=$(command -v dibs || :)
 if [[ -n $dibs_path && $dibs_path != "$bin/dibs" ]] ||
@@ -77,7 +77,7 @@ if [[ -z $space_dir && ${1:-} == attention ]]; then
 fi
 # The native help cannot know the wrapper's own flags; name them first.
 if [[ -z $space_dir && ( ${1:-} == help || ${1:-} == --help || ${1:-} == -h ) ]]; then
-  printf '%s\n' 'dibs doctor [--json]      Check installation and connectivity without updating.' 'dibs moved [--since 24h]  Show progress since your last report.' 'dibs open                 Print the owner page address and open it in a browser.' 'dibs --space NAME COMMAND  Run any command below in a hub space (dibs health lists them).' ''
+  printf '%s\n' 'dibs doctor [--json]      Check installation and connectivity without updating.' 'dibs moved [--since 24h]  Show progress since your last report.' 'dibs open                 Print the owner page address and open it in a browser.' 'dibs pickup --help        Start an agent from cron when a task is waiting for it.' 'dibs --space NAME COMMAND  Run any command below in a hub space (dibs health lists them).' ''
 fi
 if [[ -z $space_dir && ${1:-} == unclaim ]]; then
   export BEADS_HUB_URL="https://$endpoint" BEADS_HUB_TOKEN_FILE="$token_file" BEADS_HUB_PROJECT="$expected_project" BEADS_HUB_CA_FILE="$hub_ca"

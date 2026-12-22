@@ -1248,3 +1248,63 @@ assert claim == holder(2, BEADS_CALLER_SESSION="run-1")
 assert claim != holder(2, BEADS_CALLER_SESSION="run-2")
 `);
 });
+
+test('a refused close says how to keep one session, not to force it (hub-jl5g8)', () => {
+  python(`
+said = lambda holder: m["HELD_CLOSE"].sub(m["explain_held_close"],
+    f'cannot close hub-x: assignee is "{holder}", actor is "bot/shell/b"; reclaim or use --force to override')
+same = said("bot/shell/a")
+assert "BEADS_CALLER_SESSION=" in same and "BEADS_CALLER=" in same, same
+assert "--force" not in same and "dibs show hub-x" in same, same
+other = said("server/claude/a")
+assert other == "cannot close hub-x: server/claude/a holds it. Leave it with them.", other
+`);
+});
+
+test('pickup starts the agent only for waiting work, then blocks a task it cannot finish (hub-4xl42)', (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'pickup-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const fake = join(home, 'bd');
+  writeFileSync(
+    fake,
+    '#!/bin/sh\necho "$@" >> "$HOME/calls"\n[ "$1" = ready ] && cat "$HOME/ready"\nexit 0\n',
+    { mode: 0o755 }
+  );
+  const agent = join(home, 'agent');
+  writeFileSync(
+    agent,
+    '#!/bin/sh\ncat >> "$HOME/prompts"\nenv | grep "^BEADS_" >> "$HOME/leaked"\nexit 1\n',
+    { mode: 0o755 }
+  );
+  python(
+    `
+import os
+from pathlib import Path
+from unittest.mock import patch
+home = Path(${JSON.stringify(home)})
+clock = [1_000_000]
+def run(*flags):
+    return m["pickup"](${JSON.stringify(fake)}, [*flags, "--", ${JSON.stringify(agent)}], now=lambda: clock[0])
+prompts = lambda: (home / "prompts").read_text().count("hub-a") if (home / "prompts").exists() else 0
+with patch.dict(os.environ, HOME=str(home), BEADS_ACTOR="server/shell/x", BEADS_HUB_MACHINE="server"):
+    (home / "ready").write_text("[]")
+    assert run("--label", "handoff-claude") == 0 and prompts() == 0, "nothing waiting"
+    (home / "ready").write_text('[{"id": "hub-a"}]')
+    for n in (1, 2, 3):
+        assert run("--label", "handoff-claude") == 1 and prompts() == n
+        assert run("--label", "handoff-claude") == 0 and prompts() == n, "backs off"
+        clock[0] += 600 * n
+    assert run("--label", "handoff-claude") == 0 and prompts() == 3, "stops after three"
+    assert "update hub-a --status blocked --append-notes" in (home / "calls").read_text()
+    assert "--exclude-type=epic --exclude-label=parked" in (home / "calls").read_text(), "same rules as dibs ready"
+    assert (home / "leaked").read_text() == "", "the agent gets its own identity"
+    assert run("--label", "handoff-claude") == 1 and prompts() == 4, "reopening tries again"
+    for bad in (["--label", "ops"], [], ["--label", "handoff-claude", "--wat", "1"]):
+        try:
+            run(*bad)
+            raise SystemExit("accepted " + str(bad))
+        except ValueError as error:
+            assert "Usage: dibs pickup" in str(error)
+`
+  );
+});
