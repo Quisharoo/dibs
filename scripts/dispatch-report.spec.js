@@ -53,10 +53,6 @@ test('outcome comes from hub state and merged PRs, not agent notes', () => {
   );
   const parked = { ...bead, status: 'blocked', labels: ['parked'] };
   assert.equal(outcome(parked, []), 'parked');
-  assert.equal(
-    outcome({ ...parked, metadata: { recovery: 'dispatch-recovery:x' } }, []),
-    'dropped'
-  );
 });
 
 test('queue wait runs from labelling to first start; flags waits over 1 h, orphans and dead claims', () => {

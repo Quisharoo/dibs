@@ -1417,9 +1417,9 @@ class Heartbeat(unittest.TestCase):
 
 
 class ParkLabel(unittest.TestCase):
-    def test_recovery_clear_refreshes_before_reopening(self):
+    def test_wait_clear_refreshes_before_reopening(self):
         row = dict(id="hub-1", status="blocked", labels=["parked"], metadata={})
-        for change in (dict(assignee="other"), dict(metadata=dict(recovery="hold")), {}):
+        for change in (dict(assignee="other"), dict(metadata=dict(pr="7")), {}):
             with self.subTest(change=change), patch.object(sync, "command") as command:
                 command.return_value = [dict(row, revision=17, **change)]
                 sync.park_label(row, True)
@@ -1434,7 +1434,7 @@ class ParkLabel(unittest.TestCase):
             (dict(metadata=dict(verify_pr="7"), labels=[]), ["--status", "blocked", "--add-label", "parked"]),
             (dict(metadata=dict(awaiting_source=True), labels=["ops"]), ["--status", "blocked", "--add-label", "parked"]),
             (dict(metadata={}, labels=["parked"]), ["--status", "open", "--remove-label", "parked"]),
-            (dict(metadata=dict(recovery=None), labels=["parked"]), ["--status", "open", "--remove-label", "parked"]),
+            (dict(metadata=dict(pr=None), labels=["parked"]), ["--status", "open", "--remove-label", "parked"]),
             (dict(metadata=dict(pr="3"), labels=["parked"]), ["--status", "blocked", "--add-label", "parked"]),
             (dict(status="blocked", metadata=dict(pr="3"), labels=["parked"]), None),
             (dict(status="blocked", metadata={}, labels=["parked"]), ["--status", "open", "--remove-label", "parked"]),

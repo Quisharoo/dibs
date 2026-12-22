@@ -237,11 +237,96 @@ class ConflictingRepair(unittest.TestCase):
         dispatch.publish(self.row, "org/app", self.root, self.sha, "Merged main")
         self.assertEqual(self.git("rev-parse", "HEAD^2"), self.main)
 
-    def test_nothing_to_merge_and_unpublished_merges_leave_a_clean_checkout(self):
+    def test_nothing_to_merge(self):
         self.git("checkout", "-q", "--detach", self.main)
         self.assertIsNone(dispatch.merge_base("org/app", "hub-43", self.root, "42", "main"))
-        self.git("checkout", "-q", "--detach", self.sha)
-        self.merge()
-        dispatch.abort_merge(self.root)
-        self.assertEqual(self.git("status", "--porcelain"), "")
-        self.assertEqual(self.git("rev-parse", "HEAD"), self.sha)
+
+
+class DisposableCheckout(unittest.TestCase):
+    """A leftover checkout used to block its task until someone inspected it (hub-lap0)."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        home = Path(temp.name).resolve()
+        self.enterContext(patch.dict(os.environ, dict(HOME=str(home), PATH=os.environ["PATH"],
+                                                      GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file"), clear=True))
+        self.source, self.origin = home / "code/app", home / "origin.git"
+        self.root = home / "code/.dispatch/app/hub-43"
+        self.patch = home / "hub-43.patch"
+        for name, value in (("HOME", home), ("LOG", home), ("WORKER_USER", None), ("ARCHIVE", None)):
+            self.enterContext(patch.object(dispatch, name, value))
+        self.row = dict(id="hub-43", title="Fix", status="open", issue_type="task", assignee=None, revision=1,
+                        labels=["dispatch", "repo:app"], metadata={})
+        self.hub = Hub([self.row])
+        self.enterContext(self.hub.dispatch(dispatch, real_git=True))
+        real = dispatch.call
+        self.enterContext(patch.object(dispatch, "call", lambda *args, cwd=None: (
+            "https://github.com/org/app" if args[:3] == ("git", "remote", "get-url") else real(*args, cwd=cwd))))
+        dispatch.call("git", "init", "-q", "--bare", "-b", "main", str(self.origin))
+        dispatch.call("git", "init", "-q", "-b", "main", str(self.source))
+        for args in (("config", "user.name", "Test"), ("config", "user.email", "test@example.com"),
+                     ("remote", "add", "origin", str(self.origin))):
+            self.git(*args)
+        (self.source / "file").write_text("old\n")
+        self.git("add", "file")
+        self.git("commit", "-q", "-m", "chore: initial")
+        self.git("push", "-q", "origin", "main")
+
+    def git(self, *args, cwd=None):
+        return dispatch.call("git", *args, cwd=cwd or self.source)
+
+    def run_task(self, text="new\n", **report):
+        def work(row, repo, root, sha):
+            self.assertEqual(self.git("status", "--porcelain", cwd=root), "", "A run must start clean")
+            if text:
+                (root / "file").write_text(text)
+            return dict(dict(result="done", summary="Fixed"), **report)
+
+        with patch.object(dispatch, "work", side_effect=work):
+            dispatch.dispatch(self.row, "org/app")
+
+    def assert_saved(self, text):
+        self.assertFalse(self.root.exists())
+        self.assertEqual(len(self.git("worktree", "list").splitlines()), 1)
+        self.git("apply", str(self.patch))
+        self.assertEqual((self.source / "file").read_text(), text)
+        self.git("checkout", "-q", "file")
+        self.assertIn(("bdh", "update", "hub-43", "--append-notes", f"Unpublished changes saved in {self.patch}."),
+                      self.hub.calls)
+
+    def test_failed_publication_saves_a_patch_and_the_next_run_publishes(self):
+        hook = self.source / ".git/hooks/commit-msg"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook.chmod(0o755)
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.run_task()
+        self.assert_saved("new\n")
+        self.assertEqual(self.row["status"], "open")
+        hook.unlink()
+        self.run_task()
+        self.assertEqual(self.row["metadata"]["pr"], "42")
+        self.assertFalse(self.root.exists())
+
+    def test_failed_push_saves_the_commit(self):
+        self.git("remote", "set-url", "--push", "origin", str(self.origin) + "-gone")
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.run_task()
+        self.assert_saved("new\n")
+
+    def test_stuck_worker_leaves_a_patch_and_no_checkout(self):
+        self.run_task(result="stuck", summary="No access")
+        self.assert_saved("new\n")
+
+    def test_checkout_from_a_crash_is_saved_then_replaced(self):
+        root, _ = dispatch.checkout("org/app", "hub-43")
+        (root / "file").write_text("crashed\n")
+        Path(self.git("rev-parse", "--absolute-git-dir", cwd=root), "index.lock").touch()
+        self.run_task(text="")
+        self.assert_saved("crashed\n")
+
+    def test_never_deletes_outside_the_dispatch_folder(self):
+        with self.assertRaisesRegex(ValueError, "Not a dispatch checkout"):
+            dispatch.discard("org/app", "hub-43", self.source, "HEAD")
+        self.assertTrue(self.source.exists())
