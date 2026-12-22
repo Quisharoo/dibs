@@ -46,8 +46,10 @@
   `--help`, served conventions, the error message), not in a docs page; docs
   keep bootstrap and generated reference only
   ([decision 0009](docs/decisions/0009-docs-bootstrap-only.md)).
-- The README only routes an agent to the right page. Change it only when a route
-  is added or removed; put feature facts on the page they affect.
+- The README opens with a short pitch for people (summary, "Things to try", "Get
+  started"), then routes agents. Keep the pitch. Change the agent table only
+  when a route is added or removed, and put new facts in the page that owns
+  them.
 - Run `npm run setup` and `npm run all` before handoff. The aggregate check
   includes the secret scan and hub tests.
 
