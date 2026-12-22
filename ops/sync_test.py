@@ -412,7 +412,11 @@ class Unlanded(unittest.TestCase):
             sync.reconcile(item, {}, True)
         create, = [c for c in calls if c[:2] == ("bdh", "create")]
         labels = create[create.index("--labels") + 1]
-        self.assertEqual(labels, "ci,github-pr,repo:onemore,dispatch")
+        self.assertEqual(labels, "ci,unlanded-commits,repo:onemore,dispatch")
+        # Dispatch would refuse a github-pr task with no open PR to repair.
+        import dispatch
+        row = {"external_ref": "github:o/onemore:unlanded:7", "labels": labels.split(",")}
+        self.assertIsNone(dispatch.repair_target(row, "o/onemore"))
 
 
 class AutoMerge(unittest.TestCase):

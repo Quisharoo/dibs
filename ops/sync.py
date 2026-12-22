@@ -1274,7 +1274,11 @@ def reconcile(item, existing, apply):
     else:
         source = ref.split(":", 1)[0]
         area = {"vps-health": "ops", "sentry": "app", "github": "ci", "testflight": "ci", "betterstack": "ops", "beads-hub": "ops"}[source]
-        label = ("github-pr" if ":pr:" in ref or ":unlanded:" in ref else "github-actions") if source == "github" else source
+        label = ("github-pr" if ":pr:" in ref else "github-actions") if source == "github" else source
+        if ":unlanded:" in ref:
+            # Not github-pr: dispatch repairs that label in the original PR, and this
+            # one is merged. The worker opens a new PR from main, like any task.
+            label = "unlanded-commits"
         if source == "beads-hub":
             label = "beads-hub"
         if source in {"vps-health", "beads-hub"}:
