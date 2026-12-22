@@ -331,3 +331,23 @@ test('a custom space gate policy applies only there and reloads', async (t) => {
   assert.equal(invalid.status, 503);
   assert.ok(invalid.text.includes('space-house-policy.json'));
 });
+
+test('activity stays within the selected Space and requires list access', async (t) => {
+  const { call, calls, desk, directory } = await hub(t);
+  const path = '/house/v0/beads/activity';
+  assert.equal((await call(path, desk)).status, 403);
+  assert.equal(calls.length, 0);
+  const file = join(directory, 'cli.json');
+  const registry = JSON.parse(await readFile(file, 'utf8'));
+  registry.desk.grants.house = ['list'];
+  await writeFile(file, JSON.stringify(registry));
+  const result = await call(path, desk);
+  assert.equal(result.status, 200);
+  assert.equal(JSON.parse(result.text).ready.unavailable, 'not_granted');
+  assert.equal(calls.length, 2);
+  for (const entry of calls) {
+    assert.equal(entry.project, 'house-project');
+    assert.equal(entry.token, 'Bearer house-internal');
+    assert.match(entry.url, /18201\/v0\/beads\/issues\?/);
+  }
+});

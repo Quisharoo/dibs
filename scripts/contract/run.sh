@@ -178,6 +178,11 @@ check 'update claimed work' bd update "$id" --notes 'contract notes'
 check 'incomplete human gate names missing field' grep -q done_when <<< "$(bd gate create --type=human --blocks "$id" --reason '{"kind":"task","what":"Sign in","when_where":"Laptop, 2 minutes","steps":["Open Settings"]}' 2>&1 || true)"
 gate=$(bd gate create --type=human --blocks "$id" --reason '{"kind":"task","what":"Sign in","when_where":"Laptop, 2 minutes","steps":["Open Settings"],"done_when":"Account is shown"}'  --json 2>/dev/null | jq -r '.id // .gate.id // empty' || true)
 check 'human gate create' test -n "$gate"
+check 'activity reads a real claim, ready page and the gate question' jq -e --arg id "$id" --arg gate "$gate" '
+  (.ready.count >= 0 and .ready.unavailable == null) and
+  any(.work.current[]; .id == $id) and
+  any(.inbox.items[]; .id == $gate and .headline == "Sign in" and .blocks == $id)' \
+  <<< "$(bdh_session holder activity --json)"
 check 'human gate listed' grep -q -- "${gate:-no gate id}" <<< "$(bd gate list 2>&1)"
 open_gates() {
   node --input-type=module -e "

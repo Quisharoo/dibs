@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { z } from 'zod';
+import { activity } from './activity.js';
 import { readTokenFile } from './cache.js';
 import { ClaimConflict, guardClaim } from './claim-guard.js';
 import {
@@ -874,6 +875,29 @@ export async function registerTools(
   const available = Object.entries(TOOLS).filter(([name]) =>
     allowed.includes(name)
   );
+  if (allowed.includes('list')) {
+    server.registerTool(
+      prefix + 'activity',
+      {
+        description:
+          'Read current holders, expired and unleased tasks, blocked work, ready IDs and human gate headlines in this Space. Counts cover one page per section. Check truncated and unavailable before reporting totals.',
+        inputSchema: z.strictObject({}),
+        annotations: { readOnlyHint: true }
+      },
+      async () => {
+        const result = await activity(
+          (path, params) =>
+            gateway(path === '/ready' ? 'ready' : 'list', actor, {
+              method: 'GET',
+              path,
+              params
+            }),
+          allowed.includes('ready')
+        );
+        return { content: [{ type: 'text', text: JSON.stringify(result) }] };
+      }
+    );
+  }
   if (['create', 'dep_add', 'show'].every((name) => allowed.includes(name))) {
     available.push([
       'create_batch',

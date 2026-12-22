@@ -827,6 +827,7 @@ test('binds tokens from connectors that omit resource to the MCP audience', asyn
       .map(/** @param {{name: string}} tool */ (tool) => tool.name)
       .sort(),
     [
+      'activity',
       'claim',
       'close',
       'comment',

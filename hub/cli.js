@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { z } from 'zod';
+import { activity } from './activity.js';
 import { authenticate } from './automation.js';
 import { readTokenFile } from './cache.js';
 import { ClaimConflict, guardClaim } from './claim-guard.js';
@@ -358,12 +359,14 @@ function mountGateway(app, directory, send, options) {
       return refuse(res, 404, 'not_found', 'Unknown route.');
     let target = req.originalUrl.slice(base.length);
     const path = target.split('?')[0];
-    const operation =
-      path.startsWith(prefix) &&
-      !target.includes('#') &&
-      routes.find((route) =>
-        route.pattern.test(req.method + ' ' + path.slice(prefix.length))
-      )?.operation;
+    const snapshot = req.method === 'GET' && target === prefix + 'activity';
+    const operation = snapshot
+      ? 'issues.list'
+      : path.startsWith(prefix) &&
+        !target.includes('#') &&
+        routes.find((route) =>
+          route.pattern.test(req.method + ' ' + path.slice(prefix.length))
+        )?.operation;
     if (!operation || !tools.includes(operation))
       return refuse(
         res,
@@ -544,6 +547,33 @@ function mountGateway(app, directory, send, options) {
       const streaming = operation === 'events.watch';
       const controller = new AbortController();
       res.once('close', () => controller.abort());
+      if (snapshot) {
+        const signal = AbortSignal.any([
+          controller.signal,
+          AbortSignal.timeout(15000)
+        ]);
+        const summary = await activity(async (path, params) => {
+          const url = new URL(core + '/v0/beads' + path);
+          for (const [key, value] of Object.entries(params))
+            for (const part of Array.isArray(value) ? value : [value])
+              url.searchParams.append(key, String(part));
+          const result = await send(url, {
+            method: 'GET',
+            redirect: 'error',
+            signal,
+            headers: {
+              Authorization: 'Bearer ' + token,
+              'Bd-Project-Id': project
+            }
+          });
+          if (!result.ok) {
+            await result.body?.cancel();
+            throw new Error('Activity read failed');
+          }
+          return result.json();
+        }, tools.includes('ready.list'));
+        return res.set('Cache-Control', 'no-store').json(summary);
+      }
       const result = await send(core + target, {
         method: req.method,
         body,

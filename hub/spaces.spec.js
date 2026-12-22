@@ -170,6 +170,22 @@ test('space tool ceiling applies even to a broader saved grant', async (t) => {
   const result = await (
     await post('/garden/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' })
   ).json();
-  assert.equal(result.result.tools.length, 1);
-  assert.equal(result.result.tools[0].name, 'list');
+  assert.deepEqual(
+    result.result.tools
+      .map(/** @param {{name:string}} tool */ (tool) => tool.name)
+      .sort(),
+    ['activity', 'list']
+  );
+  const summary = await (
+    await post('/garden/mcp', {
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: { name: 'activity', arguments: {} }
+    })
+  ).json();
+  assert.equal(
+    JSON.parse(summary.result.content[0].text).ready.unavailable,
+    'not_granted'
+  );
 });
