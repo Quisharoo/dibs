@@ -12,7 +12,7 @@ rejected, and when to change course.
 | Record                                                                                     | Status                       |
 | ------------------------------------------------------------------------------------------ | ---------------------------- |
 | [0001 Owner PRs merge and deploy themselves](0001-unattended-landing.md)                   | Accepted 2026-12-14          |
-| [0002 Decisions reach the owner only through the inbox](0002-decision-inbox.md)            | Accepted 2026-12-14          |
+| [0002 Decisions reach the owner only through the owner page](0002-decision-inbox.md)       | Accepted 2026-12-14          |
 | [0003 No budgets, no dashboards](0003-capacity-and-visibility.md)                          | Accepted 2026-12-14, amended |
 | [0004 Claims follow activity, for any agent](0004-claims-follow-activity.md)               | Accepted 2026-12-14          |
 | [0005 One repo owns the loop](0005-one-repo-owns-the-loop.md)                              | Accepted, done 2026-12-16    |

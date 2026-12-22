@@ -7,6 +7,7 @@ import { authenticate } from './automation.js';
 import { readTokenFile } from './cache.js';
 import { ClaimConflict, guardClaim } from './claim-guard.js';
 import { bearerToken } from './http.js';
+import { FORGED_ANSWER, forgesAnswer } from './inbox.js';
 import {
   invalidPolicy,
   loadPolicy,
@@ -455,6 +456,8 @@ function mountGateway(app, directory, send, options) {
           actor,
           parking ? 'update' : undefined
         );
+        if (forgesAnswer(input))
+          return refuse(res, 400, 'invalid_argument', FORGED_ANSWER);
         const reason = policy && refusal(policy, operation, input, actor);
         if (reason) return refuse(res, 400, 'invalid_argument', reason);
         if (operation === 'issues.addComment') input.author = holder;

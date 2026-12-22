@@ -406,12 +406,13 @@ backup_unit=beads-hub-backup.service
 timer=beads-hub-backup.timer
 all_units=(beads-hub.slice "${services[@]}" "$public_unit" "$backup_unit" "$timer")
 # Each is a .timer and the .service it starts. Older releases may lack some.
-jobs=(beads-hub-reclaim beads-hub-gate-alerts beads-hub-handoff-wake beads-hub-ops-sync beads-hub-weekly)
+jobs=(beads-hub-reclaim beads-hub-handoff-wake beads-hub-ops-sync beads-hub-weekly)
 # Auto-deploy runs this script, so a deploy never stops it, only (re)enables it.
 autodeploy=beads-hub-autodeploy
 # No release ships these any more. A deploy stops them and removes their files.
 retired_units=(beads-hub-telegram.service beads-hub-digest.timer beads-hub-digest.service
-  beads-hub-activity-feed.timer beads-hub-activity-feed.service)
+  beads-hub-activity-feed.timer beads-hub-activity-feed.service
+  beads-hub-gate-alerts.timer beads-hub-gate-alerts.service)
 release_units=("${retired_units[@]}" "${jobs[@]/%/.timer}" "${jobs[@]/%/.service}" beads-hub-household.service beads-hub-space@.service
   "$autodeploy.timer" "$autodeploy.service")
 prior_public_active=0

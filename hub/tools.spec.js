@@ -702,7 +702,14 @@ test('a refused close names its cause, and an over-long reason is caught first (
     }),
     /at most 255 characters/
   );
-  assert.equal(posts, 0, 'nothing was sent for an over-long reason');
+  await assert.rejects(
+    invokeTool(gateway, 'close', 'pro', {
+      id: 'hub-c1',
+      reason: 'Go (answered by owner)'
+    }),
+    /Only the owner page signs an answer/
+  );
+  assert.equal(posts, 0, 'nothing was sent for either refused reason');
   await assert.rejects(
     invokeTool(gateway, 'close', 'pro', { id: 'hub-c1', reason: 'done' }),
     (error) =>

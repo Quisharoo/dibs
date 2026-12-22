@@ -654,7 +654,7 @@ Set `"human_gate": false` to accept any reason, or replace the format:
 ```
 
 `schema` is a JSON Schema; every example must pass it, or the policy is invalid.
-The inbox renders only Principle 5 gates as cards; others show their raw text.
+The owner page lays out only Principle 5 gates; others show their raw text.
 
 Work uses `~/.config/beads-hub/policy.json`. To set a separate policy for a task
 space such as garden, put `{"human_gate": false}` or the custom policy above in
@@ -797,19 +797,13 @@ or back up additional spaces.
 
 For multiple approvers, create a private `people.json` beside `enroll.json`
 (mode 0600). The owner keeps the sign-in from `enroll.json` and any existing
-passkeys. Give each member a separate sign-in. For example, on a Tailscale hub
-with a GitHub decision inbox, replace the placeholders in this file.
+passkeys. Give each member a separate sign-in. For example, on a Tailscale hub,
+replace the placeholders in this file.
 
 ```json
 {
-  "owner": { "name": "alex", "github": "first-login" },
-  "members": [
-    {
-      "name": "sam",
-      "tailscale": "member@example.test",
-      "github": "second-login"
-    }
-  ],
+  "owner": { "name": "alex" },
+  "members": [{ "name": "sam", "tailscale": "member@example.test" }],
   "approvals_required": 2
 }
 ```
@@ -830,109 +824,35 @@ before the request expires. The second reviewer can open the request from
 `/admin`. New OAuth actors include the approving names. Machine and agent grants
 record `approved_by` alongside the existing client identity.
 
-Map each person's `github` login and include that account in the GitHub
-channel's approver list. Configure enough distinct people. Only the closer's own
-answer counts. With two approvals the hub posts a fresh copy for the next
-person. Pick the same option or repeat the same text. A different answer starts
-a new pair. Editing the question discards pending votes. The resolution names
-both people. The rule covers inbox answers and connection approvals. Direct
-Beads writes, including manual gate resolution, remain separate privileged
-operations. Without the file, the existing owner and channel rules apply.
+`approvals_required` covers connection approvals only. The owner alone answers
+human gates. Direct Beads writes remain separate privileged operations.
 
-## Human gate alerts
+## Human gates
 
-The owner answers human gates on the owner page. Gates the page cannot answer go
-to their approvers as GitHub issues
-([Choose decision channels](#choose-decision-channels)). Agents raise one with
+The owner answers human gates on the owner page, under “Needs your answer”.
+Nothing is pushed: `dibs moved` and each session start show how many wait.
+Agents raise one with
 `dibs gate create --type=human --blocks <id> --reason '<JSON>'`, passing
 [task or decision JSON](../hub/conventions.md.example); `dibs conventions`
-prints the syntax even on a hub without `conventions.md`. Closing a task queues
-verification. A decision resolves to the option the approver picks, or to the
-recommended one when they accept without choosing. A gate resolved in Beads
-closes its ask.
+prints the syntax even on a hub without `conventions.md`.
+
+The answer is added to each waiting task's notes, the task gets the `dispatch`
+label and the gate closes. Finishing a task gate queues its verification.
+Picking an option with a `close` outcome closes the waiting tasks instead. A
+task with metadata `inbox_follow_up=external` belongs to its own job, so it gets
+the note and no `dispatch` label.
+
+A gate answered on the page closes with a reason ending in
+`(answered by <name>)`, unless the answer is over 255 characters: then the
+reason points to the task's notes. The hub refuses that signature from every
+client, so a job can require it before acting on an answer.
 
 ### Enroll the hub host's own `dibs`
 
-`beads-hub-gate-alerts.service` applies answers directly to the local core with
-the hub's `gateway-token`, so answers need no client on the hub host.
-Auto-deploy does: it files its failure and deferral beads through `dibs` in the
-hub user's `~/.local/bin`. Enroll it once with write access, as
+Auto-deploy files its failure and deferral beads through `dibs` in the hub
+user's `~/.local/bin`. Enroll it once with write access, as
 [core setup, step 7](core-setup.md#steps) describes, and check that
 `dibs health` there shows `write=ok`.
-
-### Timer
-
-`beads-hub-gate-alerts.timer` syncs open gates
-([schedule](core-setup.md#what-a-default-deploy-also-starts)). Without channel
-configuration it logs the required files and sends nothing. Check
-`journalctl --user -u beads-hub-gate-alerts` for errors. The admin page lists
-open gates under “Needs your answer”.
-
-It polls instead of following `events:watch` because the events journal is off,
-and enabling it adds a journal write to every mutation. Revisit if: something
-else needs the journal.
-
-## Choose decision channels
-
-Decisions reach approvers through the channels named in
-`~/.config/beads-hub/channels.json` (mode 600):
-
-```json
-{ "decisions": ["github"] }
-```
-
-GitHub is the only channel. Without the file the hub uses it when
-`inbox-app.env` and `inbox-app.pem` exist, as before. A listed channel that is
-unknown, or whose own configuration is missing, stops the run with an error
-naming it. Each channel keeps durable state under
-`~/.local/state/beads-hub/channels/<name>/`.
-
-Channels:
-
-| Name     | Config file (mode 600)           | How answers arrive                       |
-| -------- | -------------------------------- | ---------------------------------------- |
-| `github` | `inbox-app.env`, `inbox-app.pem` | Closing or commenting on the inbox issue |
-
-### GitHub
-
-Each open gate becomes one issue in a private inbox repository, opened by a
-GitHub App. Placeholders below: `<owner>` is your account or organisation,
-`<inbox>` the repository.
-
-1. Create a **private** repository `<owner>/<inbox>` for the inbox alone. Gate
-   text and evidence land there.
-2. Create a GitHub App under **Settings → Developer settings → GitHub Apps → New
-   GitHub App** (for an organisation, under its settings). Any name and homepage
-   URL. Turn **Webhook** off. Under **Repository permissions** set **Issues** to
-   **Read and write**; **Metadata** read-only is added for you. Nothing else.
-   Allow installation only on this account.
-3. On the App's page note the **App ID**, then **Generate a private key**. Move
-   the downloaded `.pem` to the hub as `~/.config/beads-hub/inbox-app.pem`
-   (mode 0600) and delete other copies.
-4. **Install App**, choose **Only select repositories** and pick `<inbox>`.
-5. Write `~/.config/beads-hub/inbox-app.env` (mode 0600):
-
-   ```sh
-   INBOX_APP_ID=<App ID>
-   INBOX_REPO=<owner>/<inbox>
-   # Optional. Who is assigned and may answer; defaults to the repo owner.
-   INBOX_ASSIGNEE=<github login>
-   # Optional. Up to ten logins with access to the repo; replaces the above
-   # for every gate, pending ones included.
-   INBOX_APPROVERS=<login>,<login>
-   ```
-
-6. Put `github` first in `channels.json`, or leave the file out: GitHub is the
-   default when both files exist.
-
-Close an issue to accept: a task reports done, a decision takes the recommended
-option. To choose differently, comment first as a listed approver; the last such
-comment wins. By default any approver can close it, and the hub reopens issues
-closed by anyone else. Tokens are minted per run, scoped to the inbox repo and
-issues.
-
-To add another channel, implement `DecisionChannel` in `hub/inbox.js`, register
-it in `hub/channels.js` and pass `channelContract` from `hub/inbox-contract.js`.
 
 ## Wake an agent for its handoffs
 

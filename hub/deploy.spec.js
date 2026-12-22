@@ -863,11 +863,7 @@ test('a default install schedules only the jobs that work without setup', async 
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(
     await enabledTimers(home),
-    [
-      'beads-hub-backup.timer',
-      'beads-hub-gate-alerts.timer',
-      'beads-hub-reclaim.timer'
-    ],
+    ['beads-hub-backup.timer', 'beads-hub-reclaim.timer'],
     'An optional job is on only once its configuration exists (one small core): name the file it needs as ConditionPathExists in its .timer, which deploy.sh start_jobs reads'
   );
 });
@@ -887,7 +883,6 @@ test('a deploy turns on the optional jobs whose configuration exists', async (t)
   assert.deepEqual(await enabledTimers(home), [
     'beads-hub-autodeploy.timer',
     'beads-hub-backup.timer',
-    'beads-hub-gate-alerts.timer',
     'beads-hub-handoff-wake.timer',
     'beads-hub-ops-sync.timer',
     'beads-hub-reclaim.timer',
@@ -904,7 +899,9 @@ test('a deploy stops and removes units no release ships any more', async (t) => 
     'beads-hub-digest.timer',
     'beads-hub-digest.service',
     'beads-hub-activity-feed.timer',
-    'beads-hub-activity-feed.service'
+    'beads-hub-activity-feed.service',
+    'beads-hub-gate-alerts.timer',
+    'beads-hub-gate-alerts.service'
   ];
   for (const unit of retired) await writeFile(join(units, unit), '');
 
