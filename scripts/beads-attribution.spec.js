@@ -343,7 +343,8 @@ m = runpy.run_path(sys.argv[1])
 ${source}`,
       script
     ],
-    { encoding: 'utf8' }
+    // A run inside Codex must not find that thread's own transcript.
+    { encoding: 'utf8', env: { ...process.env, CODEX_THREAD_ID: '' } }
   ).trim();
 }
 
@@ -910,6 +911,59 @@ for resumed, lock_age, idle_so_far, stops in ((True, 400, 0, True), (False, 400,
         except StopIteration:
             stopped = False
     assert stopped == stops, (resumed, lock_age, idle_so_far, stopped)
+`
+  );
+});
+
+test('a Codex claim follows its own thread, not the shared app server (hub-p0eh5)', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'bdh-codex-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  python(
+    `
+import os, tempfile
+from contextlib import ExitStack
+from pathlib import Path
+from subprocess import CompletedProcess
+from unittest.mock import patch
+heartbeat = m["heartbeat"]
+thread = "01a10b14-b791-79f2-b2f0-7610a679e241"
+home = Path(${JSON.stringify(dir)})
+day = home / "sessions" / "2026" / "10" / "05"
+day.mkdir(parents=True)
+rollout = day / f"rollout-2026-10-05T09-01-09-{thread}.jsonl"
+rollout.write_text("{}")
+found = m["codex_transcript"]({"CODEX_THREAD_ID": thread, "CODEX_HOME": str(home)})
+assert found == rollout, found
+assert m["codex_transcript"]({"CODEX_THREAD_ID": "../../x", "CODEX_HOME": str(home)}) is None
+assert m["codex_transcript"]({}) is None
+# The app server stays busy throughout; only the thread's transcript decides.
+for writing, kept in ((False, False), (True, True)):
+    now = [0]
+    os.utime(rollout, (1e9,) * 2)
+    with tempfile.NamedTemporaryFile() as lock, ExitStack() as stack:
+        def snapshot(*args):
+            return {10: m["Process"](10, 1, "start", "S", "codex", "%.2f" % (60.0 * now[0]))}
+        def advance(seconds):
+            now[0] += seconds
+            os.utime(lock.name, (1e9 + now[0],) * 2)  # the holder keeps naming the bead
+            if writing:
+                os.utime(rollout, (1e9 + now[0],) * 2)
+            if now[0] > 1200:
+                raise StopIteration
+        stack.enter_context(patch.dict(os.environ, BEADS_HUB_IDLE_SECONDS="600", CODEX_THREAD_ID=thread,
+                                       CODEX_HOME=str(home)))
+        stack.enter_context(patch.dict(heartbeat.__globals__, processes=snapshot))
+        stack.enter_context(patch("time.monotonic", side_effect=lambda: now[0]))
+        stack.enter_context(patch("time.time", side_effect=lambda: 1e9 + now[0]))
+        stack.enter_context(patch("time.sleep", side_effect=advance))
+        stack.enter_context(patch("subprocess.run", side_effect=lambda *a, **k: CompletedProcess(a, 0)))
+        try:
+            heartbeat("fake", lock.fileno(), 10, "start", "test")
+            stopped = True
+        except StopIteration:
+            stopped = False
+    assert stopped != kept, (writing, now[0])
+    assert kept or now[0] < 700, now[0]
 `
   );
 });

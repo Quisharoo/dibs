@@ -190,6 +190,20 @@ def script_version():
     return stat.st_ino, stat.st_mtime_ns, stat.st_size
 
 
+def codex_transcript(env=os.environ):
+    """The Codex thread's own transcript, which Codex appends to while that thread
+    works. The process holding a Codex claim is the app server, shared by every
+    Codex thread and never idle, so its CPU says nothing about this thread."""
+    thread = env.get("CODEX_THREAD_ID", "")
+    if not re.fullmatch(r"[0-9a-fA-F-]{8,64}", thread):
+        return None
+    root = Path(env.get("CODEX_HOME") or Path.home() / ".codex") / "sessions"
+    try:
+        return max(root.glob(f"*/*/*/rollout-*-{thread}.jsonl"), key=lambda p: p.stat().st_mtime, default=None)
+    except OSError:
+        return None
+
+
 def tree_cpu(pid, snapshot):
     """CPU seconds by (PID, start time) for the holder and its descendants."""
     children = {}
@@ -242,6 +256,7 @@ def heartbeat(binary, inherited_lock, pid, started, bead, idle_so_far=None):
     used = 0.0
     version = script_version()
     launcher = os.environ.get("DIBS_LOCAL_LAUNCHER")
+    transcript = codex_transcript()
     while os.fstat(inherited_lock).st_nlink:
         # Only the local trial has a foreground launcher. A remote transport
         # failure alone is not evidence that a shared hub has shut down.
@@ -268,7 +283,14 @@ def heartbeat(binary, inherited_lock, pid, started, bead, idle_so_far=None):
         holder = snapshot.get(pid)
         if not holder or holder.started != started or holder.state.startswith("Z"):
             return
-        if sample:
+        if sample and transcript:
+            # A Codex thread is idle when its transcript stops growing (hub-p0eh5).
+            try:
+                if time.time() - transcript.stat().st_mtime >= idle_seconds:
+                    return
+            except OSError:
+                return  # the thread's transcript is gone
+        elif sample:
             current_cpu = tree_cpu(pid, snapshot)
             delta = activity(previous, current_cpu)
             previous = current_cpu
@@ -280,6 +302,7 @@ def heartbeat(binary, inherited_lock, pid, started, bead, idle_so_far=None):
                 last_change = now
             if now - last_change >= idle_seconds:
                 return
+        if sample:
             # A busy session that moved on to other work still uses CPU, so
             # the claim also needs the holder to keep naming the bead.
             try:
