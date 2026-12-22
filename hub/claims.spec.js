@@ -49,7 +49,7 @@ const abandoned = {
   metadata: { pr: 3276 }
 };
 
-test('held claims are open or in-progress beads with a holder, stalest first, across pages', async (t) => {
+test('held claims are unclosed beads with a holder, stalest first, across pages', async (t) => {
   const directory = await hub(t);
   const fresh = {
     ...abandoned,
@@ -88,7 +88,10 @@ test('held claims are open or in-progress beads with a holder, stalest first, ac
     ]
   );
   assert.equal(calls.length, 2);
-  assert.match(calls[0].path, /status=in_progress&status=open/);
+  assert.match(
+    calls[0].path,
+    /status=in_progress&status=open&status=blocked&status=deferred/
+  );
   assert.match(calls[1].path, /cursor=c2/);
   assert.equal(calls[0].headers.get('Authorization'), 'Bearer internal');
   assert.equal(calls[0].headers.get('Bd-Project-Id'), 'project-1');
@@ -121,11 +124,36 @@ test('a release is one write, fenced on the revision and holder core just read, 
     expected_assignee: abandoned.assignee,
     patch: {
       assignee: '',
-      status: 'open',
       append_notes:
         "Released pro/codex/671beb9b69f9's claim (owner via /admin): holder idle since Dec 17"
     }
   });
+});
+
+test('a release reopens work in progress but never unblocks a blocked bead', async (t) => {
+  const directory = await hub(t);
+  for (const [status, patched] of [
+    ['in_progress', 'open'],
+    ['blocked', undefined],
+    ['deferred', undefined]
+  ]) {
+    const { send, calls } = core({
+      'GET issues/hub-aki': () =>
+        Response.json({ ...abandoned, status, revision: '1' }),
+      'PATCH issues/hub-aki': () => Response.json({})
+    });
+    const choice = {
+      id: 'hub-aki',
+      holder: abandoned.assignee,
+      updated: abandoned.updated_at
+    };
+    assert.equal(
+      await releaseClaim(directory, 'p', choice, 'http://core', send),
+      'released'
+    );
+    assert.equal(calls[1].body.patch.assignee, '');
+    assert.equal(calls[1].body.patch.status, patched);
+  }
 });
 
 test('a release writes nothing when the claim moved or was taken again since the page loaded', async (t) => {

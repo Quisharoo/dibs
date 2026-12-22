@@ -321,55 +321,18 @@ def touch_named_claims(args):
                 touch(heartbeat_lock(word))
 
 
-UNCLAIM_USAGE = 'Usage: bdh unclaim <id> [--json] | bdh unclaim <id> --force --reason "<why>" [--json]'
-
-
 def unclaim_arguments(args):
-    """(bead, want_json, force, reason) for the hub's unclaim, or None to
-    leave the command to the native client."""
-    ids, want_json, force, reason = [], False, False, None
-    words = iter(args)
-    for arg in words:
-        if arg == "--json":
-            want_json = True
-        elif arg == "--force":
-            force = True
-        elif arg in ("--reason", "-r"):
-            reason = next(words, None)
-        elif arg.startswith("--reason="):
-            reason = arg.partition("=")[2]
-        else:
-            ids.append(arg)
+    """(bead, want_json) for the hub's unclaim, or None to leave the command
+    to the native client."""
+    ids = [arg for arg in args if arg != "--json"]
     if len(ids) != 1 or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", ids[0]):
         return None
-    return ids[0], want_json, force, reason
+    return ids[0], "--json" in args
 
 
-def current_holder(binary, bead):
-    rows = json.loads(subprocess.check_output([binary, "show", bead, "--json"], timeout=20))
-    row = rows[0]
-    # An open task can still carry the assignee of a worker that stopped
-    # without releasing it; that stale holder is releasable too.
-    if row.get("status") not in ("in_progress", "open") or not row.get("assignee"):
-        raise ValueError(f"{bead} is {row.get('status')} with no claim to release")
-    return row["assignee"]
-
-
-def unclaim(bead, want_json, binary=None, force=False, reason=None):
+def unclaim(bead, want_json):
     # bd 1.4.0 calls UnclaimIssue on HTTP. Use core's atomic release instead.
     env = os.environ
-    expected = env.get("BEADS_ACTOR")
-    if force:
-        # Releasing another holder's claim names that holder, so core refuses
-        # it if the claim moved, and the bead's notes say who released it, why.
-        if not (reason or "").strip():
-            print(f"Say why the claim is abandoned. {UNCLAIM_USAGE}", file=sys.stderr)
-            return 2
-        try:
-            expected = current_holder(binary, bead)
-        except (OSError, KeyError, ValueError, IndexError, subprocess.SubprocessError) as error:
-            print(f"Cannot release {bead}: {error}", file=sys.stderr)
-            return 1
     try:
         token = Path(env["BEADS_HUB_TOKEN_FILE"]).read_text().strip()
         headers = f"Authorization: Bearer {token}{env['BEADS_HUB_LEASE']}\n"
@@ -379,35 +342,19 @@ def unclaim(bead, want_json, binary=None, force=False, reason=None):
             "curl", "-qsS", *(["--cacert", ca] if ca else []), "--max-time", "20", "-H", "@-",
             "-H", f"Bd-Project-Id: {env['BEADS_HUB_PROJECT']}",
             "-H", "Content-Type: application/json",
-            "--data", json.dumps({"expected_assignee": expected}),
+            "--data", json.dumps({"expected_assignee": env.get("BEADS_ACTOR")}),
             f"{env['BEADS_HUB_URL']}/v0/beads/issues/{bead}:release",
         ], input=headers, text=True, stdout=subprocess.PIPE, check=True)
         response = json.loads(result.stdout)
         if response.get("changed") is not True:
-            detail = response.get("detail")
-            if not force or response.get("changed") is False:
-                # Ordinary unclaim compares our own session at core. A refusal
-                # can be an error envelope without a changed field.
-                detail = "Only the holder or a coordinator can release this claim. " + (
-                    detail or "Check the current holder."
-                )
-            print(f"Cannot release {bead}: {detail or 'check the claim holder and release scope'}", file=sys.stderr)
+            # A refusal can be an error envelope without a changed field.
+            detail = response.get("detail") or "Check the current holder."
+            print(f"Cannot release {bead}: Only the holder can release this claim. {detail}", file=sys.stderr)
             return 1
         row = response["issue"]
     except (OSError, KeyError, ValueError, subprocess.SubprocessError) as error:
         print(f"Cannot verify release of {bead}: {error}", file=sys.stderr)
         return 1
-    if force and expected != env.get("BEADS_ACTOR"):
-        # The holder's worker on its own machine stops at its next renewal,
-        # when core refuses the heartbeat and the bead is no longer its claim.
-        note = f"Released {expected}'s claim ({env.get('BEADS_ACTOR')}): {reason.strip()}"
-        noted = subprocess.run([binary, "update", row["id"], "--append-notes", note],
-                               stdout=subprocess.DEVNULL, timeout=20)
-        if noted.returncode:
-            print(f"Released, but could not record why in the notes: {note}", file=sys.stderr)
-        if not want_json:
-            print(f"✓ Released {row['id']} from {expected}")
-            return 0
     # The detached worker observes its unlinked descriptor at the next liveness
     # check. A new claim can lock a fresh inode immediately.
     try:
@@ -1011,8 +958,7 @@ def main(machine, binary, args):
     if args and args[0] == "unclaim" and os.environ.get("BEADS_HUB_SESSION_TOKEN"):
         parsed = unclaim_arguments(args[1:])
         if parsed:
-            bead, want_json, force, reason = parsed
-            return unclaim(bead, want_json, binary, force, reason)
+            return unclaim(*parsed)
     args = shortcut(args)
     if args[:2] == ["gate", "create"]:
         if any(arg in ("-h", "--help") for arg in args):

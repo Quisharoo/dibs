@@ -93,7 +93,7 @@ link your report here.
 - **Force-close.** A machine with close access can explicitly close another
   session's claim with `bd close --force --if-revision <revision> <id>`. Merge
   reconciliation uses this after verifying the PR. Unconditional bulk
-  force-close is refused. Releasing another holder requires a coordinator grant.
+  force-close is refused. Only the holder or the hub owner can release a claim.
 - **Rate-limit keys trust the proxy.** The public listener keys its rate limits
   on the `X-Forwarded-For` header from the loopback proxy in front of it. Run it
   only behind a proxy that sets or overwrites that header (Tailscale Serve or

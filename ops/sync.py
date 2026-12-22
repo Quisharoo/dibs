@@ -487,32 +487,10 @@ def bead_lines(pr):
     return set(re.findall(r"(?im)^[ \t]*bead:[ \t]*`?(" + BEAD_ID_PATTERN + r")`?[ \t]*\r?$", pr.get("body") or ""))
 
 
-def missing_claims(repo, pr, by_id):
-    """Only match known IDs. GitHub logins do not identify hub sessions."""
-    ids = bead_lines(pr)
-    for field in ("headRefName", "title"):
-        ids.update(re.findall(r"(?<![a-zA-Z0-9])" + BEAD_ID_PATTERN, pr[field]))
-    missing = []
-    for ident in sorted(ids):
-        row = by_id.get(ident)
-        if not row or row.get("assignee") or row["status"] == "closed":
-            continue
-        # Dispatch claims before publication and releases while waiting for this exact PR.
-        meta = row.get("metadata") or {}
-        if (meta.get("dispatch_owner") == "supervisor" and meta.get("repo") == repo
-                and str(pr["number"]) in (meta.get("pr"), meta.get("verify_pr"))):
-            continue
-        missing.append(ident)
-    return missing
-
-
-def pulls(repo, existing, by_id=None):
+def pulls(repo, existing):
     prefix = f"github:{repo}:pr:"
     tracked = {ref for ref, bead in existing.items()
                if ref.startswith(prefix) and bead["status"] != "closed"}
-    claims = f"github:{repo}:claim:"
-    watching = {ref for ref, bead in existing.items()
-                if ref.startswith(claims) and bead["status"] != "closed"}
     required = required_checks(repo)
     now = datetime.now(timezone.utc)
     prs = command("gh", "pr", "list", "-R", repo, "--state", "open", "-L", "200", "--json",
@@ -520,16 +498,6 @@ def pulls(repo, existing, by_id=None):
     done = "the PR merges or closes, or nothing blocks it."
     for pr in prs:
         ref = prefix + str(pr["number"])
-        # A claim warning must neither dispatch a second worker nor clear a stuck PR.
-        warning = claims + str(pr["number"])
-        missing = missing_claims(repo, pr, by_id or {})
-        subject = f"PR {repo.split('/')[-1]}#{pr['number']} names unclaimed work"
-        resolved = "the named work is claimed, the reference is corrected or the PR closes."
-        if missing:
-            yield observation(warning, subject, "unclaimed", pr["url"],
-                              "Unclaimed: " + ", ".join(missing) + ". Claim before continuing work.", resolved)
-        elif warning in watching:
-            yield observation(warning, subject, "recovered", pr["url"], "No outstanding claim warning.", resolved)
         # Anyone can open a PR, so its title and branch are external text.
         title = f"PR {repo.split('/')[-1]}#{pr['number']} stuck"
         reasons = stuck_reasons(pr, required, now)
@@ -543,8 +511,8 @@ def pulls(repo, existing, by_id=None):
         elif (ref in tracked and pr["mergeable"] == "MERGEABLE" and not pr["isDraft"]
               and pr["reviewDecision"] != "CHANGES_REQUESTED" and required_checks_pass(pr, required)):
             yield observation(ref, title, "unstuck", pr["url"], "Nothing blocks the PR now.", done)
-    listed = {base + str(pr["number"]) for pr in prs for base in (prefix, claims)}
-    for ref in (tracked | watching) - listed:
+    listed = {prefix + str(pr["number"]) for pr in prs}
+    for ref in tracked - listed:
         pr = command("gh", "pr", "view", ref.rsplit(":", 1)[-1], "-R", repo, "--json", "state,url,title")
         state = pr["state"].lower()
         if state == "open":
@@ -1254,7 +1222,7 @@ def reconcile(item, existing, apply):
     else:
         source = ref.split(":", 1)[0]
         area = {"vps-health": "ops", "sentry": "app", "github": "ci", "testflight": "ci", "betterstack": "ops", "beads-hub": "ops"}[source]
-        label = ("github-pr" if ":pr:" in ref or ":claim:" in ref else "github-actions") if source == "github" else source
+        label = ("github-pr" if ":pr:" in ref else "github-actions") if source == "github" else source
         if source == "beads-hub":
             label = "beads-hub"
         if source in {"vps-health", "beads-hub"}:
@@ -1555,7 +1523,7 @@ def main():
                               ("Better Stack", lambda: betterstack(existing)),
                               *ci_sources,
                               ("TestFlight", lambda: testflight(existing)),
-                              *((f"{repo} PRs", lambda repo=repo: pulls(repo, existing, by_id))
+                              *((f"{repo} PRs", lambda repo=repo: pulls(repo, existing))
                                 for repo in PR_REPOS)], existing, conflicts, args.apply, failures)
         for repo in PR_REPOS:
             try:

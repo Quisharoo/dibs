@@ -26,5 +26,5 @@ if [[ -n ${BEADS_SYNC_UNIT:-} ]] && systemctl --user is-active --quiet "$BEADS_S
 fi
 # The hub's native claim TTL is five minutes.
 "$root/bin/bd" reclaim --older-than 10m
-# Then claims a session left on an open task with no lease (release-stale.js).
+# Then holders left on tasks that are not in progress (release-stale.js).
 exec "$root/current/node" "$root/current/hub/release-stale.js"

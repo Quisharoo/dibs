@@ -1,16 +1,14 @@
-// Release claims a session left behind: an open task, no lease, and a holder
-// shaped like a session (machine/tool/12 hex). Bare names such as `pro` or a
-// person are deliberate assignments and stay. Each release is fenced on the
-// holder and the last write (claims.js releaseClaim), so a task claimed again
-// meanwhile is left alone. Runs after the native reclaim (reclaim.sh).
+// A claim exists only while its task is in progress. Whatever wrote the task,
+// clear a holder left on an open, blocked or deferred one. Each release is
+// fenced on the holder and the last write (claims.js releaseClaim), so a task
+// claimed again meanwhile is left alone. Runs after the native reclaim, which
+// returns lapsed in-progress claims (reclaim.sh).
 import { realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { heldClaims, releaseClaim } from './claims.js';
-
-export const SESSION_HOLDER = /^[a-z\d][\w.-]*\/[a-z\d][\w.-]*\/[a-f\d]{12}$/i;
 
 /**
  * @param {string} directory
@@ -23,8 +21,7 @@ export async function releaseStale(
 ) {
   const released = [];
   for (const c of await list(directory, '')) {
-    if (c.status !== 'open' || c.expires || !c.updated) continue;
-    if (!SESSION_HOLDER.test(c.holder)) continue;
+    if (c.status === 'in_progress' || !c.updated) continue;
     const result = await release(
       directory,
       '',
@@ -32,7 +29,7 @@ export async function releaseStale(
         id: c.id,
         holder: c.holder,
         updated: c.updated,
-        reason: 'open with no lease; the session left without releasing it'
+        reason: `${c.status}, so nobody is working on it`
       },
       undefined,
       undefined,
