@@ -722,3 +722,12 @@ test('a refused close names its cause, and an over-long reason is caught first (
       error instanceof ToolError && error.message === 'Beads returned HTTP 500'
   );
 });
+
+test('claim guidance names only granted renewal paths', () => {
+  for (const write of ['comment', 'update']) {
+    const [claim] = toolIndex(['claim', write]);
+    assert.ok(claim.description.includes('via ' + write + ' attempts renewal'));
+    assert.doesNotMatch(claim.description, /with show|Use heartbeat/);
+    assert.match(claim.description, /last confirmed expiry/);
+  }
+});

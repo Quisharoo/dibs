@@ -215,13 +215,13 @@ esac
   const cursor = join(cwd, 'moved-since');
   writeFileSync(cursor, '2025-01-01T00:00:00Z');
   const summary =
-    'Dibs moved since 2025-01-01T00:00:00Z · 2 closed (1 citing a merged PR) · 2 in progress · 2 stuck · 1 waiting on you';
-  const work = `In progress
-  d Build
-  f Expired
-Stuck
+    'Dibs moved since 2025-01-01T00:00:00Z · 2 closed (1 citing a merged PR) · 0 current (0 holders) · 1 expired · 1 without lease · 1 blocked · 1 waiting on you';
+  const work = `Expired
+  f Expired · unassigned  [updated unknown, started unknown, lease renewed unknown, EXPIRED]
+No lease
+  d Build · unassigned  [updated unknown, started unknown, no lease]
+Blocked
   e Blocked
-  f Expired
 https://hub.example/owner
 `;
   assert.equal(
@@ -231,11 +231,31 @@ https://hub.example/owner
   assert.equal(report(), summary + '\nClosed\n  b Second\n  a First\n' + work);
   assert.equal(
     report('--since', '2025-01-04'),
-    'Dibs moved since 2025-01-04T00:00:00Z · 0 closed (0 citing a merged PR) · 2 in progress · 2 stuck · 1 waiting on you\n' +
+    'Dibs moved since 2025-01-04T00:00:00Z · 0 closed (0 citing a merged PR) · 0 current (0 holders) · 1 expired · 1 without lease · 1 blocked · 1 waiting on you\n' +
       work
   );
   const saved = readFileSync(cursor, 'utf8');
   assert.notEqual(saved, '2025-01-01T00:00:00Z');
+  // Claims must not need the owner link, gate permissions or closure history.
+  writeFileSync(owner, '#!/bin/sh\nexit 1\n');
+  writeFileSync(
+    binary,
+    `#!/bin/sh
+echo "$*" >> calls
+[ "$*" = "list --status=in_progress --limit=0 --json" ] || exit 1
+echo '[{"id":"d","title":"Build","status":"in_progress","assignee":"worker","lease_expires_at":"2099-01-01T00:00:00Z"}]'
+`
+  );
+  assert.match(
+    report('--claims'),
+    /1 current .*1 holder.*0 expired[\s\S]*d Build · worker/
+  );
+  assert.equal(
+    readFileSync(join(cwd, 'calls'), 'utf8'),
+    'list --status=in_progress --limit=0 --json\n'
+  );
+  assert.equal(readFileSync(cursor, 'utf8'), saved);
+  writeFileSync(owner, '#!/bin/sh\necho https://hub.example/owner\n');
   writeFileSync(binary, '#!/bin/sh\nexit 1\n');
   assert.equal(report(), 'hub unreachable\n');
   assert.equal(readFileSync(cursor, 'utf8'), saved);
@@ -244,4 +264,39 @@ https://hub.example/owner
   writeFileSync(binary, '#!/bin/sh\nsleep 5\n');
   assert.equal(report('--one-line'), 'hub did not answer within 3.5s\n');
   assert.equal(readFileSync(cursor, 'utf8'), saved);
+});
+
+test('claim snapshot counts each task once at the lease boundary and separates progress from renewal', () => {
+  const result = spawnSync(
+    'python3',
+    [
+      '-c',
+      `
+import runpy, sys
+from datetime import datetime, timezone, timedelta
+report = runpy.run_path(sys.argv[1])["movement"]
+now = datetime(2026, 12, 22, 19, 55, tzinfo=timezone.utc)
+def task(i):
+    return dict(id=str(i), status="in_progress", title="Task", assignee=str(i%9),
+                updated_at=(now-timedelta(hours=1)).isoformat(),
+                heartbeat_at=(now-timedelta(seconds=10)).isoformat(),
+                lease_expires_at=(now+timedelta(seconds=1 if i<13 else 0)).isoformat())
+rows = [task(i) for i in range(16)]
+def view():
+    return report(rows, [], None, now, now, False)
+assert "13 current (9 holders) · 3 expired" in view()
+assert "updated 1h, started unknown, lease renewed 10s" in view()
+rows.extend([dict(task(0), status="open", updated_at=now.isoformat()),
+             dict(task(1), assignee="replacement", updated_at=now.isoformat()),
+             dict(task(16), lease_expires_at=None)])
+rows.reverse()
+assert "12 current (10 holders) · 3 expired · 1 without lease" in view()
+assert "replacement" in view()
+assert rows[-1]["status"] == "in_progress"
+`,
+      script
+    ],
+    { encoding: 'utf8' }
+  );
+  assert.equal(result.status, 0, result.stderr);
 });
