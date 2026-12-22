@@ -168,11 +168,16 @@ export function parseGate(description, format = PRINCIPLE_5) {
   const index = text.indexOf(marker);
   const example = (/** @type {unknown} */ value) =>
     ' For example: --reason ' + JSON.stringify(value);
+  const blocks =
+    index < 0
+      ? undefined
+      : text.slice(0, index).match(/^Ad-hoc gate blocking ([\w.-]+)$/)?.[1];
   let value;
   try {
     value = JSON.parse(index < 0 ? text : text.slice(index + marker.length));
   } catch {
     return {
+      blocks,
       error:
         (format.builtin
           ? 'Pass --reason JSON with kind "decision" or "task", or build it with flags (dibs gate create --help). See dibs conventions.'
@@ -183,6 +188,7 @@ export function parseGate(description, format = PRINCIPLE_5) {
   const parsed = format.schema.safeParse(value);
   if (!parsed.success)
     return {
+      blocks,
       error:
         parsed.error.issues
           .map((i) => i.path.join('.') + ' ' + i.message)
@@ -192,12 +198,9 @@ export function parseGate(description, format = PRINCIPLE_5) {
     };
   if (!format.builtin) return { data: undefined };
   const data = /** @type {z.output<typeof gate>} */ (parsed.data);
-  const target = text
-    .slice(0, index)
-    .match(/^Ad-hoc gate blocking ([\w.-]+)$/)?.[1];
-  if (index >= 0 && target)
-    data.details = [...(data.details ?? []), `Waiting work: \`${target}\``];
-  return { data };
+  if (blocks)
+    data.details = [...(data.details ?? []), `Waiting work: \`${blocks}\``];
+  return { data, ...(blocks ? { blocks } : {}) };
 }
 
 /**

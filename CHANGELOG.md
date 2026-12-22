@@ -18,6 +18,12 @@ what counts as the public interface.
 
 ### Added
 
+- `dibs activity` groups current claims by holder and separates expired leases,
+  unleased work and blocked tasks. It includes ready work and human gate
+  headlines. `dibs activity --json` and the Space's MCP `activity` tool return
+  the same fields. List access is required. Ready work requires its own grant.
+  Each section flags incomplete or unavailable results.
+
 - `ops/flow.py` keeps one record per bead of the time it spent waiting, claimed,
   blocked and deferred, and reports p50 and p90. The daily job updates it. It
   files no tasks (hub-rdufj).

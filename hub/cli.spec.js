@@ -172,6 +172,7 @@ test('native CLI gateway enforces registry, route, actor, project and lease boun
     file,
     JSON.stringify({ desk: { sha256, tools: ['context', 'ready.list'] } })
   );
+  assert.equal((await call('activity', 'GET')).status, 403);
   assert.equal((await call('blocked', 'GET')).status, 403);
   assert.equal(hits, 0);
   assert(

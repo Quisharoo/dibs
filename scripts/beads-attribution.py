@@ -1081,7 +1081,62 @@ def ready_defaults(args):
     return args[:end] + defaults + args[end:]
 
 
+def show_activity(args):
+    import argparse
+    parser = argparse.ArgumentParser(prog="dibs activity", description=(
+        "Read current and expired claims, blocked work, ready IDs and human gates in one request. "
+        "Counts cover the returned page only. A missing section is not a zero count."))
+    parser.add_argument("--json", action="store_true", help="same snapshot as the MCP activity tool")
+    options = parser.parse_args(args)
+    env = os.environ
+    try:
+        url = env["BEADS_HUB_URL"]
+        project = env["BEADS_HUB_PROJECT"]
+        if not project:
+            target = json.loads((Path(env["BEADS_DIR"]) / "http_target.json").read_text())
+            if target["url"].rstrip("/") != url:
+                raise ValueError("Space mismatch")
+            project = target.get("expect_project_id")
+        ca = env.get("BEADS_HUB_CA_FILE")
+        token = Path(env["BEADS_HUB_TOKEN_FILE"]).read_text().strip()
+        result = subprocess.run([
+            "curl", "-qfsS", *(["--cacert", ca] if ca else []), "--max-time", "20", "-H", "@-",
+            *(["-H", f"Bd-Project-Id: {project}"] if project else []), url + "/v0/beads/activity"
+        ], input=f"Authorization: Bearer {token}\n", text=True, capture_output=True, check=True)
+        data = json.loads(result.stdout)
+        if options.json:
+            print(result.stdout.strip())
+            return 0
+        print("Dibs activity at", data["as_of"])
+        for name in ("work", "ready", "inbox"):
+            group = data[name]
+            if "unavailable" in group:
+                print(name, "unavailable", group["unavailable"])
+                continue
+            suffix = " (truncated)" if group["truncated"] else ""
+            if name == "work":
+                print(" · ".join(f"{n} {key}" for key, n in group["counts"].items()) + suffix)
+                for holder, ids in group["holders"].items():
+                    print(" ", holder, *ids)
+                for key in ("expired", "unleased", "blocked"):
+                    if group[key]:
+                        print(" ", key, *(item["id"] for item in group[key]))
+            else:
+                print(group["count"], name + suffix)
+                if name == "inbox":
+                    for item in group["items"]:
+                        print(" ", item["id"], item["headline"])
+                elif group["items"]:
+                    print(" ", *(item["id"] for item in group["items"]))
+    except (OSError, KeyError, ValueError, TypeError, subprocess.SubprocessError):
+        print("Cannot read activity. Check hub availability, version and Space list access.", file=sys.stderr)
+        return 1
+    return 0
+
+
 def main(machine, binary, args):
+    if args[:1] == ["activity"]:
+        return show_activity(args[1:])
     try:
         process, ancestor_tool = owner(os.getppid(), processes("-ax"))
     except (OSError, ValueError, subprocess.SubprocessError):

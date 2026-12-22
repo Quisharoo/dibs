@@ -288,6 +288,7 @@ test('a grant without gate or label gets neither, over HTTP or MCP', async (t) =
   /** @param {{tools: {name: string}[]}} result */
   const names = (result) => result.tools.map((tool) => tool.name).sort();
   assert.deepEqual(names((await rpc(reader, 'tools/list')).result), [
+    'activity',
     'create',
     'list',
     'show'
@@ -329,6 +330,20 @@ test('a grant without gate or label gets neither, over HTTP or MCP', async (t) =
   const reply = await rpc(planner, 'tools/call', batch);
   assert.match(JSON.parse(reply.result.content[0].text).ids.alpha, /^garden-/);
   assert.deepEqual(calls.slice(2), ['show:planner', 'create_batch:planner']);
+  const snapshot = await rpc(reader, 'tools/call', {
+    name: 'activity',
+    arguments: {}
+  });
+  assert.equal(
+    JSON.parse(snapshot.result.content[0].text).ready.unavailable,
+    'not_granted'
+  );
+  assert.deepEqual(calls.slice(4), ['list:reader', 'list:reader']);
+  assert.equal(
+    (await rpc(writer, 'tools/call', { name: 'activity', arguments: {} })).error
+      .code,
+    -32602
+  );
 });
 
 test('bare ids point to the granted show tool for each task prefix', () => {

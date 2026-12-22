@@ -77,7 +77,13 @@ if [[ -z $space_dir && ${1:-} == attention ]]; then
 fi
 # The native help cannot know the wrapper's own flags; name them first.
 if [[ -z $space_dir && ( ${1:-} == help || ${1:-} == --help || ${1:-} == -h ) ]]; then
-  printf '%s\n' 'dibs doctor [--json]      Check installation and connectivity without updating.' 'dibs moved [--since 24h]  Show progress since your last report.' 'dibs open                 Print the owner page address and open it in a browser.' 'dibs pickup --help        Start an agent from cron when a task is waiting for it.' 'dibs --space NAME COMMAND  Run any command below in a hub space (dibs health lists them).' ''
+  printf '%s\n' 'dibs activity [--json]    Read claims, blockers, ready work and human gates together.' 'dibs doctor [--json]      Check installation and connectivity without updating.' 'dibs moved [--since 24h]  Show progress since your last report.' 'dibs open                 Print the owner page address and open it in a browser.' 'dibs pickup --help        Start an agent from cron when a task is waiting for it.' 'dibs --space NAME COMMAND  Run any command below in a hub space (dibs health lists them).' ''
+fi
+if [[ ${1:-} == activity ]]; then
+  export BEADS_HUB_URL="https://$endpoint" BEADS_HUB_TOKEN_FILE="$token_file" BEADS_HUB_PROJECT="$expected_project" BEADS_HUB_CA_FILE="$hub_ca"
+  if [[ -n $space_dir ]]; then
+    export BEADS_HUB_URL="https://$endpoint/${space_dir##*/}" BEADS_HUB_PROJECT=
+  fi
 fi
 # pickup releases what its own dead agent held, so it needs the same access.
 if [[ -z $space_dir && ${1:-} =~ ^(unclaim|pickup)$ ]]; then
