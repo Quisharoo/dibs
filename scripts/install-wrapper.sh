@@ -424,7 +424,8 @@ CHECK
 chmod 700 "$client/.beads"
 install -m 644 "$scripts/beads-agent-setup.js" "$bin/beads-agent-setup.mjs"
 install -m 644 "$scripts/beads-ready.json" "$bin/beads-ready.json"
-install -m 644 "$scripts/beads-attribution.py" "$bin/beads-attribution.py"
+# Unchanged: leave it, so running claim heartbeats are not re-executed for nothing.
+cmp -s "$scripts/beads-attribution.py" "$bin/beads-attribution.py" || install -m 644 "$scripts/beads-attribution.py" "$bin/beads-attribution.py"
 install -m 644 "$scripts/beads-read.py" "$bin/beads-read.py"
 install -m 755 "$stage/bdh" "$bin/bdh"
 install -m 755 "$scripts/beads-task-hook" "$bin/"

@@ -220,7 +220,7 @@ def activity(previous, current):
     return sum(max(0.0, cpu - previous.get(key, 0.0)) for key, cpu in current.items())
 
 
-def heartbeat(binary, inherited_lock, pid, started, bead):
+def heartbeat(binary, inherited_lock, pid, started, bead, idle_so_far=None):
     # The inherited descriptor holds the per-bead/actor lock until this worker
     # exits, even if the foreground claim command has already returned.
     os.set_inheritable(inherited_lock, False)
@@ -230,9 +230,14 @@ def heartbeat(binary, inherited_lock, pid, started, bead):
     budget = float(os.environ.get("BEADS_HUB_IDLE_CPU_SECONDS", 5))
     issue_idle = int(os.environ.get("BEADS_HUB_ISSUE_IDLE_SECONDS", ISSUE_IDLE_SECONDS))
     # The lock file's mtime is the holder's last bdh command naming this bead.
-    # Start (or, after a rule change, restart) the window now.
-    touch(inherited_lock)
+    # A new claim starts that window now. A worker re-executed after a script
+    # update keeps both windows: every deploy reinstalls the script, and
+    # restarting them there kept abandoned claims alive indefinitely.
     next_beat = last_change = time.monotonic()
+    if idle_so_far is None:
+        touch(inherited_lock)
+    else:
+        last_change -= idle_so_far
     previous = None
     used = 0.0
     version = script_version()
@@ -248,10 +253,11 @@ def heartbeat(binary, inherited_lock, pid, started, bead):
         current_version = script_version()
         if version and current_version and current_version != version:
             # A long-lived worker would otherwise run the old rules until its
-            # holder exits. Keep the PID and lock; the idle window restarts.
+            # holder exits. Keep the PID, the lock and the idle time so far.
             os.set_inheritable(inherited_lock, True)
+            idle = max(0, int(time.monotonic() - last_change))
             os.execv(sys.executable, [sys.executable, __file__, "--heartbeat-worker", binary,
-                                      str(inherited_lock), str(pid), started, bead])
+                                      str(inherited_lock), str(pid), started, bead, str(idle)])
         now = time.monotonic()
         # Check the holder frequently, but scan the tree only at renewal or expiry.
         sample = now >= next_beat or now - last_change >= idle_seconds
@@ -266,7 +272,9 @@ def heartbeat(binary, inherited_lock, pid, started, bead):
             current_cpu = tree_cpu(pid, snapshot)
             delta = activity(previous, current_cpu)
             previous = current_cpu
-            used = used + delta if delta is not None else budget
+            # A new worker counts its first sample as busy; a re-executed one has
+            # no new evidence of work, so its carried idle time stands.
+            used = used + delta if delta is not None else (0.0 if idle_so_far is not None else budget)
             if used >= budget:
                 used = 0.0
                 last_change = now
@@ -1265,7 +1273,8 @@ def main(machine, binary, args):
 if __name__ == "__main__":
     if sys.argv[1] == "--heartbeat-worker":
         binary, fd, pid, started, bead = sys.argv[2:7]
-        heartbeat(binary, int(fd), int(pid), started, bead)
+        idle = int(sys.argv[7]) if len(sys.argv) > 7 else None
+        heartbeat(binary, int(fd), int(pid), started, bead, idle)
     else:
         binary, *args = sys.argv[1:]
         machine = os.environ.get("BEADS_HUB_MACHINE") or os.environ["BEADS_ACTOR"]
