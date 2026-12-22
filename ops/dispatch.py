@@ -868,11 +868,13 @@ def park(row, *updates, state=PARK):
 
 
 def recover(row, reason):
-    """Stop here: `dibs moved` counts a blocked bead as stuck. Its monitor closes an
-    observed one when the source recovers; reopening any other buys a fresh run."""
+    """Stop here: `dibs moved` counts a blocked bead as stuck, and reopening it buys a
+    fresh run. An observed one stays open under needs:host instead, so ops-sync closes
+    it on recovery and returns it only for a new failure, never a repeat."""
     note = f"{reason} Check {log_ref(row['id'])}."
     if observed(row):
-        return park(row, "--set-metadata", "awaiting_source=true", "--append-notes", note)
+        return park(row, "--add-label", "needs:host", "--unset-metadata", "dispatch_owner",
+                    "--append-notes", note, state=("--status", "open"))
     return park(row, "--set-metadata", "dispatch_attempts=0", "--set-metadata", "dispatch_cycles=0",
                 "--unset-metadata", "blocked_retry", "--append-notes", note, state=("--status", "blocked"))
 
