@@ -30,6 +30,9 @@ TRANSIENT_LIMIT = 6
 # temp dirs, build output) goes here and publication ignores it: a stray file
 # there stopped hub-v5lr's finished fix and hub-8a79's no-change report.
 SCRATCH = ".build"
+# A checkout's hooks come from the commit being worked on, which may be an
+# unreviewed PR head, and can link the operator's secrets; none run on the host.
+NO_HOOKS = ("-c", "core.hooksPath=/dev/null")
 UNPUBLISHED = (SCRATCH, ":(glob)**/node_modules/**")
 WORK_PATHS = (".", ":(exclude)" + SCRATCH, ":(exclude,glob)**/node_modules/**")
 
@@ -675,7 +678,7 @@ def checkout(repo, ident, target=None):
     if root.exists():
         discard(repo, ident, root, sha)  # A crash or reboot ended the last run early.
     # A repo's checkout hook can link the operator's local secrets into a new worktree.
-    call("git", "-c", "core.hooksPath=/dev/null", "worktree", "add", "--force", "--detach", str(root), sha, cwd=source)
+    call("git", *NO_HOOKS, "worktree", "add", "--force", "--detach", str(root), sha, cwd=source)
     return root, sha
 
 
@@ -813,10 +816,11 @@ def publish(row, repo, root, sha, summary):
             raise Refusal("Invalid publication paths")
     # Rejects leftover conflict markers.
     call("git", "diff", "--cached", "--check", cwd=root)
-    call("git", "commit", "-m", title, cwd=root)
+    call("git", *NO_HOOKS, "commit", "-m", title, cwd=root)
     if target and repair_target(row, repo, before_push=True) is None:
         raise Refusal("Stale PR repair")
-    call("git", "push", "--quiet", "origin", "HEAD:refs/heads/" + branch, cwd=root)
+    call("git", *NO_HOOKS, "push", "--quiet", "origin",
+         "HEAD:refs/heads/" + branch, cwd=root)
     if target:
         return target[0]
     return create_pr(row, repo, root, branch, title, summary)

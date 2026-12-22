@@ -616,8 +616,8 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
         hub.reply("git", "diff", "--cached", "--name-only", value="helper.py")
         hub.reply("git", "diff", "--cached", "--check", value="")
         hub.reply("git", "status", value="M helper.py")
-        hub.reply("git", "commit", value="")
-        hub.reply("git", "push", value="")
+        hub.reply("git", "-c", "core.hooksPath=/dev/null", "commit", value="")
+        hub.reply("git", "-c", "core.hooksPath=/dev/null", "push", value="")
         return hub
 
     def test_external_repair_requires_confirmed_draft_before_push(self):
@@ -647,7 +647,7 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
                 for view in hub.matching("gh", "pr", "view"):
                     self.assertIn("isDraft", view[-1])
                 events = [a[2] if a[0] == "gh" else "push" for a in hub.calls
-                          if a[:2] in (("gh", "pr"), ("git", "push"))]
+                          if a[:2] == ("gh", "pr") or a[:4] == ("git", *d.NO_HOOKS, "push")]
                 self.assertEqual(events, ["view", "ready", "view"] + (["push"] if allowed else []))
 
     def test_repair_existing_branch(self):
@@ -676,7 +676,7 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
         hub.reply("gh", "pr", "view", "7", value=pr)
         with tempfile.TemporaryDirectory() as tmp, hub.dispatch(d):
             self.assertEqual(d.publish(row, "org/app", Path(tmp), "abc", "Fixed"), "7")
-            self.assertEqual(hub.calls[-1], ("git", "push", "--quiet", "origin", "HEAD:refs/heads/fix/helper"))
+            self.assertEqual(hub.calls[-1], ("git", *d.NO_HOOKS, "push", "--quiet", "origin", "HEAD:refs/heads/fix/helper"))
 
     def test_review_failure_keeps_budget_and_wakes_repair(self):
         meta = d.wait_metadata("org/app", 7)
