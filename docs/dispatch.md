@@ -1,23 +1,21 @@
 # Dispatch on macOS
 
 The hub owns the queue. The operator supplies a local
-`~/.config/beads-hub/dispatch.json` with a default repository, an argument array
-that reads just the gateway policy's dispatch labels, and optional CI workflows
-safe to run on main without inputs. For example:
+`~/.config/beads-hub/dispatch.json` with a default repository and an argument
+array that reads just the gateway policy's dispatch labels. For example:
 
 ```json
 {
   "workflow_repo": "example-owner/app",
-  "read_labels": ["jq", "-c", ".dispatch_labels", "/path/to/policy.json"],
-  "ci": { "example-owner/app": "check.yml" }
+  "read_labels": ["jq", "-c", ".dispatch_labels", "/path/to/policy.json"]
 }
 ```
 
 Install `ops/run-latest.sh` as `~/.local/bin/beads-run-latest` and run
 `ops/install-dispatch.sh` in the permanent checkout. Switch launchd only when
 the previous job is idle. The launcher fetches the dispatcher from hub main. The
-hub's ops-sync timer owns merge retirement, CI and verification waits. Include
-their repositories in `pr_repos`
+hub's ops-sync timer owns merge retirement and verification waits. Include their
+repositories in `pr_repos`
 ([where the watch list lives](beads-hub.md#where-the-watch-list-lives)). The
 workflow repository is the default for older merge links. Disable the previous
 client merge timer when switching over. Keep its saved configuration for
@@ -49,9 +47,19 @@ policy and a subsequent clean run resolves the incident.
 ## Dispatch lifecycle
 
 The supervisor holds a process lock, claims the current revision, fetches the
-remote default branch and uses a separate worktree for each task. The worker can
-edit and test locally. Its network is disabled. The supervisor handles the
-reported paths, PR, workflow and Beads operations. It never files a human gate.
+remote default branch and uses a separate worktree for each task.
+
+Every task gets the same short prompt (`brief` in `ops/dispatch.py`): fix the
+cause, stay within the task, prove it, never publish. Put what is specific to a
+task in its acceptance criteria, not in the prompt. The worker ends with
+`{"result": "done" | "stuck", "summary": "..."}` and the supervisor does the
+rest:
+
+- `done` with changes in the checkout: commits them, opens or updates the PR.
+- `done` with none: closes the bead with the evidence. A monitored CI job or PR
+  waits for ops-sync to confirm it.
+- `stuck`: one more run with the reason in the notes, then the bead stops as
+  `blocked`. Dispatch never files a human gate.
 
 `ops/dispatch.py` selects the inline dispatch profile for each Codex run. It
 ignores user configuration, disables apps, plugins and automatic MCP
@@ -72,9 +80,8 @@ Beads.
 One run starts at most 12 beads. Optional `dispatch.json` settings:
 
 - `max_workers` (default 1, serial as before): the one locked supervisor runs up
-  to this many workers at once, never two in the same repository. Workers report
-  changed files only after they run, so beads sharing a repository stay serial.
-  Each bead is still claimed before its worker starts and unclaimed after.
+  to this many workers at once, never two in the same repository. Each bead is
+  still claimed before its worker starts and unclaimed after.
 - `max_load`: starts no further worker once the 1-minute load average reaches
   it. Running workers finish; the next scheduled run tries again.
 - `worker`: the worker argv, replacing Codex. `{root}` is the checkout,
@@ -120,31 +127,26 @@ One run starts at most 12 beads. Optional `dispatch.json` settings:
   and never grant access. The checkout worker skips unknown needs too, except
   `needs:repo`, which it can meet. It also leaves host-health and deploy-lag
   tasks to the operator
-  ([host and backup incidents](beads-hub.md#host-and-backup-incidents)). If a
-  worker discovers missing access, it reports `blocked` with `needs` set to
-  `host`, `media` or `metrics` and says what is missing. A check of how agents
-  behave (a fresh agent, another model, a connector) is `needs:agent` and goes
-  to another agent, never to the owner. An authorized operator can find the
-  original item with `dibs ready --label needs:host` (or its equivalent), claim
-  it and remove the need only after resolving it. A CI bead (GitHub, TestFlight)
-  is the exception: a fresh failure on it, unassigned, removes `needs:host`,
-  since the new run carries new evidence. A worker's `blocked` verdict adds no
-  `needs:*` label (except `agent`): the bead gets one more run with the worker's
-  reason in its notes, then stops as `blocked`.
+  ([host and backup incidents](beads-hub.md#host-and-backup-incidents)). A check
+  of how agents behave (a fresh agent, another model, a connector) is
+  `needs:agent` and goes to another agent, never to the owner. An authorized
+  operator can find the original item with `dibs ready --label needs:host` (or
+  its equivalent), claim it and remove the need only after resolving it. A CI
+  bead (GitHub, TestFlight) is the exception: a fresh failure on it, unassigned,
+  removes `needs:host`, since the new run carries new evidence.
 - Stalled deployment observations go directly to ops. A held release already has
   its own incident or decision.
 - Before spending an attempt on a stuck PR, dispatch checks whether it has
-  already merged or closed. A worker's verified report on a monitored PR or CI
-  job waits for ops-sync (`awaiting_source`). Fresh failure releases the wait
-  without refunding retries. Missing evidence keeps the task parked. A green PR
-  requires all required results. Merge alone cannot prove deployment.
+  already merged or closed. A worker's `done` without changes on a monitored PR
+  or CI job waits for ops-sync (`awaiting_source`). Fresh failure releases the
+  wait without refunding retries. Missing evidence keeps the task parked. A
+  green PR requires all required results. Merge alone cannot prove deployment.
 - A stuck-PR bead quotes the errors and log tail of every failed job, not only
   the required ones, so a worker sees the failing lane behind a summary check.
 - For a conflicting PR the supervisor merges the PR's base into the worktree
-  without committing. The worker resolves the conflict markers and lists those
-  files. Publication commits the merge with the base's other changes and rejects
-  unresolved paths or leftover markers. A run that does not publish undoes the
-  merge.
+  without committing. The worker resolves the conflicts. Publication commits the
+  merge with the base's other changes and rejects leftover markers. A run that
+  does not publish undoes the merge.
 - Publication uses a conventional single-line subject. If a hook or push fails,
   inspect the gate, preserved worktree and remote before retrying.
 - Work from a `sentry` or `betterstack` bead opens a draft PR: outsiders can
@@ -165,13 +167,12 @@ One run starts at most 12 beads. Optional `dispatch.json` settings:
   recorded only in notes, goes into the worker's brief: the worker verifies it
   on main and changes code only for what is still missing.
 - Dispatch sets status to `blocked`, adds `parked` and clears the claim when
-  recording pr, dispatch_run, awaiting_source or recovery metadata. ops-sync
-  migrates existing open waits and restores `open` when the last wait clears.
-  Blocks without the `parked` label belong to other workflows.
-- pr and dispatch_run suppress dispatch until ops-sync sees the PR settle or the
-  run complete. A closed unmerged PR goes back for repair.
-- Attempts survive restarts. Green runs reset the retry count but leave
-  dispatch_cycles intact. Two unsuccessful attempts or six total cycles leave
+  recording pr, awaiting_source or recovery metadata. ops-sync migrates existing
+  open waits and restores `open` when the last wait clears. Blocks without the
+  `parked` label belong to other workflows.
+- pr suppresses dispatch until ops-sync sees the PR settle. A closed unmerged PR
+  goes back for repair.
+- Attempts survive restarts. Two unsuccessful attempts or six total cycles leave
   the bead `blocked` with the reason in its notes, and `dibs moved` counts it as
   stuck. Setting it to `open` buys a fresh run. A CI or PR bead instead stays
   open with `needs:host`: ops-sync closes it on recovery and returns it to

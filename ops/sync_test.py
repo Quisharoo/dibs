@@ -1035,6 +1035,10 @@ class Reconcile(unittest.TestCase):
             self.assertEqual(recurrence[recurrence.index("--labels") + 1], "ops,vps-health,needs:host,repo:dibs")
             ref = recurrence[recurrence.index("--external-ref") + 1]
             self.assertTrue(ref.startswith(bead["external_ref"] + ":recurrence:hub-1:"))
+            self.assertIn("hub-1 closed and it came back: the change stops it recurring.",
+                          recurrence[recurrence.index("--acceptance") + 1],
+                          "A repeat failure needs its cause removed, not another patch (hub-gsq4z)")
+            self.assertNotIn("came back", calls[0][calls[0].index("--acceptance") + 1])
             description = recurrence[recurrence.index("-d") + 1]
             self.assertIn("vps-health=stale", description)
             prior = bead.copy()

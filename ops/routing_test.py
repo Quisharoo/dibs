@@ -16,12 +16,6 @@ class Routing(unittest.TestCase):
             self.assertFalse(d.eligible(dict(task(), external_ref=ref)))
         self.assertTrue(d.eligible(dict(task(), labels=["dispatch", "needs:repo"])))
 
-    def test_agent_check_routes_to_an_agent_label_without_owner_gate(self):
-        with patch.object(d, "call") as call:
-            d.finish(task(), "org/app", ".", "abc", dict(action="blocked", needs="agent", summary="Fresh agent"))
-            call.assert_called_once()
-            self.assertIn("needs:agent", call.call_args.args)
-
     def test_settled_source_skips_checkout_attempt_and_model(self):
         row = dict(task(), labels=["github-pr", "dispatch", "repo:app"], external_ref="github:org/app:pr:7")
         held = dict(row, status="in_progress", assignee="worker")
@@ -45,7 +39,7 @@ class Routing(unittest.TestCase):
         ref = "github:org/app:nightly:job"
         row = dict(task(), labels=["github-actions"], external_ref=ref)
         with patch.object(d, "call", return_value="") as call:
-            d.finish(row, "org/app", ".", "abc", dict(action="verified", summary="Local tests pass"))
+            d.finish(row, "org/app", ".", "abc", dict(result="done", summary="Local tests pass"))
             self.assertIn("awaiting_source=true", call.call_args.args)
             self.assertIn("blocked", call.call_args.args)
         row.update(status="blocked", labels=["github-actions", "parked"], metadata={"awaiting_source": True})
@@ -61,14 +55,14 @@ class Routing(unittest.TestCase):
                     self.assertNotIn("dispatch_attempts=0", cmd.call_args.args)
 
     def test_publication_failure_records_step_and_keeps_work(self):
-        report = dict(action="publish", summary="Evidence")
-        with patch.object(d, "publish", side_effect=subprocess.CalledProcessError(1, ["git", "commit", "secret"])), \
+        report = dict(result="done", summary="Evidence")
+        with patch.object(d, "changes", return_value="M file"), patch.object(d, "publish", side_effect=subprocess.CalledProcessError(1, ["git", "commit", "secret"])), \
                 patch.object(d, "recover") as recovery:
             d.finish(task(), "org/app", "/tmp/work", "abc", report)
             reason = recovery.call_args.args[1]
             self.assertIn("git commit exited 1", reason)
             self.assertNotIn("secret", reason)
-            self.assertEqual(report["action"], "blocked")
+            self.assertEqual(report["result"], "stuck")
 
     def test_monitor_must_not_close_held_or_blocked_work(self):
         ref = "vps-health:host"

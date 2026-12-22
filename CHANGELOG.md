@@ -173,6 +173,12 @@ what counts as the public interface.
 - The activity feed: `hub/activity-feed.js`, its timer and `activity-feed.json`.
   A deploy stops and removes the units; delete the file if you have one. Read
   progress with `dibs moved` (hub-cbyr9).
+- Dispatch's per-action worker report. A worker now ends with
+  `{"result": "done" | "stuck", "summary"}`; dispatch reads the changed files
+  from Git and decides whether to publish or close. A custom `worker` or
+  `host_worker` command needs no change if it follows the prompt on stdin.
+  Remove `ci` from `dispatch.json`: workers no longer start CI runs, and
+  `dispatch_run` waits are gone (hub-gsq4z).
 - "PR names unclaimed work" beads from ops-sync. Close any still open by hand
   (hub-5ocz8).
 
