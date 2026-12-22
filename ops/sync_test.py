@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from urllib.parse import unquote
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
 
@@ -350,6 +351,91 @@ class Pulls(unittest.TestCase):
                  "10": {"state": "CLOSED", "url": "u", "title": "t"}}
         self.assertEqual(self.observe(existing, [pr()], views),
                          {"github:o/r:pr:7": "unstuck", "github:o/r:pr:9": "merged", "github:o/r:pr:10": "closed"})
+
+
+
+class Unlanded(unittest.TestCase):
+    def run_source(self, merged, open_heads=(), tips=None, ahead=None, existing=None):
+        tips, ahead = tips or {}, ahead or {}
+        def route(*args, parse=True):
+            if args[:3] == ("gh", "pr", "list"):
+                return list(merged) if "merged" in args else [{"headRefName": h} for h in open_heads]
+            if args[:3] == ("gh", "pr", "view"):
+                return self.merged(number=int(args[3]), branch=f"old/{args[3]}")
+            if args[:2] == ("gh", "api") and "/matching-refs/heads/" in args[2]:
+                branch = unquote(args[2].split("/matching-refs/heads/", 1)[1])
+                if branch == "fail/api":
+                    raise RuntimeError("gh api exited 1")
+                # Prefix match, as GitHub does: feat/x also matches feat/x-2.
+                return [{"ref": f"refs/heads/{name}", "object": {"sha": sha}}
+                        for name, sha in tips.items() if name.startswith(branch)]
+            if args[:2] == ("gh", "api") and "/compare/" in args[2]:
+                base, tip = args[2].rsplit("/", 1)[-1].split("...")
+                later, on_main = ahead.get(tip, ([], []))
+                return [c for c in later if c not in on_main] if base == "main" else later
+            raise AssertionError(args)
+        with patch.object(sync, "command", route):
+            return list(sync.unlanded("o/r", existing or {}))
+
+    def merged(self, number=7, branch="feat/x", head="aaa"):
+        return dict(number=number, headRefName=branch, headRefOid=head, isCrossRepository=False,
+                    url=f"https://github.com/o/r/pull/{number}")
+
+    def test_commits_pushed_after_merge_are_flagged_for_dispatch(self):
+        items = self.run_source([self.merged()], tips={"feat/x": "bbb"}, ahead={"bbb": (["bbbbbbbbbX"], [])})
+        (ref, title, state, details, *_), = items
+        self.assertEqual((ref, state), ("github:o/r:unlanded:7", "unlanded"))
+        self.assertIn("merged without 1 later commit(s)", title)
+        self.assertIn("bbbbbbbbb", details)
+
+    def test_landed_deleted_covered_and_rebased_branches_are_quiet(self):
+        self.assertEqual(self.run_source([self.merged()], tips={"feat/x": "aaa"}), [])
+        self.assertEqual(self.run_source([self.merged()]), [])
+        self.assertEqual(self.run_source([self.merged()], open_heads=["feat/x"], tips={"feat/x": "bbb"},
+                                         ahead={"bbb": (["b1"], [])}), [])
+        self.assertEqual(self.run_source([self.merged()], tips={"feat/x": "ccc"}, ahead={"ccc": ([], [])}), [])
+        # Rebased onto newer main after the merge: every later commit is main's.
+        self.assertEqual(self.run_source([self.merged()], tips={"feat/x": "ddd"},
+                                         ahead={"ddd": (["m1", "m2"], ["m1", "m2"])}), [])
+        self.assertEqual(self.run_source([dict(self.merged(), isCrossRepository=True)], tips={"feat/x": "bbb"},
+                                         ahead={"bbb": (["b1"], [])}), [])
+
+    def test_a_tracked_leftover_past_the_search_window_is_still_checked(self):
+        existing = {"github:o/r:unlanded:3": {"status": "open"}}
+        items = self.run_source([], tips={"old/3": "bbb"}, ahead={"bbb": (["b1"], [])}, existing=existing)
+        self.assertEqual([(i[0], i[2]) for i in items], [("github:o/r:unlanded:3", "unlanded")])
+        self.assertEqual([(i[0], i[2]) for i in self.run_source([], existing=existing)],
+                         [("github:o/r:unlanded:3", "recovered")])
+
+    def test_a_failed_branch_lookup_never_retires_recovery_work(self):
+        existing = {"github:o/r:unlanded:7": {"status": "open"}}
+        with self.assertRaises(RuntimeError):
+            self.run_source([self.merged(branch="fail/api")], existing=existing)
+
+    def test_a_branch_whose_name_prefixes_another_is_not_confused_with_it(self):
+        self.assertEqual(self.run_source([self.merged()], tips={"feat/x-2": "bbb"}, ahead={"bbb": (["b1"], [])}), [])
+
+    def test_a_tracked_leftover_clears_once_handled(self):
+        items = self.run_source([self.merged()], existing={"github:o/r:unlanded:7": {"status": "open"},
+                                                           "github:o/r:unlanded:5": {"status": "closed"}})
+        self.assertEqual([(i[0], i[2]) for i in items], [("github:o/r:unlanded:7", "recovered")])
+        self.assertIn("recovered", sync.CLEARED)
+
+    def test_unlanded_beads_go_to_the_repo_dispatch_queue(self):
+        calls = []
+        def route(*args, parse=True):
+            calls.append(args)
+            return {"id": "hub-new"}
+        item = sync.observation("github:o/onemore:unlanded:7", "t", "unlanded", "u", "d", "done", ["bbb"])
+        with patch.object(sync, "command", route):
+            sync.reconcile(item, {}, True)
+        create, = [c for c in calls if c[:2] == ("bdh", "create")]
+        labels = create[create.index("--labels") + 1]
+        self.assertEqual(labels, "ci,unlanded-commits,repo:onemore,dispatch")
+        # Dispatch would refuse a github-pr task with no open PR to repair.
+        import dispatch
+        row = {"external_ref": "github:o/onemore:unlanded:7", "labels": labels.split(",")}
+        self.assertIsNone(dispatch.repair_target(row, "o/onemore"))
 
 
 class AutoMerge(unittest.TestCase):
