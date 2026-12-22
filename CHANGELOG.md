@@ -83,6 +83,11 @@ what counts as the public interface.
 
 ### Changed
 
+- `dibs worktree` installs the locked npm dependencies of a newly created
+  worktree (repository root and `hub/`, without lifecycle scripts), so tests and
+  lint run at once. It warns and still prints the path if the install fails
+  (hub-yse68).
+
 - Dispatch repairs its own stuck PRs again: the owner's name is compared without
   regard to case, as GitHub does (hub-mdz3m).
 
