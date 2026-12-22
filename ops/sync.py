@@ -23,7 +23,7 @@ import subprocess
 import urllib.request
 import sys
 import tempfile
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
 from dispatch import PARK, PARKED, UNPARK, repository, waiting as dispatch_waiting
@@ -519,6 +519,61 @@ def pulls(repo, existing):
             continue  # Beyond the listing limit; judge it once it is listed.
         yield observation(ref, f"PR {repo.split('/')[-1]}#{ref.rsplit(':', 1)[-1]} {state}", state,
                           pr["url"], f"The PR is {state}.", done)
+
+
+UNLANDED_DAYS = 2
+
+
+def unlanded(repo, existing, now=None):
+    """Commits pushed to a branch after its PR squash-merged never reach main.
+    Auto-merge lands the head at first green, so later pushes are silently left
+    behind (#3458, 22 Dec). Flag them until a new PR carries them or the branch goes."""
+    prefix = f"github:{repo}:unlanded:"
+    tracked = {ref for ref, bead in existing.items() if ref.startswith(prefix) and bead["status"] != "closed"}
+    since = ((now or datetime.now(timezone.utc)) - timedelta(days=UNLANDED_DAYS)).isoformat()[:10]
+    merged = command("gh", "pr", "list", "-R", repo, "--state", "merged", "--base", "main",
+                     "--search", f"merged:>={since}", "--author", AUTO_MERGE_AUTHOR, "-L", "200", "--json",
+                     "number,headRefName,headRefOid,isCrossRepository,url")
+    open_heads = {p["headRefName"] for p in command("gh", "pr", "list", "-R", repo, "--state", "open",
+                                                    "-L", "200", "--json", "headRefName")}
+    done = "the leftover commits reach main in a new PR, or the branch is deleted."
+    # An open task is rechecked however long ago its PR merged; only discovery is bounded.
+    listed = {prefix + str(pr["number"]) for pr in merged}
+    for ref in sorted(tracked - listed):
+        merged.append(command("gh", "pr", "view", ref.rsplit(":", 1)[-1], "-R", repo, "--json",
+                              "number,headRefName,headRefOid,isCrossRepository,url"))
+    flagged = set()
+    for pr in merged:
+        branch = pr["headRefName"]
+        if pr["isCrossRepository"] or branch in open_heads:
+            continue
+        # matching-refs answers [] for a deleted branch, so any failure is a real one
+        # and must not read as "deleted": that would retire open recovery work.
+        refs = command("gh", "api", f"repos/{repo}/git/matching-refs/heads/{quote(branch, safe='/')}")
+        tip = next((r["object"]["sha"] for r in refs if r["ref"] == f"refs/heads/{branch}"), None)
+        if not tip or tip == pr["headRefOid"]:
+            continue
+        # Commits after the merged head that main does not have either. A branch
+        # rebased onto newer main afterwards only carries main's own commits.
+        def shas(base):
+            return command("gh", "api", f"repos/{repo}/compare/{base}...{tip}", "--jq", "[.commits[].sha]")
+        later = shas(pr["headRefOid"])
+        missing = set(shas("main")) if later else set()
+        left = [sha[:9] for sha in later if sha in missing]
+        if not left:
+            continue
+        ahead = [len(left), " ".join(left)]
+        ref = prefix + str(pr["number"])
+        flagged.add(ref)
+        title = f"PR {repo.split('/')[-1]}#{pr['number']} merged without {ahead[0]} later commit(s)"
+        details = (f"The branch gained {ahead[0]} commit(s) after its PR merged: {ahead[1]}. "
+                   "Open a new PR from main with them, then delete the branch."
+                   + quoted("GitHub", branch=branch))
+        yield observation(ref, title, "unlanded", pr["url"], details, done, [tip])
+    for ref in tracked - flagged:
+        yield observation(ref, f"PR {repo.split('/')[-1]}#{ref.rsplit(':', 1)[-1]} leftovers handled", "recovered",
+                          f"https://github.com/{repo}/pull/{ref.rsplit(':', 1)[-1]}",
+                          "No unlanded commits remain on the merged branch.", done)
 
 
 def merge_completes(row, repo, merged):
@@ -1224,12 +1279,16 @@ def reconcile(item, existing, apply):
         source = ref.split(":", 1)[0]
         area = {"vps-health": "ops", "sentry": "app", "github": "ci", "testflight": "ci", "betterstack": "ops", "beads-hub": "ops"}[source]
         label = ("github-pr" if ":pr:" in ref else "github-actions") if source == "github" else source
+        if ":unlanded:" in ref:
+            # Not github-pr: dispatch repairs that label in the original PR, and this
+            # one is merged. The worker opens a new PR from main, like any task.
+            label = "unlanded-commits"
         if source == "beads-hub":
             label = "beads-hub"
         if source in {"vps-health", "beads-hub"}:
             label += ",needs:host"
         label += f",repo:{project(ref)}"
-        if dispatch or ":pr:" in ref:
+        if dispatch or ":pr:" in ref or ":unlanded:" in ref:
             label += ",dispatch"
         kind = "bug" if source == "sentry" else "task"
         # P1 when users are hit now (spreading app errors, outages); P2 for red CI and release checks.
@@ -1517,6 +1576,8 @@ def main():
                               *ci_sources,
                               ("TestFlight", lambda: testflight(existing)),
                               *((f"{repo} PRs", lambda repo=repo: pulls(repo, existing))
+                                for repo in PR_REPOS),
+                              *((f"{repo} unlanded commits", lambda repo=repo: unlanded(repo, existing))
                                 for repo in PR_REPOS)], existing, conflicts, args.apply, failures)
         for repo in PR_REPOS:
             try:
