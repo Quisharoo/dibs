@@ -13,13 +13,6 @@ safe to run on main without inputs. For example:
 }
 ```
 
-For a custom work gate policy, add
-`"read_gate": ["jq", "-c", ".human_gate", "/path/to/policy.json"]` to
-`dispatch.json` using an operator-controlled command, like `read_labels`. It
-supplies the worker prompt with the rule and examples. Omitting it or returning
-`null` keeps the standard prompt. This only changes worker instructions.
-Automatic recovery and draft review gates still send the built-in format.
-
 Install `ops/run-latest.sh` as `~/.local/bin/beads-run-latest` and run
 `ops/install-dispatch.sh` in the permanent checkout. Switch launchd only when
 the previous job is idle. The launcher fetches the dispatcher from hub main. The
@@ -58,8 +51,7 @@ policy and a subsequent clean run resolves the incident.
 The supervisor holds a process lock, claims the current revision, fetches the
 remote default branch and uses a separate worktree for each task. The worker can
 edit and test locally. Its network is disabled. The supervisor handles the
-reported paths, PR, workflow, gate and Beads operations. Only decisions that
-require the owner go to the inbox.
+reported paths, PR, workflow and Beads operations. It never files a human gate.
 
 `ops/dispatch.py` selects the inline dispatch profile for each Codex run. It
 ignores user configuration, disables apps, plugins and automatic MCP
@@ -119,10 +111,10 @@ One run starts at most 12 beads. Optional `dispatch.json` settings:
   operator. Follow the printed login steps and copy the `worker_user` block into
   `dispatch.json` to run workers under a separate OS account. Remove
   `worker_user` before enabling `container`.
-- A bead needs exactly one `repo:` label: without one dispatch gates it to the
-  owner at once instead of defaulting to the workflow repository. Provider
-  errors (`gh`, network) before checkout back off to the next run and spend no
-  attempt, up to six times.
+- A bead needs exactly one `repo:` label: without one dispatch blocks it at once
+  instead of defaulting to the workflow repository. Provider errors (`gh`,
+  network) before checkout back off to the next run and spend no attempt, up to
+  six times.
 - For work requiring a host, private media or measurements, add `needs:host`,
   `needs:media` or `needs:metrics` at intake. These labels restrict execution
   and never grant access. The checkout worker skips unknown needs too, except
@@ -138,7 +130,7 @@ One run starts at most 12 beads. Optional `dispatch.json` settings:
   is the exception: a fresh failure on it, unassigned, removes `needs:host`,
   since the new run carries new evidence. A worker's `blocked` verdict adds no
   `needs:*` label (except `agent`): the bead gets one more run with the worker's
-  reason in its notes, then one inbox gate carrying that reason.
+  reason in its notes, then stops as `blocked`.
 - Stalled deployment observations go directly to ops. A held release already has
   its own incident or decision.
 - Before spending an attempt on a stuck PR, dispatch checks whether it has
@@ -155,12 +147,12 @@ One run starts at most 12 beads. Optional `dispatch.json` settings:
   merge.
 - Publication uses a conventional single-line subject. If a hook or push fails,
   inspect the gate, preserved worktree and remote before retrying.
-- Work from a `sentry` or `betterstack` bead opens a draft PR plus an inbox
-  task: outsiders can write that text (a Sentry event needs only the app's
-  public DSN), so it never merges itself. Dispatch checks both the source label
-  and the external reference. Before pushing a repair to a ready PR, dispatch
-  returns it to draft and confirms the same head is still open as a draft.
-  Review the new diff, then mark the draft ready or close it.
+- Work from a `sentry` or `betterstack` bead opens a draft PR: outsiders can
+  write that text (a Sentry event needs only the app's public DSN), so it never
+  merges itself. Dispatch checks both the source label and the external
+  reference. Before pushing a repair to a ready PR, dispatch returns it to draft
+  and confirms the same head is still open as a draft. Review the new diff, then
+  mark the draft ready or close it.
 
 - Dispatch records published PRs in metadata.pr. Ops-sync closes the task when
   the PR merges with required checks green. CI incidents still wait for the
@@ -178,12 +170,13 @@ One run starts at most 12 beads. Optional `dispatch.json` settings:
   Blocks without the `parked` label belong to other workflows.
 - pr and dispatch_run suppress dispatch until ops-sync sees the PR settle or the
   run complete. A closed unmerged PR goes back for repair.
-- Attempts survive restarts. Gates and green runs reset the retry count but
-  leave dispatch_cycles intact. Two unsuccessful attempts, six total cycles
-  without completion produce one inbox gate on the bead itself, with the reason;
-  there is no recovery task. Closing the gate resets attempts (and cycles, if
-  the cap was reached). Inspect the preserved changes and logs first. Do not
-  retry an uncertain remote write blindly.
+- Attempts survive restarts. Green runs reset the retry count but leave
+  dispatch_cycles intact. Two unsuccessful attempts or six total cycles leave
+  the bead `blocked` with the reason in its notes, and `dibs moved` counts it as
+  stuck. Setting it to `open` buys a fresh run. A CI or PR bead instead stays
+  open with `needs:host`: ops-sync closes it on recovery and returns it to
+  dispatch only for a new failure. Inspect the preserved changes and logs first.
+  Do not retry an uncertain remote write blindly.
 
 Set `log_archive` in `~/.config/beads-hub/dispatch.json` to
 `{"host": "<ssh host>", "dir": "<absolute path>"}` to archive worker logs on

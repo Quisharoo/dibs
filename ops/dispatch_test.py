@@ -288,18 +288,6 @@ class Lifecycle(unittest.TestCase):
             with d.lock(d.LOG) as acquired:
                 self.assertTrue(acquired)
 
-    def test_operator_gate_instructions(self):
-        self.assertIn("irreversible_risk", d.gate_instructions({}))
-        own = dict(rule="Ask plainly.", examples=[dict(ask="Ship?")])
-        with patch.object(d, "call", return_value=json.dumps(own)) as read:
-            guidance = d.gate_instructions(dict(read_gate=["gate-policy"]))
-            read.assert_called_once_with("gate-policy")
-        with patch.object(d, "GATE_INSTRUCTIONS", guidance):
-            prompt = d.brief(task(), "org/app", "123")
-            self.assertIn("Ask plainly.", prompt)
-            self.assertIn("Ship?", prompt)
-            self.assertNotIn("irreversible_risk", prompt)
-
     def test_scope_and_bug(self):
         args = d.worker_args(Path("/tmp/app"), "/tmp/result")
         self.assertIn('default_permissions="dispatch"', args)
@@ -372,7 +360,7 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
         self.assertEqual(hub.matching("bdh", "gate"), [])
         self.assertIn("needs:agent", hub.calls[-1])
 
-    def test_blocked_gets_one_retry_then_one_gate_carrying_the_reason(self):
+    def test_blocked_gets_one_retry_then_stops_with_the_reason(self):
         hub = Hub()
         with hub.dispatch(d):
             d.finish(task(), "org/app", Path("."), "abc",
@@ -385,48 +373,46 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
             self.assertTrue(d.task_data(task(blocked_retry="1"))["earlier_run_blocked"])
             d.finish(task(blocked_retry="1"), "org/app", Path("."), "abc",
                      dict(action="blocked", needs="host", summary="Cannot read the runner log"))
-            gate, = hub.matching("bdh", "gate", "create")
-            self.assertEqual(gate[gate.index("--blocks") + 1], "hub-43")
-            self.assertIn("Cannot read the runner log", json.loads(gate[gate.index("--reason") + 1])["details"][1])
+            self.assertEqual(hub.matching("bdh", "gate"), [])
+            self.assertIn("Cannot read the runner log", str(hub.calls[-1]))
             self.assertIn("blocked_retry", hub.calls[-1])
-            for call in hub.calls:
-                self.assertNotIn("needs:host", call)
-                self.assertNotIn("--status", call)
+            self.assertIn("blocked", hub.calls[-1])
 
-    def test_recovery_makes_a_gate_not_a_bead(self):
+    def test_recovery_blocks_the_bead_without_a_gate(self):
         for reason, meta in (("Dispatch exhausted 2 attempts.", dict(dispatch_attempts=2)),
                              ("Dispatch exhausted 6 total cycles.", dict(dispatch_cycles=6))):
             hub = Hub()
             with self.subTest(reason=reason), hub.dispatch(d):
                 d.recover(task(**meta), reason)
                 self.assertEqual(hub.matching("bdh", "create"), [])
-                gate, = hub.matching("bdh", "gate", "create")
-                self.assertIn(reason, gate[gate.index("--reason") + 1])
-                self.assertNotIn("--status", hub.calls[-1])
+                self.assertEqual(hub.matching("bdh", "gate"), [])
+                self.assertIn(reason, str(hub.calls[-1]))
+                self.assertIn("blocked", hub.calls[-1])
+                self.assertNotIn(d.PARKED, hub.calls[-1])  # ops-sync would reopen it.
                 self.assertIn("dispatch_attempts=0", hub.calls[-1])
-                self.assertEqual("dispatch_cycles=0" in hub.calls[-1], "dispatch_cycles" in meta)
 
-    def test_a_workers_bare_pr_numbers_become_urls_so_the_hub_accepts_the_gate(self):
-        row = task()
-        with patch.object(d, "WORKFLOW_REPO", "Quisharoo/dibs"), patch.object(d, "call", return_value=""):
-            gate = d.owner_gate(row, "Merged PRs #296 and #428 are present (see #7).")
-        text = " ".join(gate["details"])
-        self.assertNotRegex(text, r"(^|[\s(])#\d+")
-        self.assertIn("/pull/296 and", text)
-        script = ("import('./hub/human-gate.js').then(m => { const r = m.parseGate(process.argv[1]);"
-                  " console.log(JSON.stringify(r.error ?? 'ok')); })")
-        root = Path(__file__).resolve().parent.parent
-        out = subprocess.run(["node", "-e", script, json.dumps(gate)], cwd=root, capture_output=True, text=True)
-        self.assertEqual(out.stdout.strip(), '"ok"', out.stderr)
+    def test_exhausted_ci_bead_ignores_a_repeat_failure_and_closes_on_recovery(self):
+        # dibs#449 review (P1): awaiting_source reopened it on every sync while the job stayed red.
+        ref = "github:org/app:nightly:job"
+        row = dict(task(dispatch_attempts=2, dispatch_owner="supervisor"), labels=["github-actions"], external_ref=ref)
+        hub = Hub()
+        with hub.dispatch(d):
+            d.recover(row, "Dispatch exhausted 2 attempts.")
+        args = hub.calls[-1]
+        for value in ("open", "needs:host", "dispatch_owner"):
+            self.assertIn(value, args)
+        self.assertNotIn("dispatch_attempts=0", args)
 
-    def test_owner_gate_passes_the_hubs_gate_schema(self):
-        with patch.object(d, "call", return_value=""):
-            gate = d.owner_gate(task(), "Publication stopped: ValueError")
-        script = ("import('./hub/human-gate.js').then(m => { const r = m.parseGate(process.argv[1]);"
-                  " console.log(JSON.stringify(r.error ?? 'ok')); })")
-        root = Path(__file__).resolve().parent.parent
-        out = subprocess.run(["node", "-e", script, json.dumps(gate)], cwd=root, capture_output=True, text=True)
-        self.assertEqual(out.stdout.strip(), '"ok"', out.stderr)
+        failed = sync.observation(ref, "t", "failed", "url", "fact", "done")
+        marker = sync.hashlib.sha256(json.dumps([failed[2], failed[4]], sort_keys=True).encode()).hexdigest()[:16]
+        held = dict(row, status="open", assignee=None, labels=["github-actions", "needs:host"],
+                    metadata=dict(dispatch_attempts=2), notes=f"[ops-sync {marker} failed]")
+        self.assertFalse(d.eligible(held))
+        for item, last in ((failed, "show"),
+                           (sync.observation(ref, "t", "recovered", "url", "green", "done"), "close")):
+            with patch.object(sync, "command", return_value=[held]) as cmd:
+                sync.reconcile(item, {ref: held}, True)
+                self.assertEqual(cmd.call_args.args[1], last)
 
     def test_lost_metadata_recovers_publication_before_checkout(self):
         branch = "dispatch/hub-43-aaaaaaaaaa"
@@ -480,25 +466,6 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
             self.assertEqual(hub.calls[0], ("bdh", "update", "hub-43", "--claim", "--json"))
             recovery.assert_called_once()
             worker.assert_not_called()
-
-    def test_gate_reset_cannot_bypass_cycle_cap(self):
-        held = task(dispatch_cycles=d.CYCLE_LIMIT - 1)
-        hub = Hub([held])
-        hub.reply("git", "status", "--porcelain", "--ignored", value="dirty")
-        with (
-            tempfile.TemporaryDirectory() as temp,
-            patch.object(d, "LOG", Path(temp)),
-            hub.dispatch(d),
-            patch.object(d, "checkout", return_value=(Path(temp), "abc")) as checkout,
-            patch.object(d, "work", return_value=dict(action="gate", gate={}, summary="Need decision")),
-            patch.object(d, "recover") as recovery,
-        ):
-            d.dispatch(task(), "org/app")
-            self.assertEqual(held["metadata"], dict(dispatch_attempts=0, dispatch_cycles=d.CYCLE_LIMIT))
-            d.dispatch(task(), "org/app")
-            checkout.assert_called_once()
-            recovery.assert_called_once()
-            self.assertIn("total cycles", recovery.call_args.args[1])
 
     def test_conflicting_pr_repair_merges_base_and_names_the_conflicts_for_the_worker(self):
         # hub-916yx.4: two of ten stuck-PR runs ended needs:host because the worker cannot run git.
@@ -669,7 +636,7 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
         hub.reply("gh", "workflow", "run", value="")
         with hub.dispatch(d):
             d.finish(task(), "Org/app", Path("."), "abc", dict(action="ci", summary="verify on main"), "check.yml")
-        self.assertIn("Check run ID after workflow dispatch at abc", str(hub.matching("bdh", "gate", "create")))
+        self.assertIn("Check run ID after workflow dispatch at abc", str(hub.calls[-1]))
         self.assertFalse(any("--metadata" in args for args in hub.calls))
 
     def test_run_latest(self):
@@ -698,18 +665,6 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
                     sync.observation(ref, "task", "merged", "url", "facts", "done"), {ref: row}, True
                 )
                 self.assertEqual(cmd.call_count, 1)
-
-    def test_review_gate_passes_the_hubs_gate_schema(self):
-        # beads-hub#132 review (P1): a headline with a link or two sentences is refused,
-        # so the owner never got the inbox task. Check against the real schema, not a mock.
-        with patch.object(d, "call", return_value=""):
-            gate = d.review_gate("hub-43", "org/app", "7")
-        script = ("import('./hub/human-gate.js').then(m => { const r = m.parseGate(process.argv[1]);"
-                  " console.log(JSON.stringify(r.error ?? 'ok')); })")
-        root = Path(__file__).resolve().parent.parent
-        out = subprocess.run(["node", "-e", script, json.dumps(gate)], cwd=root, capture_output=True, text=True)
-        self.assertEqual(out.stdout.strip(), '"ok"', out.stderr)
-        self.assertIn("https://github.com/org/app/pull/7", gate["details"])
 
     def repair_checkout(self):
         hub = Hub()
