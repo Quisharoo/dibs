@@ -537,6 +537,11 @@ def unlanded(repo, existing, now=None):
     open_heads = {p["headRefName"] for p in command("gh", "pr", "list", "-R", repo, "--state", "open",
                                                     "-L", "200", "--json", "headRefName")}
     done = "the leftover commits reach main in a new PR, or the branch is deleted."
+    # An open task is rechecked however long ago its PR merged; only discovery is bounded.
+    listed = {prefix + str(pr["number"]) for pr in merged}
+    for ref in sorted(tracked - listed):
+        merged.append(command("gh", "pr", "view", ref.rsplit(":", 1)[-1], "-R", repo, "--json",
+                              "number,headRefName,headRefOid,isCrossRepository,url"))
     flagged = set()
     for pr in merged:
         branch = pr["headRefName"]

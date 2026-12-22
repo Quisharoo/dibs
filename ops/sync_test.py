@@ -359,7 +359,9 @@ class Unlanded(unittest.TestCase):
         tips, ahead = tips or {}, ahead or {}
         def route(*args, parse=True):
             if args[:3] == ("gh", "pr", "list"):
-                return merged if "merged" in args else [{"headRefName": h} for h in open_heads]
+                return list(merged) if "merged" in args else [{"headRefName": h} for h in open_heads]
+            if args[:3] == ("gh", "pr", "view"):
+                return self.merged(number=int(args[3]), branch=f"old/{args[3]}")
             if args[:2] == ("gh", "api") and "/branches/" in args[2]:
                 branch = unquote(args[2].rsplit("/", 1)[-1])
                 if branch not in tips:
@@ -395,6 +397,13 @@ class Unlanded(unittest.TestCase):
                                          ahead={"ddd": (["m1", "m2"], ["m1", "m2"])}), [])
         self.assertEqual(self.run_source([dict(self.merged(), isCrossRepository=True)], tips={"feat/x": "bbb"},
                                          ahead={"bbb": (["b1"], [])}), [])
+
+    def test_a_tracked_leftover_past_the_search_window_is_still_checked(self):
+        existing = {"github:o/r:unlanded:3": {"status": "open"}}
+        items = self.run_source([], tips={"old/3": "bbb"}, ahead={"bbb": (["b1"], [])}, existing=existing)
+        self.assertEqual([(i[0], i[2]) for i in items], [("github:o/r:unlanded:3", "unlanded")])
+        self.assertEqual([(i[0], i[2]) for i in self.run_source([], existing=existing)],
+                         [("github:o/r:unlanded:3", "recovered")])
 
     def test_a_tracked_leftover_clears_once_handled(self):
         items = self.run_source([self.merged()], existing={"github:o/r:unlanded:7": {"status": "open"},
