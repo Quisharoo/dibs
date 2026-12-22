@@ -18,6 +18,10 @@ what counts as the public interface.
 
 ### Added
 
+- `dibs pickup` starts an agent from cron when a task labelled for it is
+  waiting.
+- `handoff-wake.json` targets accept `filed_by`: the agent also hears when
+  another machine closes a handoff it filed.
 - Pairing with `--no-wait` keeps the installer and prints one short command that
   finishes after approval (hub-el856).
 - The approval page has **Approve view only**: it grants the ticked view tools
