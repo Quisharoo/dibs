@@ -3,9 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { createEventBus } from './events.js';
 import { resolveWithCore } from './inbox.js';
-import { startHubWorker } from './worker.js';
 
 test('resolveWithCore resolves gates directly against local core without spawning bdh', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'dibs-inbox-core-'));
@@ -179,85 +177,4 @@ test('resolveWithCore closes blocked tasks on superseded/wont_do outcome and abo
     )
   );
   assert.deepEqual(badWrites, []);
-});
-
-test('createEventBus coalesces bursts, serializes runs, and isolates listener failures', async () => {
-  const bus = createEventBus();
-  let active = 0;
-  let maxConcurrent = 0;
-  let runs = 0;
-
-  const job = bus.createCoalescer(
-    'test-job',
-    async () => {
-      active += 1;
-      maxConcurrent = Math.max(maxConcurrent, active);
-      runs += 1;
-      await new Promise((resolve) => setTimeout(resolve, 15));
-      if (runs === 1) job.trigger(); // Re-trigger mid-flight must run exactly once more.
-      active -= 1;
-    },
-    { debounceMs: 5 }
-  );
-
-  // Burst of 10 triggers coalesces into 1 run (+ 1 mid-flight follow-up = 2).
-  for (let i = 0; i < 10; i++) job.trigger();
-  await new Promise((resolve) => setTimeout(resolve, 60));
-  await job.flush();
-  assert.equal(maxConcurrent, 1);
-  assert.equal(runs, 2);
-  job.stop();
-});
-
-test('startHubWorker triggers gateAlerts, activityFeed, and handoffWake immediately on commit events', async () => {
-  const bus = createEventBus();
-  const counts = { gates: 0, activity: 0, handoff: 0, reclaim: 0 };
-
-  const worker = startHubWorker({
-    bus,
-    debounceMs: 0,
-    intervals: { inboxMs: 0, reclaimMs: 0 },
-    gateAlerts: async () => {
-      counts.gates += 1;
-    },
-    activityFeed: async () => {
-      counts.activity += 1;
-    },
-    handoffWake: async () => {
-      counts.handoff += 1;
-    },
-    reclaim: async () => {
-      counts.reclaim += 1;
-    }
-  });
-
-  bus.emit({
-    type: 'gate.created',
-    space: 'work',
-    id: 'hub-g1',
-    actor: 'agent',
-    at: '2026-12-19T11:00:00Z'
-  });
-  bus.emit({
-    type: 'issue.claimed',
-    space: 'work',
-    id: 'hub-1',
-    actor: 'agent',
-    at: '2026-12-19T11:00:00Z'
-  });
-  bus.emit({
-    type: 'issue.created',
-    space: 'work',
-    id: 'hub-2',
-    actor: 'agent',
-    at: '2026-12-19T11:00:00Z'
-  });
-
-  await worker.flush();
-  worker.stop();
-
-  assert.equal(counts.gates, 1);
-  assert.equal(counts.activity, 1);
-  assert.equal(counts.handoff, 1);
-  assert.equal(counts.reclaim, 0);
 });

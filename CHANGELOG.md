@@ -170,6 +170,9 @@ what counts as the public interface.
   machine or person name; use a label for standing ownership (hub-5ocz8).
 - Coordinator release: `hub/grant-release.sh`, the `issues.release.any` scope
   and `bdh unclaim --force`. Release a live claim from `/admin` (hub-5ocz8).
+- The activity feed: `hub/activity-feed.js`, its timer and `activity-feed.json`.
+  A deploy stops and removes the units; delete the file if you have one. Read
+  progress with `dibs moved` (hub-cbyr9).
 - "PR names unclaimed work" beads from ops-sync. Close any still open by hand
   (hub-5ocz8).
 
