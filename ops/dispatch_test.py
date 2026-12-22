@@ -391,14 +391,28 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
                 self.assertNotIn(d.PARKED, hub.calls[-1])  # ops-sync would reopen it.
                 self.assertIn("dispatch_attempts=0", hub.calls[-1])
 
-    def test_exhausted_ci_bead_waits_for_its_monitor(self):
-        row = dict(task(dispatch_attempts=2), labels=["github-actions"], external_ref="github:org/app:nightly:job")
+    def test_exhausted_ci_bead_ignores_a_repeat_failure_and_closes_on_recovery(self):
+        # dibs#449 review (P1): awaiting_source reopened it on every sync while the job stayed red.
+        ref = "github:org/app:nightly:job"
+        row = dict(task(dispatch_attempts=2, dispatch_owner="supervisor"), labels=["github-actions"], external_ref=ref)
         hub = Hub()
         with hub.dispatch(d):
             d.recover(row, "Dispatch exhausted 2 attempts.")
-        self.assertIn("awaiting_source=true", hub.calls[-1])
-        self.assertIn(d.PARKED, hub.calls[-1])
-        self.assertNotIn("dispatch_attempts=0", hub.calls[-1])
+        args = hub.calls[-1]
+        for value in ("open", "needs:host", "dispatch_owner"):
+            self.assertIn(value, args)
+        self.assertNotIn("dispatch_attempts=0", args)
+
+        failed = sync.observation(ref, "t", "failed", "url", "fact", "done")
+        marker = sync.hashlib.sha256(json.dumps([failed[2], failed[4]], sort_keys=True).encode()).hexdigest()[:16]
+        held = dict(row, status="open", assignee=None, labels=["github-actions", "needs:host"],
+                    metadata=dict(dispatch_attempts=2), notes=f"[ops-sync {marker} failed]")
+        self.assertFalse(d.eligible(held))
+        for item, last in ((failed, "show"),
+                           (sync.observation(ref, "t", "recovered", "url", "green", "done"), "close")):
+            with patch.object(sync, "command", return_value=[held]) as cmd:
+                sync.reconcile(item, {ref: held}, True)
+                self.assertEqual(cmd.call_args.args[1], last)
 
     def test_lost_metadata_recovers_publication_before_checkout(self):
         branch = "dispatch/hub-43-aaaaaaaaaa"
