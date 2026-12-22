@@ -3,10 +3,14 @@
 Status: Accepted 2026-12-14 (hub-jsx3.14, hub-segw.13, hub-segw.25,
 beads-hub#59, #79); CPU budget and worker upgrade 2026-12-15 (hub-eaas7);
 per-bead activity and coordinator release 2026-12-19 (hub-ieeym, hub-w85gv);
-owner release from /admin 2026-12-19 (hub-ieeym)
+owner release from /admin 2026-12-19 (hub-ieeym); claims only while in progress,
+coordinator release removed 2026-12-22 (hub-5ocz8)
 
 ## Decision
 
+- A claim exists only while its task is in progress. `hub/release-stale.js`
+  clears the holder from any other unclosed task, whoever holds it and however
+  it was written. Tasks are not assigned to a machine or person; use a label.
 - The heartbeat worker stops when the holder exits or its process tree uses less
   than `BEADS_HUB_IDLE_CPU_SECONDS` of CPU (default 5) over
   `BEADS_HUB_IDLE_SECONDS` (default two hours). The lease then expires and
@@ -23,17 +27,12 @@ owner release from /admin 2026-12-19 (hub-ieeym)
   where a holder heartbeats the issue it is working on.
 - A running worker re-executes when its installed script changes, so new rules
   reach existing claims. Both idle windows restart.
-- An agent can release its own claim with `bdh unclaim`. Another holder's claim
-  has two release paths, and both name the holder they expect, so a claim that
-  moved is left alone. Neither uses core's `force`.
-- The owner releases from `/admin` → Claimed work, from a phone or any browser.
-  This is an action the owner starts, not a question to the owner, so it is not
-  a decision for the inbox (0002).
-- A coordinator agent, without the owner, releases from a machine the owner
-  granted, and the note records the authenticated coordinator, the prior holder
-  and the reason (hub-w85gv).
-- How to use both paths, and how each is fenced:
-  [release an abandoned claim](../beads-hub.md#release-an-abandoned-claim).
+- An agent can release its own claim with `bdh unclaim`. The owner releases any
+  claim from `/admin` → Claimed work, from a phone or any browser. The release
+  names the holder it expects, so a claim that moved is left alone, and never
+  uses core's `force`. This is an action the owner starts, not a question to the
+  owner, so it is not a decision for the inbox (0002).
+  [How it is fenced](../beads-hub.md#release-an-abandoned-claim).
 
 ## Why
 
@@ -56,10 +55,13 @@ owner release from /admin 2026-12-19 (hub-ieeym)
   thread running unrelated automation, after its PR merged. Every route to
   release it was refused (hub-dh5zn), so the owner's reassignment could not take
   effect.
-- Coordinator sessions clear other agents' stale claims during triage, with no
-  owner present, so they keep the command-line grant. The owner rarely sits at a
-  machine with a granted shell, and `/admin` already holds the owner's sign-in
-  and works on a phone, so the owner's release lives there and needs no grant.
+- Holders outlived their work on open and blocked tasks. On 2026-12-22, 12 tasks
+  were held with nobody working on them, and an answered owner decision could
+  not return hub-lap0 to the queue: it was held by the bare name `pro`, which
+  the cleanup kept as a deliberate assignment.
+- Coordinator release (a grant for `bdh unclaim --force`) existed for those
+  leftovers. No machine held the grant when it was removed.
+- Warnings about PRs naming unclaimed work opened 33 tasks about process.
 
 ## Revisit if
 

@@ -8,7 +8,7 @@ import { z } from 'zod';
 
 /** The actor core records for a release from /admin. No machine is named so. */
 export const OWNER_RELEASE_ACTOR = 'owner/admin';
-// Every page reads at most this many claimed beads (open and in progress).
+// Every page reads at most this many unclosed beads.
 const PAGE = 500;
 const PAGES = 4;
 
@@ -96,7 +96,7 @@ function claim(item) {
 }
 
 /**
- * Beads someone holds: an assignee on an open or in-progress bead. Stalest
+ * Beads someone holds: an assignee on any unclosed bead. Stalest
  * renewal first, so an abandoned claim sits at the top.
  *
  * @param {string} directory
@@ -119,6 +119,8 @@ export async function heldClaims(
     const query = new URLSearchParams([
       ['status', 'in_progress'],
       ['status', 'open'],
+      ['status', 'blocked'],
+      ['status', 'deferred'],
       ['limit', String(PAGE)]
     ]);
     if (cursor) query.set('cursor', cursor);
@@ -142,8 +144,8 @@ export async function heldClaims(
  * The page's form carries the holder and the bead's `updated_at`. Lease
  * renewals leave both alone; any real write, a release and re-claim included,
  * moves `updated_at`. The hub re-reads the bead and writes nothing if either
- * differs. It then sends one update that clears the holder, reopens the bead
- * and adds the note, fenced by core on the revision it just read
+ * differs. It then sends one update that clears the holder, reopens a bead in
+ * progress and adds the note, fenced by core on the revision it just read
  * (`expected_version`) and on the holder (`expected_assignee`). So a claim
  * that moved or was taken again at any point since the page loaded is left
  * alone. Never `force`.
@@ -180,7 +182,7 @@ export async function releaseClaim(
   if (
     current.assignee !== holder ||
     (current.updated_at ?? '') !== updated ||
-    !['open', 'in_progress'].includes(current.status)
+    current.status === 'closed'
   )
     return 'moved';
   const reason =
@@ -194,7 +196,7 @@ export async function releaseClaim(
       expected_assignee: holder,
       patch: {
         assignee: '',
-        status: 'open',
+        ...(current.status === 'in_progress' ? { status: 'open' } : {}),
         append_notes: `Released ${holder}'s claim (${by}): ${reason}`
       }
     },

@@ -5,7 +5,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { RELEASE_ANY, mountCli } from './cli.js';
+import { mountCli } from './cli.js';
 import { LOOPBACK, createGatewayApp, createGatewayServer } from './http.js';
 
 test('native CLI gateway enforces registry, route, actor, project and lease boundaries', async (t) => {
@@ -401,17 +401,12 @@ test('native CLI gateway enforces registry, route, actor, project and lease boun
       .status,
     400
   );
-  // Naming another holder needs the owner's release grant, and says so.
+  // Only the holder releases; the refusal says how the claim ends otherwise.
   for (const credential of [other, token]) {
     const refused = await release(credential, { expected_assignee: holder });
     assert.equal(refused.status, 403);
     const { detail } = await refused.json();
-    assert.match(detail, /only the holder or a coordinator can release/i);
-    assert.match(
-      detail,
-      /hub\/grant-release\.sh desk/,
-      'A foreign release must name the fix: cli.js checkIdentity refuses expected_assignee for another holder without RELEASE_ANY'
-    );
+    assert.match(detail, /only the holder can release.*lapses.*\/admin/i);
   }
   assert.equal(
     (await release(lease, { expected_assignee: 'desk' })).status,
@@ -479,62 +474,4 @@ test('native CLI gateway enforces registry, route, actor, project and lease boun
   await rm(join(directory, 'policy.json'));
   await writeFile(file, '{}');
   assert.equal((await call('issues', 'POST', lease)).status, 401);
-});
-
-test('a named coordinator releases an abandoned claim as its own session', async (t) => {
-  const directory = await mkdtemp(join(tmpdir(), 'cli-'));
-  const token = randomBytes(32).toString('hex');
-  const sha256 = createHash('sha256').update(token).digest('hex');
-  const tools = ['issues.release', RELEASE_ANY];
-  await writeFile(
-    join(directory, 'cli.json'),
-    JSON.stringify({ dispatch: { sha256, tools } })
-  );
-  await writeFile(join(directory, 'gateway-token'), 'internal');
-  const app = createGatewayApp();
-  /** @type {unknown[]} */
-  const sent = [];
-  mountCli(app, directory, 'workspace', async (_url, init) => {
-    sent.push(JSON.parse(String(init?.body)));
-    return Response.json({ changed: true });
-  });
-  const server = createGatewayServer(app).listen(0, LOOPBACK);
-  t.after(async () => {
-    server.close();
-    server.closeAllConnections();
-    await rm(directory, { force: true, recursive: true });
-  });
-  await once(server, 'listening');
-  const addr = server.address();
-  assert(addr && typeof addr === 'object');
-  const lease = token + '.claude.' + randomBytes(32).toString('hex');
-  /** @param {object} body */
-  const release = (body) =>
-    fetch(
-      'http://' + LOOPBACK + ':' + addr.port + '/v0/beads/issues/job-1:release',
-      {
-        method: 'POST',
-        headers: { Authorization: 'Bearer ' + lease },
-        body: JSON.stringify(body)
-      }
-    );
-  const granted = await release({ expected_assignee: 'pro/codex/abc' });
-  assert.equal(granted.status, 200);
-  // Core gets the holder as a compare-and-set and the coordinator as actor.
-  const [forwarded] =
-    /** @type {{expected_assignee: string, actor: string}[]} */ (sent);
-  assert.equal(forwarded.expected_assignee, 'pro/codex/abc');
-  assert.match(forwarded.actor, /^dispatch\/claude\/[a-f0-9]{12}$/);
-  assert.deepEqual(Object.keys(forwarded).sort(), [
-    'actor',
-    'expected_assignee'
-  ]);
-  // The grant never unlocks force, which skips the compare-and-set.
-  for (const body of [
-    { force: true },
-    { expected_assignee: 'pro/codex/abc', force: true },
-    { expected_assignee: '' }
-  ])
-    assert.equal((await release(body)).status, 400);
-  assert.equal(sent.length, 1);
 });

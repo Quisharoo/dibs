@@ -165,6 +165,14 @@ what counts as the public interface.
 
 - Dispatch files no human gates. Work it cannot finish becomes `blocked` with
   the reason in its notes; set it to `open` for a fresh run (hub-e28k6).
+- Claims on tasks that are not in progress. The reclaim timer clears the holder
+  of any open, blocked or deferred task, including one assigned to a bare
+  machine or person name; use a label for standing ownership (hub-5ocz8).
+- Coordinator release: `hub/grant-release.sh`, the `issues.release.any` scope
+  and `bdh unclaim --force`. Release a live claim from `/admin` (hub-5ocz8).
+- "PR names unclaimed work" beads from ops-sync. Close any still open by hand
+  (hub-5ocz8).
+
 - The Telegram and Matrix decision channels, Telegram pairing, the evening
   digest and every pushed notice (reminders, handoffs, activity feed). Answer
   gates on the owner page and read progress with `dibs moved`. Before upgrading,
