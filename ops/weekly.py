@@ -6,6 +6,7 @@ import fcntl
 import json
 import re
 
+import flow
 from sync import CONFIG, FAILURES, HOME, command, hub_repository, load_config, workflow_file
 
 WEEK = timedelta(days=7)
@@ -308,6 +309,7 @@ def run(now):
     record(STATE / "weekly.jsonl", now)
     file_red(now)
     file_attention(now)
+    flow.run(now)  # last: a fault here fails the unit without stopping the work above
 
 
 if __name__ == "__main__":

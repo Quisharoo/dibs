@@ -52,6 +52,36 @@ The daily run files one P2 `dispatch` task (`signal:red:<repo>:<workflow>`) for
 a workflow red 48 hours or more when no open bead has its `github:` ref or this
 one.
 
+## Flow: where each bead's time goes
+
+The same daily run rewrites `~/.local/state/beads-hub/flow.jsonl`, one record
+per bead. It files no beads and raises no alarms. From the hub workspace:
+
+- `python3 ~/services/beads-hub/current/ops/flow.py` prints the report from the
+  saved records and explains its own columns. `--label repo:NAME` limits it to
+  one project, `--json` prints all of it, `--days` changes the 28-day window and
+  `--record` refreshes first.
+- It shows hours for closed beads (p50 from ten beads, p90 from thirty), what
+  became of the beads created each week, the age of open work, and the extreme
+  beads by a few measures. The extremes are places to start reading, not
+  findings.
+
+Each record has `steps` (`[time, status]` for every change), `hours` per stage,
+`claims`, `reclaims` and `reopens`. Work out new measures from `steps`; the
+history goes back to the hub's first bead. The stages plus `closed`, the time
+between a close and a reopen, add up to created-to-closed time.
+
+- `waiting` is status open, including waiting on an open dependency.
+- `claimed` is how long a claim was held, not proof that someone was active. An
+  abandoned claim counts until its lease is reclaimed.
+- `blocked` and `deferred` are those statuses. Review time is not recorded.
+- Priority and labels are the current ones.
+
+`status_changed` events do not say what changed, so the job reads that moment
+from Dolt history once and keeps the answer in `history`. The first run takes a
+few minutes. A record whose rebuilt status differs from the bead's real one has
+`ok: false`, is left out of every figure and is listed as `unreconciled`.
+
 ## Owner attention, for agents
 
 Every connected Claude Code and Codex client sends one tick per prompt the owner

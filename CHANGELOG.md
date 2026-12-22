@@ -18,6 +18,9 @@ what counts as the public interface.
 
 ### Added
 
+- `ops/flow.py` keeps one record per bead of the time it spent waiting, claimed,
+  blocked and deferred, and reports p50 and p90. The daily job updates it. It
+  files no tasks (hub-rdufj).
 - `dibs pickup` starts an agent from cron when a task labelled for it is
   waiting. If that agent dies, its task is freed within a minute or so.
 - `handoff-wake.json` targets accept `filed_by`: the agent also hears when
