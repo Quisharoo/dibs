@@ -90,11 +90,13 @@ what counts as the public interface.
 - MCP `ready` now accepts `brief: true` to omit long text, like `list`. Use
   `show` for details. The default response is unchanged.
 
-- `dibs setup` installs a Stop hook for Claude Code and Codex. When a turn ends,
-  the agent's last message is noted on each in-progress bead this session
-  claimed, so the next agent sees where work stopped without reading the chat. A
-  message is noted once; the hook prints nothing and never blocks the turn
-  (hub-1f9wj).
+- `dibs setup` installs a silent, optional Stop hook for Claude Code and Codex.
+  To enable it, set `DIBS_STOP_HANDOFF=1` when starting the agent. To share a
+  summary, make the entire final reply one line, for example
+  `Dibs handoff hub-x1y2z: Tests pass. Waiting for review.` Only the named task
+  receives the summary, and only while this session holds it. Anyone who can
+  read the task can read the summary. The hook skips ordinary replies and never
+  reads chat transcripts (hub-1f9wj, hub-f0ew7).
 
 - [A Pi Roam plugin](integrations/pi-roam/README.md) lists the queue in Roam,
   starts a session from a task and gives each Roam conversation its own holder

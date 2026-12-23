@@ -6,7 +6,9 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
+  utimesSync,
   writeFileSync
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -598,87 +600,201 @@ test('fresh connector-only homes start silently without running discovery, insta
   assert.ok(!existsSync(join(root, 'contacted')));
 });
 
-test('a finished turn notes where it left off on beads this session claimed, once', async (t) => {
+/** @param {import('node:test').TestContext} t */
+function stopFixture(t) {
   const root = fixture(t);
   const bin = join(root, '.local/bin');
   const log = join(root, 'bdh.log');
+  const markers = join(root, '.local/state/dibs-left-off');
+  const preload = join(root, 'wait-for-worker.cjs');
+  // Keep the worker referenced in this test process. When the hook exits,
+  // all its writes are observable without polling or sleeping.
+  writeFileSync(
+    preload,
+    "require('node:child_process').ChildProcess.prototype.unref = () => {};"
+  );
   mkdirSync(bin, { recursive: true });
   mkdirSync(join(root, '.local/share/beads-hub/client'), { recursive: true });
-  const beads = JSON.stringify([
-    { id: 'hub-mine1', metadata: { claimed_via: { session: 's-1' } } },
-    { id: 'hub-other', metadata: { claimed_via: { session: 's-2' } } },
-    { id: 'hub-bare1' }
-  ]);
-  writeFileSync(join(root, 'beads.json'), beads);
   writeFileSync(
     join(bin, 'bdh'),
     `#!/bin/sh
 if [ "$1" = agent-hook ]; then exec "${process.execPath}" "${SCRIPT}" "$@"; fi
-if [ "$1" = list ]; then cat "${join(root, 'beads.json')}"; exit 0; fi
-if [ "$1" = note ]; then printf '%s %s\\n' "$2" "$(cat)" >> "${log}"; exit 0; fi
 echo "$*" >> "${log}"
+if [ "$1" = show ]; then cat "$HOME/$2.json"; exit $?; fi
+if [ "$1" != update ]; then exit 1; fi
+case "$RESULT" in
+  refused) exit 1 ;;
+  interrupted) kill -TERM $$ ;;
+esac
+exit 0
 `,
     { mode: 0o755 }
   );
   assert.equal(setup(root).status, 0);
-  const transcript = join(root, 'transcript.jsonl');
-  writeFileSync(
-    transcript,
-    [
-      {
-        type: 'assistant',
-        message: { content: [{ type: 'text', text: 'old' }] }
-      },
-      { type: 'user', message: { content: 'next' } },
-      {
-        type: 'assistant',
-        message: { content: [{ type: 'text', text: 'PR open; next: CI' }] }
-      },
-      { type: 'assistant', message: { content: [{ type: 'tool_use' }] } }
-    ]
-      .map((line) => JSON.stringify(line))
-      .join('\n')
-  );
-  for (const [file, agent, input] of /** @type {const} */ ([
-    [
-      '.claude/settings.json',
-      'claude',
-      { session_id: 's-1', transcript_path: transcript }
-    ],
-    [
-      '.codex/hooks.json',
-      'codex',
-      { session_id: 's-1', last_assistant_message: 'Codex: tests red' }
-    ]
-  ])) {
+  const id = 'hub-mine1.2';
+  const bead = {
+    id,
+    status: 'in_progress',
+    revision: '7',
+    assignee: 'holder',
+    lease_expires_at: '2099-01-01T00:00:00Z',
+    metadata: {
+      claimed_via: {
+        session: 's-1',
+        caller: 'codex',
+        holder: 'holder',
+        at: '2026-01-01T00:00:00Z'
+      }
+    }
+  };
+  /** @param {Record<string, unknown>} [changes] */
+  function show(changes = {}) {
+    const row = { ...bead, ...changes };
+    writeFileSync(join(root, row.id + '.json'), JSON.stringify([row]));
+  }
+  /**
+   * @param {string | null} summary
+   * @param {{agent?: string, enabled?: string, active?: boolean, result?: string}} [options]
+   */
+  function stop(
+    summary,
+    { agent = 'codex', enabled = '1', active = false, result = '' } = {}
+  ) {
+    const file =
+      agent === 'codex' ? '.codex/hooks.json' : '.claude/settings.json';
     const { hooks } = JSON.parse(readFileSync(join(root, file), 'utf8'));
     const command = hooks.Stop.at(-1).hooks[0].command;
     assert.match(command, new RegExp(`agent-hook ${agent} Stop`));
-    for (const extra of [{}, {}, { stop_hook_active: true }]) {
-      const result = spawnSync('sh', ['-c', command], {
-        cwd: root,
-        env: { ...process.env, HOME: root },
-        encoding: 'utf8',
-        input: JSON.stringify({ ...input, ...extra })
-      });
-      assert.equal(result.status, 0);
-      assert.equal(result.stdout, '', 'a Stop hook prints nothing');
-    }
+    const run = spawnSync('sh', ['-c', command], {
+      cwd: root,
+      env: {
+        ...process.env,
+        HOME: root,
+        NODE_OPTIONS: '--require=' + preload,
+        DIBS_STOP_HANDOFF: enabled,
+        RESULT: result
+      },
+      encoding: 'utf8',
+      input: JSON.stringify({
+        session_id: 's-1',
+        last_assistant_message: summary,
+        stop_hook_active: active,
+        transcript_path: join(root, 'synthetic.jsonl')
+      })
+    });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout + run.stderr, '');
+    const calls = readFileSync(log, { flag: 'a+', encoding: 'utf8' })
+      .trim()
+      .split('\n')
+      .filter(Boolean);
+    writeFileSync(log, '');
+    return calls;
   }
-  const want = [
-    'hub-mine1 Left off (claude): PR open; next: CI',
-    'hub-mine1 Left off (codex): Codex: tests red'
-  ];
-  for (let i = 0; i < 100; i++) {
-    const seen = readFileSync(log, { flag: 'a+', encoding: 'utf8' });
-    if (seen.split('\n').filter(Boolean).length >= 2) break;
-    await new Promise((r) => setTimeout(r, 50));
-  }
-  await new Promise((r) => setTimeout(r, 200));
-  const lines = readFileSync(log, 'utf8').split('\n').filter(Boolean).sort();
-  assert.deepEqual(
-    lines,
-    want,
-    "one note per message, only on this session's claim"
+  const message = `Dibs handoff ${id}: Check CI`;
+  writeFileSync(
+    join(root, 'synthetic.jsonl'),
+    JSON.stringify({
+      type: 'assistant',
+      message: { content: message }
+    })
   );
+  const read = `show ${id} --json`;
+  const update = `update ${id} --if-revision 7 --append-notes=Left off (codex): Check CI`;
+  return { bead, id, markers, message, read, show, stop, update };
+}
+
+test('Stop shares only an opted-in, explicitly addressed summary for each agent', (t) => {
+  const { bead, id, message, read, show, stop, update } = stopFixture(t);
+  show();
+  show({ id: 'hub-mine2' });
+  assert.deepEqual(stop(message, { enabled: '' }), []);
+  assert.deepEqual(stop(message, { active: true }), []);
+  for (const text of [
+    null,
+    '',
+    'Yes, the budget is 1234',
+    `Private\n${message}`,
+    `${message}\nPrivate`,
+    `Dibs handoff ${id}:   `,
+    `Dibs handoff ${id}: ${'x'.repeat(2001)}`
+  ])
+    assert.deepEqual(stop(text, { agent: 'claude' }), []);
+  assert.deepEqual(stop(message), [read, update]);
+  assert.deepEqual(stop(message), [read]);
+  assert.deepEqual(stop('Dibs handoff hub-mine2: Check CI'), [
+    read.replace(id, 'hub-mine2'),
+    update.replace(id, 'hub-mine2')
+  ]);
+  bead.metadata.claimed_via.caller = 'claude';
+  show();
+  assert.deepEqual(stop(message, { agent: 'claude' }), [
+    read,
+    update.replace('codex', 'claude')
+  ]);
+});
+
+test('Stop checks the current lease and separates successive claims', (t) => {
+  const { bead, message, read, show, stop, update } = stopFixture(t);
+  const claim = bead.metadata.claimed_via;
+  for (const change of [
+    { status: 'closed' },
+    { assignee: 'other' },
+    { lease_expires_at: '2000-01-01T00:00:00Z' },
+    { metadata: {} },
+    { metadata: { claimed_via: { ...claim, session: 's-2' } } },
+    { metadata: { claimed_via: { ...claim, caller: 'claude' } } }
+  ]) {
+    show(change);
+    assert.deepEqual(stop(message), [read]);
+  }
+  show();
+  assert.deepEqual(stop(message), [read, update]);
+  show({ metadata: { claimed_via: { ...claim, at: '2026-01-02T00:00:00Z' } } });
+  assert.deepEqual(stop(message), [read, update]);
+});
+
+test('Stop retries a failed read or rejected note and suppresses confirmed repeats', (t) => {
+  const { message, read, show, stop, update } = stopFixture(t);
+  assert.deepEqual(stop(message), [read]);
+  show();
+  assert.deepEqual(stop(message, { result: 'refused' }), [read, update]);
+  assert.deepEqual(stop(message), [read, update]);
+  assert.deepEqual(stop(message), [read]);
+});
+
+test('Stop checks the bead after an interrupted note before replaying it', (t) => {
+  const { markers, message, read, show, stop, update } = stopFixture(t);
+  show();
+  assert.deepEqual(stop(message, { result: 'interrupted' }), [read, update]);
+  assert.deepEqual(
+    stop(message),
+    [read],
+    'another hook cannot race the pending write'
+  );
+  const [pending] = readdirSync(markers);
+  assert.match(pending, /\.pending$/);
+  utimesSync(join(markers, pending), 0, 0);
+  show({ notes: 'Earlier\nLeft off (codex): Check CI' });
+  assert.deepEqual(stop(message), [read]);
+  assert.deepEqual(readdirSync(markers), [pending.replace(/\.pending$/, '')]);
+});
+
+test('Stop reconciles a failed exit that followed a successful append', (t) => {
+  const { message, read, show, stop, update } = stopFixture(t);
+  show();
+  assert.deepEqual(stop(message, { result: 'refused' }), [read, update]);
+  show({ notes: 'Left off (codex): Check CI', revision: '8' });
+  assert.deepEqual(stop(message), [read]);
+});
+
+test('Stop retries a stale pending write despite identical notes on prior claims', (t) => {
+  const { markers, message, read, show, stop, update } = stopFixture(t);
+  show({ notes: 'Left off (codex): Check CI' });
+  assert.deepEqual(stop(message, { result: 'interrupted' }), [read, update]);
+  const [pending] = readdirSync(markers);
+  assert.equal(readFileSync(join(markers, pending), 'utf8'), '1');
+  utimesSync(join(markers, pending), 0, 0);
+  assert.deepEqual(stop(message), [read, update]);
+  assert.deepEqual(stop(message), [read]);
 });
