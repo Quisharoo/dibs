@@ -13,6 +13,10 @@ what counts as the public interface.
 
 ### Security
 
+- With `worker_user` set, `host_worker` runs as that account instead of the
+  operator, and dispatch then takes `needs:host` beads. Dispatch drops any
+  `.git` the worker wrote before it runs git itself. Without `worker_user`
+  nothing changes (hub-bynay).
 - The hub refuses a client write whose close reason contains `(answered by `.
   Only the owner page signs an answer, so a job can rely on it (hub-flm87).
 

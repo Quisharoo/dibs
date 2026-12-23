@@ -1374,6 +1374,8 @@ class WorkerUser(unittest.TestCase):
             patch.object(d, "WORKER_USER", USER),
             patch.object(d, "run_worker", side_effect=fake_run),
         ):
+            self.enterContext(patch.object(d, "lend_checkout"))
+            self.enterContext(patch.object(d, "reclaim_checkout"))
             root = Path(tmp) / "repo"
             root.mkdir()
             (root / d.SCRATCH).mkdir()

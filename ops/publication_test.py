@@ -348,6 +348,53 @@ class DisposableCheckout(unittest.TestCase):
         root, _ = dispatch.checkout("org/app", "hub-43")
         self.assertFalse((root / ".env.local").is_symlink())
 
+    def run_as_account(self, script):
+        """A host worker with its own account, minus the account: sudo is the one part not run."""
+        account = dict(name="_dibsworker", home="/h", work_root=str(self.root.parent.parent))
+        self.enterContext(patch.object(dispatch, "WORKER_USER", account))
+        self.enterContext(patch.object(dispatch, "HOST_WORKER", ["sh", "-c", script, "sh", "{report}"]))
+        self.enterContext(patch.object(dispatch, "as_worker_user", lambda args, env: args))
+        self.enterContext(patch.object(dispatch, "sweep_worker"))
+        dispatch.dispatch(self.row, "org/app")
+
+    REPORT = """echo '{"result":"done","summary":"Fixed","commit":"fix: change the file"}' > "$1"\n"""
+
+    def test_worker_account_gets_its_own_git_and_its_change_is_published(self):
+        seen = self.source.parent / "seen"
+        self.run_as_account(f"(git rev-parse HEAD; git remote; git status --porcelain -uno) > {seen}\n"
+                            "echo new > file\n" + self.REPORT)
+        self.assertEqual(seen.read_text().split(), [self.git("rev-parse", "main")])
+        self.assertEqual(self.row["metadata"]["pr"], "42")
+        branch = next(b for b in self.git("ls-remote", "origin").split() if "dispatch/hub-43" in b)
+        self.assertEqual(self.git("--git-dir", str(self.origin), "show", branch + ":file"), "new")
+        self.assertFalse(self.root.exists())
+
+    def test_git_config_a_worker_leaves_never_runs_as_the_operator(self):
+        ran = self.source.parent / "ran"
+        hostile = f"git config core.fsmonitor 'touch {ran}; false'"
+        try:
+            self.run_as_account(f"{hostile}\nmkdir sub && cd sub && git init -q && {hostile} && mv .git .GIT\n"
+                                "touch file && cd ..\necho new > file\n" + self.REPORT)
+        finally:
+            self.assertFalse(ran.exists())
+        self.assertEqual(self.row["metadata"]["pr"], "42")
+
+    def test_worker_cannot_hand_back_a_link_to_an_operator_file(self):
+        secret = self.source.parent / "secret"
+        secret.write_text('{"result":"stuck","summary":"private"}')
+        with self.assertRaisesRegex(ValueError, "Unexpected worker report"):
+            self.run_as_account(f'ln -s {secret} "$1"')
+        self.assertFalse(self.root.exists())
+
+    def test_crash_with_a_lent_checkout_is_still_recovered(self):
+        account = dict(name="_dibsworker", home="/h", work_root=str(self.root.parent.parent))
+        root, sha = dispatch.checkout("org/app", "hub-43")
+        dispatch.lend_checkout(self.row, root, sha)
+        (root / "file").write_text("crashed\n")
+        with patch.object(dispatch, "WORKER_USER", account):
+            dispatch.discard("org/app", "hub-43", root, sha)
+        self.assert_saved("crashed\n")
+
     def test_never_deletes_outside_the_dispatch_folder(self):
         with self.assertRaisesRegex(ValueError, "Not a dispatch checkout"):
             dispatch.discard("org/app", "hub-43", self.source, "HEAD")

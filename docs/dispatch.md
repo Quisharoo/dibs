@@ -107,7 +107,9 @@ One run starts at most 12 beads. Optional `dispatch.json` settings:
   with `gh` and clean up the machine; its brief, not a sandbox, keeps remote
   writes with the supervisor. A PR head, Sentry or Better Stack input and every
   other bead keep the configured sandbox. Works alongside `container`; with no
-  `container` set, every bead runs this worker on the host.
+  `container` set, every bead runs this worker on the host. With `worker_user`
+  set it runs as that account instead of the operator, and dispatch also takes
+  `needs:host` beads.
 - `container` (hub-uzp4x): `{"image", "codex_home", "hosts"?, "docker"?}` runs
   each worker as a Codex agent inside a Docker container instead of Codex's
   Seatbelt over a host worktree. Absent keeps Seatbelt. The container holds a
@@ -126,7 +128,15 @@ One run starts at most 12 beads. Optional `dispatch.json` settings:
 - For the non-container fallback on macOS, omit `container` and run
   `sudo ops/install-dispatch-user.sh "$USER" "$(command -v node)"` as the
   operator. Follow the printed login steps and copy the `worker_user` block into
-  `dispatch.json` to run workers under a separate OS account. Remove
+  `dispatch.json` to run workers, `host_worker` included, under a separate OS
+  account. It cannot reach the operator's home, so it has only the logins you
+  give it. Each run gets its own copy of the checkout's git history with no
+  remote; dispatch discards that copy, and any other `.git` the worker made,
+  before it publishes. If the account cannot start, the run fails; it never
+  falls back to the operator. A process the worker detaches into its own session
+  can outlive the run. Per-user locks are not shared between accounts: pass a
+  shared path in the argv, such as
+  `["/usr/bin/env", "LOCK_PATH=/Users/Shared/…", "codex", …]`. Remove
   `worker_user` before enabling `container`.
 - A bead needs exactly one `repo:` label: without one dispatch blocks it at once
   instead of defaulting to the workflow repository. Provider errors (`gh`,
@@ -135,8 +145,10 @@ One run starts at most 12 beads. Optional `dispatch.json` settings:
 - For work requiring a host, private media or measurements, add `needs:host`,
   `needs:media` or `needs:metrics` at intake. These labels restrict execution
   and never grant access. The checkout worker skips unknown needs too, except
-  `needs:repo`, which it can meet. It also leaves host-health and deploy-lag
-  tasks to the operator
+  `needs:repo`, which it can meet, and `needs:host` when `host_worker` and
+  `worker_user` are both set. Even then it leaves a monitored bead dispatch gave
+  up on, and one whose PR merged and awaits a live check (`live_check`), to an
+  operator. It also leaves host-health and deploy-lag tasks to the operator
   ([host and backup incidents](beads-hub.md#host-and-backup-incidents)). A check
   of how agents behave (a fresh agent, another model, a connector) is
   `needs:agent` and goes to another agent, never to the owner. An authorized
