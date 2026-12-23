@@ -169,6 +169,9 @@ One run starts at most 12 beads. Optional `dispatch.json` settings:
   and confirms the same head is still open as a draft. Review the new diff, then
   mark the draft ready or close it.
 
+- Dispatch records the Codex session that did the work in
+  metadata.worker_session. `claimed_via.session` is the supervisor's own run.
+  The default workers use `--ephemeral`, so Codex saves no transcript to open.
 - Dispatch records published PRs in metadata.pr. Ops-sync closes the task when
   the PR merges with required checks green. CI incidents still wait for the
   matching job to pass on main.

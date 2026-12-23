@@ -598,6 +598,51 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
             self.assertIn("exit 17", log.read_text())
             self.assertEqual(release, ("bdh", "unclaim", "hub-43"))
 
+    def test_records_the_worker_session_even_when_the_worker_fails(self):
+        old, new, fake = (f"0000000{n}-0000-7000-8000-000000000000" for n in "123")
+        done = dict(result="done", summary="checked")
+        for output, outcome, expected in (
+            (f"session id: {new}\n--------\nuser\nsession id: {fake}\n", done, [new]),
+            (f"session id: {new}\n", subprocess.CalledProcessError(17, ["worker"]), [new]),
+            (f"session id: {new}\n", subprocess.TimeoutExpired("worker", 1), [new]),
+            ("another agent, with no session line\n", done, []),
+        ):
+            with self.subTest(output=output, outcome=outcome), tempfile.TemporaryDirectory() as temp:
+                log = Path(temp) / "hub-43.log"
+                log.write_text(f"session id: {old}\n")  # an earlier attempt
+
+                def work(*_):
+                    with log.open("a") as out:
+                        out.write(output)
+                    if isinstance(outcome, Exception):
+                        raise outcome
+                    return outcome
+
+                hub = Hub([task()])
+                with (
+                    patch.object(d, "LOG", Path(temp)),
+                    hub.dispatch(d),
+                    patch.object(d, "checkout", return_value=(Path(temp), "abc")),
+                    patch.object(d, "work", side_effect=work),
+                    patch.object(d, "finish"),
+                ):
+                    if isinstance(outcome, subprocess.CalledProcessError):
+                        with self.assertRaises(subprocess.CalledProcessError):
+                            d.dispatch(task(), "org/app")
+                    else:
+                        d.dispatch(task(), "org/app")
+                saved = [arg.split("=", 1)[1] for update in hub.matching("bdh", "update", "hub-43")
+                         for arg in update if arg.startswith("worker_session=")]
+                self.assertEqual(saved, expected)
+
+    def test_unsaved_worker_session_does_not_fail_the_run(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(d, "LOG", Path(temp)):
+            d.record_worker_session("hub-43", 0)  # no log at all
+            (Path(temp) / "hub-43.log").write_text("session id: 00000001-0000-7000-8000-000000000000\n")
+            with patch.object(d, "call", side_effect=subprocess.CalledProcessError(1, ["bdh"])) as command:
+                d.record_worker_session("hub-43", 0)
+            command.assert_called_once()
+
     def test_merged_pr_naming_the_bead_turns_the_run_into_verification(self):
         # hub-v5lr: its fix merged as onemore#3291, recorded only in notes, and dispatch
         # re-implemented it twice before opening a recovery task.
