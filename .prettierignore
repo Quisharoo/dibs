@@ -7,3 +7,5 @@ hub/.venv
 # Copied verbatim from Quisharoo/.github.
 .github/workflows/standard.yml
 /.claude/worktrees/
+# Follows Pi Roam's own formatter.
+/integrations/pi-roam/

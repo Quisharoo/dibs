@@ -18,6 +18,10 @@ what counts as the public interface.
 
 ### Added
 
+- [A Pi Roam plugin](integrations/pi-roam/README.md) lists the queue in Roam,
+  starts a session from a task and gives each Roam conversation its own holder
+  (hub-lhti7).
+
 - Any CLI agent can use `dibs` under its own name. Set `BEADS_CALLER` and the
   holder shows it, for example `pro/my-agent/…` instead of `pro/shell/…`. A
   claim made from a one-off command shell is now held by the program that

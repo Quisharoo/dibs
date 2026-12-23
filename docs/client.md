@@ -384,6 +384,9 @@ A claim exists only while its task is in progress: setting it to open, blocked
 or deferred ends the claim. The holder can also run `bdh unclaim <id>`, and the
 owner can [release an abandoned claim](beads-hub.md#release-an-abandoned-claim).
 
+In Pi Roam, install the [Dibs plugin](../integrations/pi-roam/README.md) to give
+each conversation its own holder. Without it, each Roam session has one.
+
 ## Verify the installer
 
 Ask the owner for the DNS name and the SHA-256 from the verified release
