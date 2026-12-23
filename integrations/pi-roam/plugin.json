@@ -1,0 +1,8 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "quisharoo.dibs",
+	"version": "0.1.0",
+	"title": "Dibs",
+	"requires": ["pi.home", "pi.coding", "pi.transcript", "pi.sessions", "pi.providers", "pi.harness"],
+	"description": "Browse Dibs tasks and start a Roam session."
+}
