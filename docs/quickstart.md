@@ -122,7 +122,9 @@ the install, paste:
 ```text
 Remove Dibs from this machine: delete the installed dibs symlink, bdh, bd-hub and the beads-* helpers
 in ~/.local/bin, and the ~/.local/share/beads-hub and ~/.config/beads-hub
-folders. List what you will delete and wait for my OK first.
+folders. Include ~/.local/state/dibs-attention and ~/.local/state/dibs/pickup.
+Inspect ~/.local/share/dibs/worktrees for work to preserve. Use git worktree
+remove only for unused worktrees. List all proposed removals and wait for my OK first.
 ```
 
 ## Troubleshooting

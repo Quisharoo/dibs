@@ -9,6 +9,18 @@ import dispatch
 from fake_commands import Hub
 
 
+def capture_commit_error():
+    # Keep the deliberately rejected commit's diagnostics on CalledProcessError.
+    check_output = subprocess.check_output
+
+    def capture(args, **kwargs):
+        if args[0] == "git" and "commit" in args:
+            kwargs.setdefault("stderr", subprocess.PIPE)
+        return check_output(args, **kwargs)
+
+    return patch.object(subprocess, "check_output", capture)
+
+
 class PublicationSubject(unittest.TestCase):
     def test_normalizes_task_titles(self):
         for title, expected in [
@@ -65,6 +77,7 @@ class Publication(unittest.TestCase):
         dispatch.call("git", "init", "-q", str(self.root))
         self.git("config", "user.name", "Test")
         self.git("config", "user.email", "test@example.com")
+        self.git("config", "commit.gpgsign", "false")
         self.git("remote", "add", "origin", str(self.origin))
         self.git("commit", "-q", "--allow-empty", "-m", "chore: initial")
         self.sha = self.git("rev-parse", "HEAD")
@@ -168,7 +181,7 @@ class Publication(unittest.TestCase):
         # Signing with a program that fails makes the commit itself fail.
         self.git("config", "commit.gpgsign", "true")
         self.git("config", "gpg.program", "false")
-        with self.assertRaises(subprocess.CalledProcessError) as failure:
+        with capture_commit_error(), self.assertRaises(subprocess.CalledProcessError) as failure:
             dispatch.publish(self.row, "org/app", self.root, self.sha, self.report)
         self.assertEqual(failure.exception.cmd[-3:-2], ("commit",))
         self.assertEqual(self.git("rev-parse", "HEAD"), self.sha)
@@ -197,6 +210,7 @@ class ConflictingRepair(unittest.TestCase):
         dispatch.call("git", "init", "-q", "-b", "main", str(self.root))
         for key, value in (("user.name", "Test"), ("user.email", "test@example.com")):
             self.git("config", key, value)
+        self.git("config", "commit.gpgsign", "false")
         self.git("remote", "add", "origin", str(self.origin))
         (self.root / "shared.txt").write_text("start\n")
         self.git("add", "shared.txt")
@@ -278,6 +292,7 @@ class DisposableCheckout(unittest.TestCase):
         for args in (("config", "user.name", "Test"), ("config", "user.email", "test@example.com"),
                      ("remote", "add", "origin", str(self.origin))):
             self.git(*args)
+        self.git("config", "commit.gpgsign", "false")
         (self.source / "file").write_text("old\n")
         self.git("add", "file")
         self.git("commit", "-q", "-m", "chore: initial")
@@ -309,11 +324,11 @@ class DisposableCheckout(unittest.TestCase):
         # Signing with a program that fails makes the commit itself fail.
         self.git("config", "commit.gpgsign", "true")
         self.git("config", "gpg.program", "false")
-        with self.assertRaises(subprocess.CalledProcessError):
+        with capture_commit_error(), self.assertRaises(subprocess.CalledProcessError):
             self.run_task()
         self.assert_saved("new\n")
         self.assertEqual(self.row["status"], "open")
-        self.git("config", "--unset", "commit.gpgsign")
+        self.git("config", "commit.gpgsign", "false")
         self.run_task()
         self.assertEqual(self.row["metadata"]["pr"], "42")
         self.assertFalse(self.root.exists())

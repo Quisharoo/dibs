@@ -1,6 +1,6 @@
 name: Bug report
 description:
-  Something in the hub, bdh or the installer doesn't work as documented.
+  Something in the hub, dibs or the installer doesn't work as documented.
 labels: [bug]
 body:
   - type: textarea
@@ -30,7 +30,7 @@ body:
   - type: textarea
     id: health
     attributes:
-      label: bdh health output
+      label: dibs health output
       description: Remove hostnames, tokens and anything else private first.
       render: text
   - type: dropdown

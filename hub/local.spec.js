@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -235,10 +236,15 @@ test('the launcher refuses a state directory under /tmp before starting anything
   const f = fixture(t, 'exit 1');
   const state = mkdtempSync('/tmp/local-state-');
   t.after(() => rmSync(state, { recursive: true, force: true }));
-  const run = start({ ...f, state }, { DIBS_LOCAL_TMP_OK: '' });
+  const trial = join(state, 'dibs-state');
+  const run = start(
+    { ...f, state: trial },
+    { HOME: state, DIBS_LOCAL_TMP_OK: '' }
+  );
   assert.equal(run.status, 1);
   assert.match(run.stderr, /under a temporary directory, and Beads refuses/);
-  assert.match(run.stderr, /\$HOME\/dibs-state/);
+  assert.equal(existsSync(trial), false);
+  assert.match(run.stderr, /outside temporary directories/);
   assert.doesNotMatch(run.stdout, /Local hub:/);
 });
 

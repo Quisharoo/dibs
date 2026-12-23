@@ -36,8 +36,7 @@ Include these links for your helper —
    Tap **Why and steps** for context, then tap **Date** to send that choice.
 4. Check that the question disappears and the agent shows the list in date
    order. If the question stays, refresh once and ask your helper to check the
-   test. If the page directs you to another channel, ask your helper which app
-   receives decisions.
+   test.
 
 Dibs sends no phone notification. Open the page when you want to see what is
 waiting.

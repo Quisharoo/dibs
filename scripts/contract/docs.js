@@ -12,7 +12,13 @@
 // ports 28160-28162.
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs';
 import { createServer } from 'node:https';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -51,6 +57,14 @@ const work = mkdtempSync(join(homedir(), 'beads-doc-test.'));
 const port = 28160;
 // Where scripts/install-wrapper.sh puts `dibs` for HOME=work.
 const bin = join(work, 'bin');
+// The installer keeps an existing dibs on PATH. Never run the documented
+// writes through a host installation when the trial alias is missing.
+const trialPath = [
+  bin,
+  ...(process.env.PATH ?? '')
+    .split(':')
+    .filter((dir) => dir && !existsSync(join(dir, 'dibs')))
+].join(':');
 /** @type {import('node:https').Server | undefined} */
 let https;
 const dev = spawn('bash', [join(repo, 'scripts', 'dev.sh')], {
@@ -132,7 +146,7 @@ try {
           ...process.env,
           HOME: work,
           BEADS_HUB_NO_AUTO_UPDATE: '1',
-          PATH: `${bin}:${process.env.PATH}`
+          PATH: trialPath
         }
       });
       const out = `${run.stdout}${run.stderr}`;
@@ -253,12 +267,13 @@ async function installWrapper() {
       env: {
         ...process.env,
         HOME: work,
+        PATH: trialPath,
         BEADS_DEV_CLIENT: client,
         BEADS_HUB_NO_AUTO_UPDATE: '1'
       }
     }
   );
-  if (install.status !== 0) {
+  if (install.status !== 0 || !existsSync(join(bin, 'dibs'))) {
     server.close();
     throw new Error(
       `installing the dibs wrapper failed:\n${install.stdout}${install.stderr}`

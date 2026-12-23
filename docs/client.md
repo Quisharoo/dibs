@@ -224,16 +224,18 @@ authenticated identity check; a mismatch, or a hub that names no digest, is
 refused and nothing runs. A failed or refused update keeps the installed client
 and logs to `~/.local/share/beads-hub/client/self-update.log`. Set
 `BEADS_HUB_NO_AUTO_UPDATE=1` to pin a machine. Health checks and updates report
-the client to the hub, whose `/admin` page lists machines behind. Write means
-issue updates. Plain `dibs ready` and `dibs ready --limit 1` show a compact
-list. `dibs ready` leaves out epics and blocked work. On the work board,
-`dibs blocked` shows tasks waiting on dependencies. It needs the `blocked.list`
-read permission. If your client lacks it, use `dibs show <id>` to inspect
-dependencies and `dibs ready` to see what can start. A task waiting on a
-dependency can still have open status. Use
-`dibs list --status blocked --label parked` to see dispatch work waiting on a
-PR, a run, a source observation or recovery. Use `--json` for scripts. Filters,
-claims and JSON output use the native CLI.
+the client to the hub, whose `/admin` page lists machines behind.
+
+### Finding work and writing tasks
+
+Plain `dibs ready` and `dibs ready --limit 1` show a compact list. `dibs ready`
+leaves out epics and blocked work. On the work board, `dibs blocked` shows tasks
+waiting on dependencies. It needs the `blocked.list` read permission. If your
+client lacks it, use `dibs show <id>` to inspect dependencies and `dibs ready`
+to see what can start. A task waiting on a dependency can still have open
+status. Use `dibs list --status blocked --label parked` to see dispatch work
+waiting on a PR, a run, a source observation or recovery. Use `--json` for
+scripts. Filters, claims and JSON output use the native CLI.
 
 The hub checks every write against its owner's rules, and each refusal names the
 rule and the fix. Run `dibs conventions` first. Common rules:
@@ -297,6 +299,9 @@ active dependencies.
 
 ## Automation
 
+Only the Tailscale profile exposes the automation API on port 10443. The proxy
+profile has no equivalent automation endpoint.
+
 Send your bearer in the Authorization header on every request to the private
 hub. Start with `GET /tools` for your granted `scopes` and each available tool's
 name, description and JSON `inputSchema`. MCP clients can also send JSON-RPC
@@ -356,23 +361,24 @@ Every install adds `beads-task-hook`, and `dibs` handles merge-only acceptance:
 
 For ordinary `dibs create` and `dibs new` commands, the client stores the
 configured machine name in `metadata.created_via.machine`. It adds the caller
-and session when the environment identifies Codex, Claude or Pi. Other tools and
-services can set `BEADS_CALLER` and optionally `BEADS_CALLER_SESSION`. Set these
-explicitly when launching one agent inside another. Existing issues claimed with
-`dibs update ID --claim` record `metadata.claimed_via`; machine lease ownership
-is unchanged. Read attribution with `dibs show ID --json`. A leased claim starts
-one detached heartbeat per bead and actor; the worker refreshes the lease once a
-minute while the nearest agent ancestor is alive and active. Without a known
-agent, a claim follows the terminal's shell, or the program that launched a
-one-off `sh -c` command. `BEADS_CALLER` also names the holder: lowercase
-letters, digits, `-` and `_`, up to 32 characters, and other characters become
-`-`. If one program runs several sessions, give each its own
-`BEADS_CALLER_SESSION`. Renewals stop when the process tree uses less than 5 CPU
-seconds in two hours, or when no `bdh` command from the claiming session has
-named the bead for 12 hours. Any command naming it counts: `bdh show`, a note, a
-comment, a close or `bdh heartbeat <id>`. Set `BEADS_HUB_IDLE_SECONDS`,
-`BEADS_HUB_IDLE_CPU_SECONDS` or `BEADS_HUB_ISSUE_IDLE_SECONDS` before claiming
-to change these. Running workers pick up an updated client automatically.
+and session when the environment identifies Codex, Claude, Pi, Antigravity
+(`agy`) or Grok. Other tools and services can set `BEADS_CALLER` and optionally
+`BEADS_CALLER_SESSION`. Set these explicitly when launching one agent inside
+another. Existing issues claimed with `dibs update ID --claim` record
+`metadata.claimed_via`; machine lease ownership is unchanged. Read attribution
+with `dibs show ID --json`. A leased claim starts one detached heartbeat per
+bead and actor; the worker refreshes the lease once a minute while the nearest
+agent ancestor is alive and active. Without a known agent, a claim follows the
+terminal's shell, or the program that launched a one-off `sh -c` command.
+`BEADS_CALLER` also names the holder: lowercase letters, digits, `-` and `_`, up
+to 32 characters, and other characters become `-`. If one program runs several
+sessions, give each its own `BEADS_CALLER_SESSION`. Renewals stop when the
+process tree uses less than 5 CPU seconds in two hours, or when no `bdh` command
+from the claiming session has named the bead for 12 hours. Any command naming it
+counts: `bdh show`, a note, a comment, a close or `bdh heartbeat <id>`. Set
+`BEADS_HUB_IDLE_SECONDS`, `BEADS_HUB_IDLE_CPU_SECONDS` or
+`BEADS_HUB_ISSUE_IDLE_SECONDS` before claiming to change these. Running workers
+pick up an updated client automatically.
 
 A claim exists only while its task is in progress: setting it to open, blocked
 or deferred ends the claim. The holder can also run `bdh unclaim <id>`, and the
@@ -569,6 +575,11 @@ without delete or sweep. Keep the secret away from untrusted jobs.
   `beads-*` helpers from `~/.local/bin`, then the `~/.local/share/beads-hub` and
   `~/.config/beads-hub` folders. Unless you passed `--setup-path`, the installer
   doesn't edit your shell settings. It also turns off bd's usage metrics.
+
+- **Local state:** save any work in `~/.local/share/dibs/worktrees` first.
+  Remove unused worktrees with `git worktree remove` from their repositories.
+  Remove `~/.local/state/dibs-attention` and `~/.local/state/dibs/pickup` when
+  you no longer need their state.
 
 ## Troubleshooting
 
