@@ -358,8 +358,8 @@ port is never offered to the whole tailnet:
 it with `tailscale serve --tcp=13306`, turn that off with
 `sudo tailscale serve --tcp=13306 off`.
 
-On a client, copy the password to a mode 0600 file and wrap the v1.4.0 CLI,
-which matches the server schema. Use a workspace outside all repositories with a
+On a client, copy the password to a mode 0600 file and wrap the `bd-hub` CLI,
+which reads the server schema. Use a workspace outside all repositories with a
 server-mode `metadata.json` naming host `127.0.0.1`, port 13306, `beads_hub`,
 the hub project ID and `"dolt_server_user": "beads_ro"`.
 

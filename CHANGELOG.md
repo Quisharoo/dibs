@@ -18,6 +18,12 @@ what counts as the public interface.
 
 ### Changed
 
+- The client moves to Beads 1.4.2; the hub core stays at 1.4.0. Clients update
+  themselves within the hour. `dibs duplicate`, `dibs supersede` and
+  `dibs unclaim --reason` now work instead of failing with "not supported by the
+  http backend". `dibs dep list` with several ids exits 1 when a request fails,
+  not 0 with a partial list, so check its exit code (hub-fok2j).
+
 - A dispatched fix commits under the worker's own conventional subject with a
   `Bead:` trailer, not `chore: dispatch <bead>`, and comments on a repaired PR
   naming its holder, bead and finding before it pushes (hub-62lq7).

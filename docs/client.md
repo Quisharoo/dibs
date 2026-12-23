@@ -444,7 +444,7 @@ Allow outbound HTTPS on port 443 to the hub and, for binary downloads,
 host is missing from a cloud environment's allowlist. Existing private clients
 can also use port 10000. Set `export PATH="$HOME/.local/bin:$PATH"`.
 Installation disables anonymous bd metrics for the local user. The supported
-pair is core 1.4.0 and client 1.4.0. Older clients lack `connect`. The gateway
+pair is core 1.4.0 and client 1.4.2. Older clients lack `connect`. The gateway
 reads the deployed core version at startup. A mismatch fails `dibs self-check`.
 Redeploy the pinned core and rerun the installer.
 

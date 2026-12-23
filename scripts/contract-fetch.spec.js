@@ -75,12 +75,12 @@ function fixture(t, platform = linux) {
 
   const core = '#!/bin/sh\necho "bd version 1.4.0 (hub)"\n';
   writeFileSync(join(assets, 'bd-' + target), core);
-  writeFileSync(join(assets, 'bd/bd'), '#!/bin/sh\necho "bd version 1.4.0"\n');
+  writeFileSync(join(assets, 'bd/bd'), '#!/bin/sh\necho "bd version 1.4.2"\n');
   writeFileSync(
     join(assets, `dolt/dolt-${target}/bin/dolt`),
     '#!/bin/sh\necho "dolt version 2.7.5"\n'
   );
-  const bdTar = join(assets, `beads_1.4.0_${os}_${arch}.tar.gz`);
+  const bdTar = join(assets, `beads_1.4.2_${os}_${arch}.tar.gz`);
   const doltTar = join(assets, `dolt-${target}.tar.gz`);
   execFileSync('tar', ['-czf', bdTar, '-C', join(assets, 'bd'), 'bd']);
   execFileSync('tar', [
@@ -105,7 +105,7 @@ function fixture(t, platform = linux) {
   writeFileSync(
     join(repo, 'scripts/install-binary.sh'),
     `${platform.system}-${platform.machine}) platform=${os}_${arch}; sha=${sha(readFileSync(bdTar))} ;;
-curl https://github.com/gastownhall/beads/releases/download/v1.4.0/x
+curl https://github.com/gastownhall/beads/releases/download/v1.4.2/x
 `
   );
   const inputs = execFileSync(
@@ -190,7 +190,7 @@ function assertInstalled(out) {
   const version = (/** @type {string} */ path, /** @type {string} */ arg) =>
     execFileSync(join(out, path), [arg], { encoding: 'utf8' }).trim();
   assert.equal(version('core/bd', '--version'), 'bd version 1.4.0 (hub)');
-  assert.equal(version('bd', '--version'), 'bd version 1.4.0');
+  assert.equal(version('bd', '--version'), 'bd version 1.4.2');
   assert.equal(version('dolt', 'version'), 'dolt version 2.7.5');
   assert.deepEqual(
     readdirSync(out).filter((name) => name.startsWith('.fetch.')),
@@ -216,7 +216,7 @@ test('a rerun after an interrupted prebuilt fetch completes and reuses verified 
   const downloads = f.downloads().map((url) => url.split('/').pop());
   assert.deepEqual(downloads, [
     'bd-linux-amd64',
-    'beads_1.4.0_linux_amd64.tar.gz',
+    'beads_1.4.2_linux_amd64.tar.gz',
     'dolt-linux-amd64.tar.gz',
     'dolt-linux-amd64.tar.gz'
   ]);
@@ -284,7 +284,7 @@ test('macOS arm64 fetches its own pinned core, client and Dolt without Go', (t) 
     f.downloads().map((url) => url.split('/').pop()),
     [
       'bd-darwin-arm64',
-      'beads_1.4.0_darwin_arm64.tar.gz',
+      'beads_1.4.2_darwin_arm64.tar.gz',
       'dolt-darwin-arm64.tar.gz'
     ]
   );

@@ -126,7 +126,7 @@ test('one-time enrollment separates public requests from owner consent', async (
     join(bin, 'bd-hub'),
     `#!/bin/bash
 case $1 in
-  --version) echo "bd version 1.4.0" ;;
+  --version) echo "bd version 1.4.2" ;;
   metrics) if [[ $2 == off ]]; then touch "$HOME/off"; else [[ -e $HOME/off ]] && echo 'Anonymous usage metrics: OFF'; fi ;;
   connect) [[ -n $HTTPS_PROXY && $HTTPS_PROXY == "$BEADS_HUB_PROXY" && -z \${NO_PROXY:-} ]] || exit 10; [[ -z \${TEST_PROXY:-} || $HTTPS_PROXY == "$TEST_PROXY" ]] || exit 11; mkdir -p "$BEADS_DIR"; touch "$BEADS_DIR/http_target.json"; printf '%s %s\\n' "$2" "$BEADS_DIR" >> "$HOME/connects" ;;
   ready) printf '%s\\n' "$BEADS_DIR" >> "$HOME/ready-dirs"; exit 10 ;;

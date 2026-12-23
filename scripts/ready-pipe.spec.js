@@ -22,7 +22,7 @@ test('dibs ready piped to head stops quietly and keeps the notice on its own lin
     `#!/bin/bash
 case $1 in
   connect) echo '{"url":"https://hub.example.test","expect_project_id":"work"}' > "$BEADS_DIR/http_target.json" ;;
-  --version) echo 'bd version 1.4.0' ;;
+  --version) echo 'bd version 1.4.2' ;;
   metrics) echo 'Anonymous usage metrics: OFF' ;;
   *) exit 1 ;;
 esac
@@ -100,15 +100,14 @@ hub_curl() { curl -q "$@"; }
   );
   assert.ok(full.stdout.endsWith('\n'));
 
-  // pickup releases what its dead agent held, so it needs unclaim's hub access
-  // (hub-h3p95). Other commands do not get it.
+  // Only activity calls the hub directly. The native client serves the rest.
   await writeFile(
     join(bin, 'beads-attribution.py'),
     'import os\nprint(os.environ.get("BEADS_HUB_URL"), os.path.basename(os.environ.get("BEADS_HUB_TOKEN_FILE", "")))\n'
   );
   for (const [command, expected] of [
-    ['unclaim', 'https://hub.example.test machine.gateway.token\n'],
-    ['pickup', 'https://hub.example.test machine.gateway.token\n'],
+    ['activity', 'https://hub.example.test machine.gateway.token\n'],
+    ['unclaim', 'None \n'],
     ['show', 'None \n']
   ]) {
     const run = spawnSync('/bin/bash', [join(bin, 'bdh'), command, 'hub-1'], {

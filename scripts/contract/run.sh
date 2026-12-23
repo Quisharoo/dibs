@@ -120,12 +120,28 @@ for port in "$gateway_port" "$core_port"; do
   status=$(curl -sS -o /dev/null -w '%{http_code}' -H "Bd-Project-Id: $project" "http://127.0.0.1:$port/v0/beads/ready")
   check "anonymous ready rejected on $port" test "$status" = 401
 done
+# Links and closes as one write; a claimed source stays with its holder.
+keep=$(bd create 'canonical' -d probe --acceptance 'closed by the test' -l ops,repo:contract --json | jq -er .id)
+for pair in 'duplicate --of duplicates' 'supersede --with supersedes'; do
+  read -r verb flag edge <<< "$pair"
+  source=$(bd create "$verb source" -d probe --acceptance 'closed by the test' -l ops,repo:contract --json | jq -er .id)
+  bdh_session holder update "$source" --claim
+  refused "other session cannot $verb a claimed task" 'Claim changed' bdh_session other "$verb" "$source" "$flag" "$keep"
+  check "refused $verb leaves no link and keeps the claim" jq -e \
+    '.[0] | .status == "in_progress" and ((.dependencies // []) | length) == 0' <<< "$(bd show "$source" --json)"
+  check "holder can $verb" bdh_session holder "$verb" "$source" "$flag" "$keep"
+  check "$verb links and closes" jq -e --arg edge "$edge" \
+    '.[0] | .status == "closed" and any(.dependencies[]; .dependency_type == $edge)' <<< "$(bd show "$source" --json)"
+  check "$verb signals the worker" test -z "$(ls -A "$work/client/.beads/heartbeats")"
+done
 check 'wrapper claim' bdh_session holder update "$id" --claim
-refused 'other session cannot unclaim' 'Only the holder can release' bdh_session other unclaim "$id"
+refused 'other session cannot unclaim' 'is held by' bdh_session other unclaim "$id"
 check 'holder can still heartbeat' bdh_session holder heartbeat "$id"
 locks=("$work/client/.beads/heartbeats/"*)
 check 'refusal preserves holder heartbeat' test -f "${locks[0]}"
-check 'holder can unclaim' bdh_session holder unclaim "$id"
+refused 'force cannot release for another session' 'invalid_argument' bdh_session other unclaim "$id" --force
+check 'holder can unclaim with a reason' bdh_session holder unclaim "$id" --reason 'contract release'
+check 'the release reason is a comment' grep -q 'contract release' <<< "$(bd comments "$id" 2>&1)"
 check 'release signals the worker' test ! -e "${locks[0]}"
 check 'released bead is open without owner or lease' jq -e \
   '.[0] | .status == "open" and (.assignee // "") == "" and .lease_expires_at == null and .heartbeat_at == null' \
