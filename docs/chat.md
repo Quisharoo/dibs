@@ -28,6 +28,15 @@ stop and use a compatible workspace; a local trial will not connect your list.
 ### Parallel agents
 
 Check `list_spaces` for the deployed commit (null outside a versioned release).
+Compare `contract.tools` and `contract.choices` with the tools, parameters and
+choices your app offers. If the hub lists something your app lacks, refresh the
+app’s tools and check again in a new session. `contract.revision` tracks this
+connection’s tool names and input schemas across calls.
+
+If `work__heartbeat` is missing from the hub’s list, or an older hub returns no
+contract, ask the owner to check **heartbeat** under **Saved access** for this
+connection in **work**. Claim and heartbeat are separate grants.
+
 If creating a task first, pass `session_id: "new"` to `work__create` when
 offered. This starts the session in the same call. For other first writes, call
 `work__start_session` once. In both cases keep the returned `session_id` for
@@ -37,8 +46,9 @@ each time. The ID distinguishes runs sharing that connection. Anyone using the
 same grant who knows the ID can reuse it. It cannot authenticate a request on
 its own.
 
-A session lasts 24 hours. An issue claim has its own shorter lease. While
-working, renew about once a minute with the same ID. If renewal fails or the
+A session lasts 24 hours. An issue claim has its own shorter lease. Before
+claiming, check the renewal guidance in `work__claim`. When available, use
+`work__heartbeat` about once a minute with the same ID. If renewal fails or the
 agent pauses, check ownership before continuing. Use the CLI for unattended work
 that needs automatic heartbeats. If the session expires mid-task, check the
 claim before starting another session. Owners can release a stranded claim on

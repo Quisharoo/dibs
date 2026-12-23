@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { z } from 'zod';
-import { activity } from './activity.js';
+import { LABEL, activity, activityFilters, readyFilters } from './activity.js';
 import { readTokenFile } from './cache.js';
 import { ClaimConflict, guardClaim } from './claim-guard.js';
 import {
@@ -12,7 +12,13 @@ import {
   unlinkedReference
 } from './human-gate.js';
 import { FORGED_ANSWER, forgesAnswer } from './inbox.js';
-import { createRules, invalidPolicy, loadPolicy, refusal } from './policy.js';
+import {
+  createRules,
+  invalidPolicy,
+  loadPolicy,
+  markForReview,
+  refusal
+} from './policy.js';
 
 /** @import { CallToolResult } from '@modelcontextprotocol/server' */
 /** @import { McpServer } from '@modelcontextprotocol/server' */
@@ -60,26 +66,7 @@ const REASON = z
     'A close reason holds at most 255 characters. Put detail in a comment.'
   );
 const PRIORITY = z.number().int().min(0).max(4);
-// Labels are free-form here. policy.json may require one project label on
-// every create, so every create interface must carry labels.
-const LABEL = z.string().regex(/^[a-z\d][\w:.-]{0,63}$/i);
-const labelFilters = {
-  label: z
-    .array(LABEL)
-    .min(1)
-    .max(20)
-    .optional()
-    .describe('Require all of these labels.'),
-  label_any: z
-    .array(LABEL)
-    .min(1)
-    .max(20)
-    .optional()
-    .describe(
-      'Require at least one of these labels. Include current and previous repo: names together for renamed projects.'
-    )
-};
-const STATUS = z.enum(['open', 'in_progress', 'blocked', 'closed']);
+const STATUS = z.enum(['open', 'in_progress', 'blocked', 'closed', 'deferred']);
 const ISSUE_TYPE = z.enum(['task', 'bug', 'feature', 'epic', 'chore']);
 // A gate reason as JSON text or the object itself. parseGate checks the shape,
 // so the assistant gets its message rather than a generic schema error.
@@ -143,6 +130,8 @@ export function createGateway(tokenFile, project_id, port, policyFile) {
     if (rules && operation) {
       const reason = refusal(rules, operation, body, actor);
       if (reason) throw new ToolError(reason, 400);
+      body = structuredClone(body);
+      markForReview(rules, body, actor);
     }
     if (
       body &&
@@ -155,8 +144,19 @@ export function createGateway(tokenFile, project_id, port, policyFile) {
         await guardClaim(
           path,
           /** @type {Record<string,unknown>} */ (body),
-          (id) =>
-            gateway('show', actor, { method: 'GET', path: '/issues/' + id })
+          async (id) => {
+            const row = await gateway('show', actor, {
+              method: 'GET',
+              path: '/issues/' + id
+            });
+            if (name === 'defer' || name === 'undefer')
+              checkDeferral(
+                row,
+                /** @type {Record<string,unknown>} */ (body),
+                name
+              );
+            return row;
+          }
         );
       } catch (error) {
         if (error instanceof ClaimConflict)
@@ -300,7 +300,16 @@ async function renewLease(gateway, holder, id) {
 const WITH_REVISION = new Set(['create', 'update', 'close']);
 
 /** The fields update can change. A returned revision must match them all. */
-const PATCHABLE = ['title', 'description', 'priority', 'due_at'];
+const UPDATE_FIELDS = {
+  title: TITLE.optional(),
+  due_at: z.iso.datetime({ offset: true }).nullish(),
+  description: DESCRIPTION.optional(),
+  acceptance_criteria: DESCRIPTION.min(1)
+    .regex(/\S/, 'State what must be true for the task to be done.')
+    .optional(),
+  priority: PRIORITY.optional()
+};
+const PATCHABLE = Object.keys(UPDATE_FIELDS);
 
 /**
  * Add the issue's revision to a write's reply, so an assistant can edit right
@@ -357,12 +366,37 @@ async function withRevision(gateway, actor, result) {
   return result;
 }
 
+// The normal claim guard fences this snapshot with the revision and assignee.
+// A timed --defer can leave the task open. Clearing it must preserve status.
+/** @param {unknown} snapshot
+ * @param {Record<string,unknown>} edit
+ * @param {string} action */
+function checkDeferral(snapshot, edit, action) {
+  const row = z
+    .object({
+      status: z.string(),
+      issue_type: z.string(),
+      defer_until: z.string().nullish()
+    })
+    .parse(snapshot);
+  if (row.issue_type === 'gate' || !['open', 'deferred'].includes(row.status))
+    throw new ToolError(
+      'Only open or deferred tasks can change deferral. Release your own claim first.',
+      409
+    );
+  if (action === 'undefer' && row.status !== 'deferred' && !row.defer_until)
+    throw new ToolError('Task is not deferred.', 409);
+  edit.expected_status = row.status;
+}
+
 const TOOLS = Object.freeze({
   list: tool(
     'Filter issues before pagination. For recent closures use status closed with closed_after. Set brief to omit long text. Keep filters unchanged when passing next_cursor as cursor.',
     {
-      status: STATUS.or(z.array(STATUS).min(1).max(4)).optional(),
-      ...labelFilters,
+      status: STATUS.or(
+        z.array(STATUS).min(1).max(STATUS.options.length)
+      ).optional(),
+      ...activityFilters.shape,
       q: z
         .string()
         .trim()
@@ -394,12 +428,16 @@ const TOOLS = Object.freeze({
     })
   ),
   ready: tool(
-    'List unblocked issues ready for work.',
-    { ...labelFilters, limit: LIMIT },
+    'List actionable issues as in dibs ready. Excludes epics and parked work unless the parked label is requested (epics stay excluded). Set brief to omit long text. If has_more is true, narrow the filters or raise limit (max 100). There is no cursor.',
+    { ...activityFilters.shape, brief: z.boolean().optional(), limit: LIMIT },
     (params) => ({
       method: 'GET',
       path: '/ready',
-      params
+      params: {
+        ...readyFilters(params),
+        ...params,
+        brief: params.brief ? 'true' : undefined
+      }
     })
   ),
   create: tool(
@@ -434,10 +472,7 @@ const TOOLS = Object.freeze({
     {
       id: ID,
       expected_version: z.string().min(1),
-      title: TITLE.optional(),
-      due_at: z.iso.datetime({ offset: true }).nullish(),
-      description: DESCRIPTION.optional(),
-      priority: PRIORITY.optional()
+      ...UPDATE_FIELDS
     },
     ({ id, expected_version, ...patch }, actor) => {
       if (Object.values(patch).every((value) => value === undefined)) {
@@ -449,6 +484,44 @@ const TOOLS = Object.freeze({
         body: { actor, patch, expected_version }
       };
     }
+  ),
+  defer: tool(
+    'Snooze an open task until an ISO timestamp with time zone. Omit until to defer indefinitely. Release a claim first. A reason appends to notes.',
+    {
+      id: ID,
+      until: z.iso.datetime({ offset: true }).optional(),
+      reason: z.string().trim().min(1).max(16000).optional()
+    },
+    ({ id, until, reason }, actor) => ({
+      method: 'PATCH',
+      path: `/issues/${id}`,
+      body: {
+        actor,
+        patch: {
+          status: 'deferred',
+          defer_until: until ?? null,
+          ...(reason ? { append_notes: reason } : {})
+        }
+      }
+    })
+  ),
+  undefer: tool(
+    'Clear a snooze on an open or deferred task. Dependencies still determine readiness.',
+    { id: ID },
+    ({ id }, actor) => ({
+      method: 'PATCH',
+      path: `/issues/${id}`,
+      body: { actor, patch: { status: 'open', defer_until: null } }
+    })
+  ),
+  unclaim: tool(
+    'Release your own claim with the same session that claimed it. The task returns to the queue.',
+    { id: ID },
+    ({ id }, actor) => ({
+      method: 'POST',
+      path: `/issues/${id}:release`,
+      body: { actor }
+    })
   ),
   claim: tool(
     'Claim an issue for the authenticated actor.',
@@ -790,6 +863,8 @@ function describeTool(name, base, guidance, allowed, prefix = '') {
       ` Repeating claim does not renew. Keep the same identity. ${renewal}${verify} Stop on failure or lapse.`
     );
   }
+  if ((name === 'ready' || name === 'list') && allowed.includes('show'))
+    return base + ` Use ${prefix}show for details.`;
   if (name === 'gate' && guidance.gate) return guidance.gate;
   return base + (guidance[name] ?? '');
 }
@@ -820,7 +895,7 @@ export function invokeTool(gateway, name, actor, input) {
 }
 
 /**
- * @param {McpServer} server
+ * @param {Pick<McpServer, 'registerTool'>} server
  * @param {Gateway} gateway
  * @param {string} actor
  * @param {string[]} [allowed]
@@ -833,7 +908,9 @@ export async function registerTools(
   gateway,
   actor,
   // The standalone legacy listener has no owner tool picker. Preserve its grants.
-  allowed = workTools.filter((name) => name !== 'heartbeat'),
+  allowed = workTools.filter(
+    (name) => !['heartbeat', 'defer', 'undefer', 'unclaim'].includes(name)
+  ),
   prefix = '',
   sessions,
   space = 'work'
@@ -883,11 +960,11 @@ export async function registerTools(
       prefix + 'activity',
       {
         description:
-          'Read current holders, expired and unleased tasks, blocked work, ready IDs and human gate headlines in this Space. Counts cover one page per section. Check truncated and unavailable before reporting totals.',
-        inputSchema: z.strictObject({}),
+          'Read current holders, expired and unleased tasks, blocked work, ready IDs and human gate headlines in this Space. Filter by labels before pagination, using each gate’s own labels. Counts cover one page per section. Check truncated and unavailable before reporting totals.',
+        inputSchema: activityFilters,
         annotations: { readOnlyHint: true }
       },
-      async () => {
+      async (filters) => {
         const result = await activity(
           (path, params) =>
             gateway(path === '/ready' ? 'ready' : 'list', actor, {
@@ -895,7 +972,9 @@ export async function registerTools(
               path,
               params
             }),
-          allowed.includes('ready')
+          allowed.includes('ready'),
+          Date.now,
+          filters
         );
         return { content: [{ type: 'text', text: JSON.stringify(result) }] };
       }

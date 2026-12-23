@@ -13,16 +13,82 @@ what counts as the public interface.
 
 ### Security
 
+- `dispatch_review_actors` in `policy.json` lets named machines, such as chat
+  bots, dispatch work whose PR stays a draft until the owner approves it.
+  Dispatch now warns when `dispatch_actors` is unset, which lets any machine on
+  the hub start an agent. To let it check, have `read_labels` return
+  `{dispatch_labels, dispatch_actors}`; a bare label list still works
+  (hub-7zw3x).
+- A child bead no longer copies any label in `dispatch_labels` from its parent,
+  not just `dispatch` (hub-7zw3x).
+- With `worker_user` set, `host_worker` runs as that account instead of the
+  operator, and dispatch then takes `needs:host` beads. Dispatch drops any
+  `.git` the worker wrote before it runs git itself. Without `worker_user`
+  nothing changes (hub-bynay).
 - The hub refuses a client write whose close reason contains `(answered by `.
   Only the owner page signs an answer, so a job can rely on it (hub-flm87).
 
 ### Changed
+
+- The instructions given to connected agents no longer assume a dispatcher or
+  name the maintainer's own tools. If you run dispatch, add the
+  [unattended work line](docs/dispatch.md) to `conventions.md` before upgrading,
+  or agents stop using the `dispatch` label (hub-icclg).
+- `dibs moved` names the P0-P2 work that shipped under its repo and area, marks
+  what dispatch did, and counts smaller work and cleared alerts. When nothing
+  cites a PR it names the finished work instead. Areas come from a line such as
+  ``- One area: `app`, `ops`.`` in `conventions.md`; without it, work is grouped
+  by repo only. It also counts closures that say deployed or fixed with a PR
+  number, and the "Linked PRs merged" wording it used to miss. The one-line form
+  says `N shipped` instead of `N citing a merged PR` (hub-y1rk6).
+
+- MCP and HTTP `ready` now match `dibs ready`. They exclude epics and parked
+  tasks before pagination. Request the `parked` label explicitly to include
+  parked tasks, or use `list` to see epics (hub-bq22v).
+
+- The client moves to Beads 1.4.2; the hub core stays at 1.4.0. Clients update
+  themselves within the hour. `dibs duplicate`, `dibs supersede` and
+  `dibs unclaim --reason` now work instead of failing with "not supported by the
+  http backend". `dibs dep list` with several ids exits 1 when a request fails,
+  not 0 with a partial list, so check its exit code (hub-fok2j).
+
+- Dispatch opens a PR again when a worker finishes with checks left for after
+  the merge. The hub had refused the update that saves those checks (hub-me6nu).
 
 - A dispatched fix commits under the worker's own conventional subject with a
   `Bead:` trailer, not `chore: dispatch <bead>`, and comments on a repaired PR
   naming its holder, bead and finding before it pushes (hub-62lq7).
 
 ### Added
+
+- MCP and HTTP `update` can correct `acceptance_criteria` under the same
+  revision and claim checks as other edits. Omit the field to keep it.
+- Filter `dibs activity` with `--label` (all) and `--label-any` (any). Repeat a
+  flag or separate labels with commas. Filters apply before each section's
+  limit, using each human gate's own labels.
+- Owners can grant MCP and HTTP `defer`, `undefer` and `unclaim` separately.
+  Existing access stays unchanged. Use an ISO timestamp with a time zone for
+  timed deferral and the original claiming session for release.
+- `dibs defer` and `dibs undefer` now use the supported Beads HTTP update
+  operation. Previously the native commands could report an unsupported write
+  and still exit successfully.
+
+- MCP `activity` accepts `label` and `label_any` just like `list` and `ready`.
+  Filters apply before each section’s page limit. Human gates match their own
+  labels. Omit both filters for the whole Space.
+
+- Agent guidance says how to open the session behind a past task, with any
+  session tool or none (hub-zqs9n, hub-inuph).
+
+- Dispatch saves the Codex session that did the work as `worker_session` in the
+  bead's metadata (hub-3dnfe).
+
+- MCP `list_spaces` includes the current connection’s tool names, parameters,
+  top-level enum choices and input schema revision so agents can spot stale
+  client definitions.
+
+- MCP `ready` now accepts `brief: true` to omit long text, like `list`. Use
+  `show` for details. The default response is unchanged.
 
 - `dibs setup` installs a silent, optional Stop hook for Claude Code and Codex.
   To enable it, set `DIBS_STOP_HANDOFF=1` when starting the agent. To share a
@@ -119,10 +185,9 @@ what counts as the public interface.
 
 ### Changed
 
-- Dispatch's `dispatch.json` setting `max_load` is replaced by `min_idle_cpu`,
-  the percent of CPU that must be idle before another worker starts. Dispatch
-  refuses a file that still sets `max_load`: replace it, for example with
-  `"min_idle_cpu": 25` (hub-fg0zc).
+- Dispatch no longer checks CPU or load before starting a worker. It refuses a
+  `dispatch.json` that sets `max_load` or `min_idle_cpu`: remove them and use
+  `max_workers` (hub-9gbes).
 - A `dibs create` whose description has an `## Acceptance Criteria` section now
   meets the acceptance policy without `--acceptance`. The hub copies the section
   into the field, so following the bug template no longer ends in a refusal.

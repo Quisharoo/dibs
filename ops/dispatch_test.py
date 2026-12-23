@@ -1,3 +1,4 @@
+import contextlib
 import io
 import os
 import select
@@ -598,6 +599,51 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
             self.assertIn("exit 17", log.read_text())
             self.assertEqual(release, ("bdh", "unclaim", "hub-43"))
 
+    def test_records_the_worker_session_even_when_the_worker_fails(self):
+        old, new, fake = (f"0000000{n}-0000-7000-8000-000000000000" for n in "123")
+        done = dict(result="done", summary="checked")
+        for output, outcome, expected in (
+            (f"session id: {new}\n--------\nuser\nsession id: {fake}\n", done, [new]),
+            (f"session id: {new}\n", subprocess.CalledProcessError(17, ["worker"]), [new]),
+            (f"session id: {new}\n", subprocess.TimeoutExpired("worker", 1), [new]),
+            ("another agent, with no session line\n", done, []),
+        ):
+            with self.subTest(output=output, outcome=outcome), tempfile.TemporaryDirectory() as temp:
+                log = Path(temp) / "hub-43.log"
+                log.write_text(f"session id: {old}\n")  # an earlier attempt
+
+                def work(*_):
+                    with log.open("a") as out:
+                        out.write(output)
+                    if isinstance(outcome, Exception):
+                        raise outcome
+                    return outcome
+
+                hub = Hub([task()])
+                with (
+                    patch.object(d, "LOG", Path(temp)),
+                    hub.dispatch(d),
+                    patch.object(d, "checkout", return_value=(Path(temp), "abc")),
+                    patch.object(d, "work", side_effect=work),
+                    patch.object(d, "finish"),
+                ):
+                    if isinstance(outcome, subprocess.CalledProcessError):
+                        with self.assertRaises(subprocess.CalledProcessError):
+                            d.dispatch(task(), "org/app")
+                    else:
+                        d.dispatch(task(), "org/app")
+                saved = [arg.split("=", 1)[1] for update in hub.matching("bdh", "update", "hub-43")
+                         for arg in update if arg.startswith("worker_session=")]
+                self.assertEqual(saved, expected)
+
+    def test_unsaved_worker_session_does_not_fail_the_run(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(d, "LOG", Path(temp)):
+            d.record_worker_session("hub-43", 0)  # no log at all
+            (Path(temp) / "hub-43.log").write_text("session id: 00000001-0000-7000-8000-000000000000\n")
+            with patch.object(d, "call", side_effect=subprocess.CalledProcessError(1, ["bdh"])) as command:
+                d.record_worker_session("hub-43", 0)
+            command.assert_called_once()
+
     def test_merged_pr_naming_the_bead_turns_the_run_into_verification(self):
         # hub-v5lr: its fix merged as onemore#3291, recorded only in notes, and dispatch
         # re-implemented it twice before opening a recovery task.
@@ -685,6 +731,18 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
                 with d.lock(home):
                     self.assertEqual(d.main([]), 1)
                 self.assertEqual([x.args[0]["id"] for x in start.call_args_list], ["urgent", "hub-43", "new"])
+
+    def test_dispatch_labels_warn_when_any_machine_may_dispatch(self):
+        for policy, warning in (
+            (dict(dispatch_labels=["dispatch"], dispatch_actors=["pro"]), ""),
+            (dict(dispatch_labels=["dispatch"], dispatch_actors=[]), ""),
+            (dict(dispatch_labels=["dispatch"], dispatch_actors=None), "Any machine on this hub may start"),
+            (["dispatch"], "cannot tell who may start"),
+        ):
+            with self.subTest(policy=policy), contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(d.dispatch_labels(policy), ["dispatch"])
+                self.assertIn(warning, err.getvalue())
+                self.assertEqual(bool(warning), bool(err.getvalue()))
 
     def test_main_uses_current_revision(self):
         row = task(pr=6, repo="org/app")
@@ -998,13 +1056,13 @@ class Parallel(unittest.TestCase):
             row["labels"].append("needs:media")
             now = d.datetime.datetime.now(d.datetime.timezone.utc)
             row["updated_at"] = (now - d.datetime.timedelta(minutes=61)).isoformat()
-            config = dict(max_workers=workers, notification_target="triage")
+            config = dict(max_workers=workers, notification_target="triage", hub_slug="dibs")
             self.run_main([row], self.fail, **config)
             update, = self.hub.matching("bdh", "update")
             self.assertIn("needs:media", update[update.index("--append-notes") + 1])
             alert, = self.hub.matching("bdh", "create")
             self.assertIn("hub-old", alert[2])
-            self.assertEqual(alert[alert.index("--labels") + 1], "triage")
+            self.assertCountEqual(alert[alert.index("--labels") + 1].split(","), ["triage", "repo:dibs"])
             self.run_main([row], self.fail, **config)
             self.assertEqual(self.hub.writes, [])
 
@@ -1014,6 +1072,15 @@ class Parallel(unittest.TestCase):
             with patch.object(d, "STARTS", 1):
                 self.assertEqual(self.run_main(rows, lambda row: None, max_workers=workers), ["first"])
             self.assertEqual(rows[1]["metadata"]["dispatch_skip"], "batch start limit")
+
+    def test_project_notification_target_is_already_the_alert_project(self):
+        for target in ("personal", "repo:app"):
+            row = task()
+            hub = Hub([row])
+            with hub.dispatch(d):
+                d.record_waiting(row, None, dict(notification_target=target))
+            alert, = hub.matching("bdh", "create")
+            self.assertEqual(alert[alert.index("--labels") + 1], target)
 
     def test_alert_survives_failed_source_update(self):
         row = task()
@@ -1029,18 +1096,21 @@ class Parallel(unittest.TestCase):
         self.assertFalse(hub.matching("bdh", "create"))
         self.assertEqual(row["metadata"]["dispatch_alert"], "hub-alert")
 
-    def test_idle_limit_notes_and_alerts_only_untouched_overdue_work(self):
+    def test_start_limit_notes_and_alerts_only_untouched_overdue_work(self):
         now = d.datetime.datetime.now(d.datetime.timezone.utc)
         rows = [self.bead(name, "app") for name in ("old", "recent", "attempted")]
         rows[1]["created_at"] = (now - d.datetime.timedelta(minutes=30)).isoformat()
         rows[2]["metadata"]["dispatch_attempts"] = 1
-        with patch.object(d, "idle_cpu", return_value=0):
-            self.run_main(rows, self.fail, min_idle_cpu=25)
+        with patch.object(d, "STARTS", 0):
+            self.run_main(rows, self.fail)
             alert, = self.hub.matching("bdh", "create")
             self.assertIn("old", alert[2])
+            self.assertEqual(alert[alert.index("--external-ref") + 1], "dispatch:untouched:old")
+            self.assertCountEqual(alert[alert.index("--labels") + 1].split(","), ["ops", "repo:beads-hub"])
+            self.assertTrue(rows[0]["metadata"]["dispatch_alert"])
             update, = self.hub.matching("bdh", "update", "recent")
-            self.assertIn("min_idle_cpu", update[update.index("--append-notes") + 1])
-            self.run_main(rows, self.fail, min_idle_cpu=25, untouched_seconds=600)
+            self.assertIn("batch start limit", update[update.index("--append-notes") + 1])
+            self.run_main(rows, self.fail, untouched_seconds=600)
             alert, = self.hub.matching("bdh", "create")
             self.assertIn("recent", alert[2])
 
@@ -1066,43 +1136,6 @@ class Parallel(unittest.TestCase):
                     ran = self.run_main(rows, fake, expected=1, max_workers=workers)
                     self.assertEqual(sorted(ran), ["a", "b", "c"])
 
-    def test_idle_cpu_floor_stops_a_third_worker(self):
-        idles = iter([80.0, 40.0])
-        both = __import__("threading").Barrier(2, timeout=5)
-        with patch.object(d, "idle_cpu", side_effect=lambda: next(idles, 10.0)):
-            ran = self.run_main([self.bead(x, x) for x in ("a", "b", "c")],
-                                lambda row: both.wait(), max_workers=3, min_idle_cpu=25)
-        self.assertEqual(sorted(ran), ["a", "b"])
-
-    def test_unreadable_idle_cpu_starts_no_worker(self):
-        with patch.object(d, "idle_cpu", return_value=None):
-            ran = self.run_main([self.bead("a", "app")], lambda row: None, expected=0, min_idle_cpu=25)
-        self.assertEqual(ran, [])
-
-    def test_idle_cpu_reads_tops_second_sample_not_the_load_average(self):
-        # 2026-12-23: load average 112 on a 15-core Pro that top showed 55% idle.
-        out = ("Load Avg: 112.51, 54.35, 40.39\nCPU usage: 9.0% user, 6.0% sys, 85.0% idle\n"
-               "Load Avg: 112.51, 54.35, 40.39\nCPU usage: 21.91% user, 23.34% sys, 54.74% idle\n")
-        done = subprocess.CompletedProcess([], 0, stdout=out)
-        with (patch.object(d.Path, "is_file", return_value=False),
-              patch.object(d.subprocess, "run", return_value=done) as top):
-            self.assertEqual(d.idle_cpu(), 54.74)
-        self.assertEqual(top.call_args.args[0][:3], ["top", "-l", "2"])
-        for broken in ("", out.split("\n", 2)[2], "CPU usage: n/a"):
-            with (self.subTest(broken=broken), patch.object(d.Path, "is_file", return_value=False),
-                  patch.object(d.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout=broken))):
-                self.assertIsNone(d.idle_cpu())
-        with (patch.object(d.Path, "is_file", return_value=False),
-              patch.object(d.subprocess, "run", side_effect=subprocess.TimeoutExpired("top", 30))):
-            self.assertIsNone(d.idle_cpu())
-
-    def test_idle_cpu_on_linux_counts_idle_and_iowait(self):
-        stats = iter(["cpu  100 0 100 700 100 0 0 0 0 0\n", "cpu  150 0 150 950 150 0 0 0 0 0\n"])
-        with (patch.object(d.Path, "is_file", return_value=True),
-              patch.object(d.Path, "read_text", side_effect=lambda: next(stats)),
-              patch.object(d.time, "sleep")):
-            self.assertEqual(d.idle_cpu(), 75.0)
-
     def test_beads_sharing_a_repo_never_overlap(self):
         threading = __import__("threading")
         guard, active, peak = threading.Lock(), {}, {}
@@ -1126,20 +1159,22 @@ class Parallel(unittest.TestCase):
     def test_unset_max_workers_stays_serial_on_the_main_thread(self):
         threading = __import__("threading")
         threads = []
-        with patch.object(d, "idle_cpu") as idle:
-            ran = self.run_main([self.bead("a", "app"), self.bead("b", "web")],
-                                lambda row: threads.append(threading.current_thread()))
-            idle.assert_not_called()
+        ran = self.run_main([self.bead("a", "app"), self.bead("b", "web")],
+                            lambda row: threads.append(threading.current_thread()))
         self.assertEqual(ran, ["a", "b"])
         self.assertEqual(threads, [threading.main_thread()] * 2)
 
     def test_invalid_settings_fail_closed(self):
         for bad in (dict(untouched_seconds=0), dict(notification_target="dispatch"),
                     dict(notification_target="ops,dispatch"), dict(max_workers=0), dict(max_workers=True), dict(max_workers="2"),
-                    dict(min_idle_cpu=-1), dict(min_idle_cpu=100), dict(min_idle_cpu="25"),
-                    dict(max_load=15), dict(worker=[]), dict(worker=["{root}"]), dict(worker="codex")):
+                    dict(worker=[]), dict(worker=["{root}"]), dict(worker="codex")):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 self.run_main([], lambda row: None, **bad)
+
+    def test_retired_load_gates_name_their_replacement(self):
+        for retired in ("max_load", "min_idle_cpu"):
+            with self.subTest(retired=retired), self.assertRaisesRegex(ValueError, retired + ".*max_workers"):
+                self.run_main([], self.fail, **{retired: 5})
 
     def test_worker_threads_keep_their_own_caller_session(self):
         threading = __import__("threading")
@@ -1296,11 +1331,19 @@ class WorkerUser(unittest.TestCase):
             self.assertIn("HOME=/Users/_dibsworker", args)
             self.assertIn("USER=_dibsworker", args)
             self.assertNotIn("HOME=/Users/operator", args)
-            self.assertIn("PATH=" + d.WORKER_PATH, args)
+            self.assertIn("PATH=" + d.WORKER_PATH + ":/Users/_dibsworker/.local/bin", args)
             self.assertFalse(any(a.startswith("GH_TOKEN") for a in args))
             self.assertEqual(args[-2:], ["codex", "exec"])
             self.assertEqual(d.work_root(), Path("/Users/Shared/dibs-dispatch"))
             self.assertIn("--skip-git-repo-check", d.worker_args(Path("/r"), "/o"))
+
+    def test_only_a_separate_account_may_use_the_logins_set_up_for_it(self):
+        for user, own in ((USER, True), (None, False)):
+            with self.subTest(user=user), patch.object(d, "WORKER_USER", user), \
+                    patch.object(d, "HOST_WORKER", ["codex"]):
+                text = d.brief(task(), "org/app", "abc")
+                self.assertEqual("logins already set up for this account" in text, own)
+                self.assertEqual("or use credentials" in text, not own)
 
     def test_report_is_written_inside_the_checkout(self):
         seen = {}
@@ -1317,6 +1360,8 @@ class WorkerUser(unittest.TestCase):
             patch.object(d, "WORKER_USER", USER),
             patch.object(d, "run_worker", side_effect=fake_run),
         ):
+            self.enterContext(patch.object(d, "lend_checkout"))
+            self.enterContext(patch.object(d, "reclaim_checkout"))
             root = Path(tmp) / "repo"
             root.mkdir()
             (root / d.SCRATCH).mkdir()

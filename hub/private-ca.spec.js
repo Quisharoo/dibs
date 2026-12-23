@@ -38,7 +38,7 @@ async function release(directory) {
 // Stands in for bd and logs every connect.
 const fakeBd = `#!/bin/bash
 case $1 in
-  --version) echo "bd version 1.4.0" ;;
+  --version) echo "bd version 1.4.2" ;;
   metrics) [[ $2 == off ]] || echo 'Anonymous usage metrics: OFF' ;;
   connect) printf '%s\\n' "$*" >> "$HOME/bd.log"; mkdir -p "$BEADS_DIR"; touch "$BEADS_DIR/http_target.json" ;;
   *) exit 1 ;;

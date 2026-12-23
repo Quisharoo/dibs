@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { z } from 'zod';
-import { activity } from './activity.js';
+import { activity, activityFilters } from './activity.js';
 import { authenticate } from './automation.js';
 import { readTokenFile } from './cache.js';
 import { ClaimConflict, guardClaim } from './claim-guard.js';
@@ -14,6 +14,7 @@ import { liftAcceptance } from './lift-acceptance.js';
 import {
   invalidPolicy,
   loadPolicy,
+  markForReview,
   optionalPolicy,
   policyPath,
   refusal
@@ -361,7 +362,10 @@ function mountGateway(app, directory, send, options) {
       return refuse(res, 404, 'not_found', 'Unknown route.');
     let target = req.originalUrl.slice(base.length);
     const path = target.split('?')[0];
-    const snapshot = req.method === 'GET' && target === prefix + 'activity';
+    const snapshot =
+      req.method === 'GET' &&
+      path === prefix + 'activity' &&
+      !target.includes('#');
     const operation = snapshot
       ? 'issues.list'
       : path.startsWith(prefix) &&
@@ -467,6 +471,7 @@ function mountGateway(app, directory, send, options) {
         liftAcceptance(operation, input);
         const reason = policy && refusal(policy, operation, input, actor);
         if (reason) return refuse(res, 400, 'invalid_argument', reason);
+        if (policy) markForReview(policy, input, actor);
         if (operation === 'issues.addComment') input.author = holder;
         else if (operation !== 'memories.remember') input.actor = holder;
         /** @param {string} id */
@@ -484,11 +489,16 @@ function mountGateway(app, directory, send, options) {
           });
         };
         try {
-          await inheritLabels(operation, input, async (id) => {
-            const shown = await readIssue(id);
-            if (!shown.ok) throw new Error();
-            return shown.json();
-          });
+          await inheritLabels(
+            operation,
+            input,
+            async (id) => {
+              const shown = await readIssue(id);
+              if (!shown.ok) throw new Error();
+              return shown.json();
+            },
+            policy?.dispatch_labels
+          );
         } catch {
           return refuse(
             res,
@@ -551,30 +561,48 @@ function mountGateway(app, directory, send, options) {
       const controller = new AbortController();
       res.once('close', () => controller.abort());
       if (snapshot) {
+        const query = new URLSearchParams(target.slice(path.length));
+        const filters = activityFilters.safeParse(
+          Object.fromEntries(
+            Array.from(new Set(query.keys()), (key) => [key, query.getAll(key)])
+          )
+        );
+        if (!filters.success)
+          return refuse(
+            res,
+            400,
+            'invalid_argument',
+            'Use only label and label_any with up to 20 valid labels each.'
+          );
         const signal = AbortSignal.any([
           controller.signal,
           AbortSignal.timeout(15000)
         ]);
-        const summary = await activity(async (path, params) => {
-          const url = new URL(core + '/v0/beads' + path);
-          for (const [key, value] of Object.entries(params))
-            for (const part of Array.isArray(value) ? value : [value])
-              url.searchParams.append(key, String(part));
-          const result = await send(url, {
-            method: 'GET',
-            redirect: 'error',
-            signal,
-            headers: {
-              Authorization: 'Bearer ' + token,
-              'Bd-Project-Id': project
+        const summary = await activity(
+          async (path, params) => {
+            const url = new URL(core + '/v0/beads' + path);
+            for (const [key, value] of Object.entries(params))
+              for (const part of Array.isArray(value) ? value : [value])
+                url.searchParams.append(key, String(part));
+            const result = await send(url, {
+              method: 'GET',
+              redirect: 'error',
+              signal,
+              headers: {
+                Authorization: 'Bearer ' + token,
+                'Bd-Project-Id': project
+              }
+            });
+            if (!result.ok) {
+              await result.body?.cancel();
+              throw new Error('Activity read failed');
             }
-          });
-          if (!result.ok) {
-            await result.body?.cancel();
-            throw new Error('Activity read failed');
-          }
-          return result.json();
-        }, tools.includes('ready.list'));
+            return result.json();
+          },
+          tools.includes('ready.list'),
+          Date.now,
+          filters.data
+        );
         return res.set('Cache-Control', 'no-store').json(summary);
       }
       const result = await send(core + target, {

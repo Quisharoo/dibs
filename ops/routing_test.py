@@ -18,6 +18,22 @@ class Routing(unittest.TestCase):
             self.assertFalse(d.eligible(dict(task(), external_ref=ref)))
         self.assertTrue(d.eligible(dict(task(), labels=["dispatch", "needs:repo"])))
 
+    def test_only_a_host_worker_with_its_own_account_takes_host_work(self):
+        host = dict(task(), labels=["dispatch", "needs:host"])
+        account = dict(name="_dibsworker", home="/h", work_root="/w")
+        for worker, user, expected in ((["codex"], account, True), (["codex"], None, False), (None, account, False)):
+            with self.subTest(worker=worker, user=user), patch.object(d, "HOST_WORKER", worker), \
+                    patch.object(d, "WORKER_USER", user):
+                self.assertEqual(d.eligible(host), expected)
+        with patch.object(d, "HOST_WORKER", ["codex"]), patch.object(d, "WORKER_USER", account):
+            for name, held in dict(
+                    gave_up=dict(host, labels=host["labels"] + ["github-actions"], external_ref="github:o/r:ci:job"),
+                    merged=dict(host, metadata={d.LIVE_CHECK: "true"}),
+                    media=dict(host, labels=host["labels"] + ["needs:media"]),
+                    health=dict(host, external_ref="vps-health:hel")).items():
+                with self.subTest(name):
+                    self.assertFalse(d.eligible(held))
+
     def test_settled_source_skips_checkout_attempt_and_model(self):
         row = dict(task(), labels=["github-pr", "dispatch", "repo:app"], external_ref="github:org/app:pr:7")
         held = dict(row, status="in_progress", assignee="worker")

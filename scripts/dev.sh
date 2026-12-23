@@ -6,7 +6,7 @@
 #
 # Binaries: BEADS_DEV_CLIENT (default bd-hub, as the installer puts it in
 # ~/.local/bin), BEADS_DEV_CORE (default the client) and BEADS_DEV_DOLT
-# (default dolt), all Beads 1.4.0 and Dolt 2.7.5 or compatible.
+# (default dolt), Beads 1.4.2 and Dolt 2.7.5 or compatible.
 # BEADS_DEV_DIR moves the data; BEADS_DEV_PORT (default 28140) picks the Dolt
 # port, with core and gateway on the next two.
 set -euo pipefail
@@ -27,7 +27,7 @@ for need in node git jq openssl python3; do
   command -v "$need" >/dev/null || { echo "npm run dev needs $need on PATH" >&2; exit 1; }
 done
 [[ -n $client_bin && -x $client_bin ]] || {
-  echo 'No Beads client: install it with scripts/install.sh, or set BEADS_DEV_CLIENT to a bd 1.4.0 binary.' >&2
+  echo 'No Beads client: install it with scripts/install.sh, or set BEADS_DEV_CLIENT to a bd 1.4.2 binary.' >&2
   exit 1
 }
 [[ -n $dolt_bin && -x $dolt_bin ]] || {

@@ -780,6 +780,19 @@ class AutoMerge(unittest.TestCase):
             self.assertEqual([(w["state"], w["context"]) for w in writes], [(expected, "codex-review")],
                              (review, threads, more))
 
+    def test_only_the_exact_codex_logins_can_clear_a_review(self):
+        head = "a" * 40
+        receipt = ("codex-review-receipt:v1 Didn't find any major issues "
+                   f"**Reviewed commit:** `{head[:7]}`")
+        for login, cleared in [(sync.CODEX + "[bot]", True), (sync.CODEX, True),
+                               (sync.CODEX + "-review", False), (sync.CODEX + "2", False), (None, False)]:
+            comments = [[{"user": {"login": login} if login else None, "body": receipt}]]
+            with self.subTest(login=login), patch.object(sync, "command", return_value=comments), \
+                    patch.object(sync, "thread_blockers", return_value=[]) as threads:
+                blockers, _ = sync.review_blockers("o/r", 1, head, apply=True)
+                self.assertEqual(blockers == [], cleared)
+                self.assertEqual(threads.called, cleared)
+
     def test_failed_earlier_review_requests_once_per_head(self):
         candidate = pr(headRefOid="new", baseRefName="main", author={"login": sync.AUTO_MERGE_AUTHOR})
         for asked in ((), ("new",)):

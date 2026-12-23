@@ -438,50 +438,6 @@ def touch_named_claims(args):
                 touch(heartbeat_lock(word))
 
 
-def unclaim_arguments(args):
-    """(bead, want_json) for the hub's unclaim, or None to leave the command
-    to the native client."""
-    ids = [arg for arg in args if arg != "--json"]
-    if len(ids) != 1 or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", ids[0]):
-        return None
-    return ids[0], "--json" in args
-
-
-def unclaim(bead, want_json):
-    # bd 1.4.0 calls UnclaimIssue on HTTP. Use core's atomic release instead.
-    env = os.environ
-    try:
-        token = Path(env["BEADS_HUB_TOKEN_FILE"]).read_text().strip()
-        headers = f"Authorization: Bearer {token}{env['BEADS_HUB_LEASE']}\n"
-        # A private-CA hub: trust only the CA the installer saved.
-        ca = env.get("BEADS_HUB_CA_FILE")
-        result = subprocess.run([
-            "curl", "-qsS", *(["--cacert", ca] if ca else []), "--max-time", "20", "-H", "@-",
-            "-H", f"Bd-Project-Id: {env['BEADS_HUB_PROJECT']}",
-            "-H", "Content-Type: application/json",
-            "--data", json.dumps({"expected_assignee": env.get("BEADS_ACTOR")}),
-            f"{env['BEADS_HUB_URL']}/v0/beads/issues/{bead}:release",
-        ], input=headers, text=True, stdout=subprocess.PIPE, check=True)
-        response = json.loads(result.stdout)
-        if response.get("changed") is not True:
-            # A refusal can be an error envelope without a changed field.
-            detail = response.get("detail") or "Check the current holder."
-            print(f"Cannot release {bead}: Only the holder can release this claim. {detail}", file=sys.stderr)
-            return 1
-        row = response["issue"]
-    except (OSError, KeyError, ValueError, subprocess.SubprocessError) as error:
-        print(f"Cannot verify release of {bead}: {error}", file=sys.stderr)
-        return 1
-    # The detached worker observes its unlinked descriptor at the next liveness
-    # check. A new claim can lock a fresh inode immediately.
-    try:
-        heartbeat_lock(row["id"]).unlink(missing_ok=True)
-    except OSError as error:
-        print(f"Released, but could not signal heartbeat: {error}", file=sys.stderr)
-    print(json.dumps([row]) if want_json else f"✓ Unclaimed {row['id']}")
-    return 0
-
-
 def start_heartbeat(binary, process, row):
     state = Path(os.environ["BEADS_DIR"]) / "heartbeats"
     state.mkdir(mode=0o700, exist_ok=True)
@@ -921,6 +877,29 @@ def shortcut(args, stdin=sys.stdin):
     if not args or any(arg in ("-h", "--help") for arg in args):
         return args
     command, rest = args[0], args[1:]
+    if command in ("defer", "undefer"):
+        # The pinned HTTP client implements these writes through update.
+        # Let Beads parse dates and clear only a deferred task's status.
+        import argparse
+        parser = argparse.ArgumentParser(prog="dibs " + command, allow_abbrev=False)
+        parser.add_argument("ids", nargs="+")
+        parser.add_argument("--json", action="store_true")
+        if command == "defer":
+            parser.add_argument("--until")
+            parser.add_argument("--reason")
+        opts = parser.parse_intermixed_args(rest)
+        if any(not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,254}", key) for key in opts.ids):
+            parser.error("Expected task ids")
+        flags = ["--json"] if opts.json else []
+        if command == "undefer":
+            return ["update", *opts.ids, "--defer=", *flags]
+        if opts.until is not None and not opts.until.strip():
+            parser.error("--until needs a date")
+        if opts.reason is not None:
+            if not opts.reason.strip():
+                parser.error("--reason needs a note")
+            flags.append("--append-notes=" + opts.reason)
+        return ["update", *opts.ids, "--status=deferred", "--defer=" + (opts.until or ""), *flags]
     if command == "q":
         # q prints only the new id; create --silent does too.
         return ["create", *rest, "--silent"]
@@ -1148,12 +1127,14 @@ def task_worktree(binary, bead):
     print(root)
 
 
-HELD_CLOSE = re.compile(r'cannot close (\S+): assignee is "([^"]+)", actor is "([^"]+)"; reclaim or use --force to override')
+HELD_CLOSE = re.compile(r'cannot close (\S+): assignee is "([^"]+)", '
+                        r'(?:actor is "[^"]+"|and the server did not accept this caller as the assignee); reclaim or use --force to override')
 
 
 def explain_held_close(match):
     """The native advice, reclaim or --force, is refused by the hub. Say what works."""
-    bead, holder, actor = match.groups()
+    bead, holder = match.groups()
+    actor = os.environ["BEADS_ACTOR"]
     if holder.partition("/")[0] != actor.partition("/")[0]:
         return f"cannot close {bead}: {holder} holds it. Leave it with them."
     return (f"cannot close {bead}: another session on this machine holds it ({holder}, you are {actor}). "
@@ -1164,12 +1145,19 @@ def explain_held_close(match):
             "claim it again with those set and close it.")
 
 
-def close_claims(binary, args):
+# Native commands that can end a claim this session holds.
+ENDS_CLAIM = ("close", "done", "unclaim", "duplicate", "supersede")
+# The hub refuses --force on a release. Name the way that works.
+FORCE_RELEASE = re.compile(r" — pass --force only if their claim is abandoned \([^)]*\)")
+
+
+def end_claims(binary, args):
     result = subprocess.run([binary, *args], stderr=subprocess.PIPE)
     status = result.returncode
-    sys.stderr.write(HELD_CLOSE.sub(explain_held_close, (result.stderr or b"").decode(errors="replace")))
+    errors = HELD_CLOSE.sub(explain_held_close, (result.stderr or b"").decode(errors="replace"))
+    sys.stderr.write(FORCE_RELEASE.sub(", or ask the owner to release it from /admin", errors))
     # A reason or another option value can itself be a task ID. Confirm the
-    # closed state before signalling a worker, including on partial success.
+    # claim ended before signalling a worker, including on partial success.
     for bead in set(args[1:]):
         if not BEAD_ID.fullmatch(bead):
             continue
@@ -1179,7 +1167,7 @@ def close_claims(binary, args):
                 continue
             row, = json.loads(subprocess.check_output(
                 [binary, "show", bead, "--json"], stderr=subprocess.DEVNULL, timeout=5))
-            if row["id"] == bead and row["status"] == "closed":
+            if row["id"] == bead and row["status"] != "in_progress":
                 lock.unlink(missing_ok=True)
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
             pass  # The worker can still detect the lost lease at renewal.
@@ -1223,12 +1211,17 @@ def ready_defaults(args):
 
 
 def show_activity(args):
+    from urllib.parse import urlencode
     import argparse
     parser = argparse.ArgumentParser(prog="dibs activity", description=(
         "Read current and expired claims, blocked work, ready IDs and human gates in one request. "
         "Counts cover the returned page only. A missing section is not a zero count."))
+    parser.add_argument("--label", "-l", action="append", default=[], help="require every label, repeated or comma-separated")
+    parser.add_argument("--label-any", action="append", default=[], help="require at least one label, repeated or comma-separated")
     parser.add_argument("--json", action="store_true", help="same snapshot as the MCP activity tool")
     options = parser.parse_args(args)
+    query = urlencode([(key, label) for key in ("label", "label_any")
+                       for group in getattr(options, key) for label in group.split(",")])
     env = os.environ
     try:
         url = env["BEADS_HUB_URL"]
@@ -1242,7 +1235,7 @@ def show_activity(args):
         token = Path(env["BEADS_HUB_TOKEN_FILE"]).read_text().strip()
         result = subprocess.run([
             "curl", "-qfsS", *(["--cacert", ca] if ca else []), "--max-time", "20", "-H", "@-",
-            *(["-H", f"Bd-Project-Id: {project}"] if project else []), url + "/v0/beads/activity"
+            *(["-H", f"Bd-Project-Id: {project}"] if project else []), url + "/v0/beads/activity" + ("?" + query if query else "")
         ], input=f"Authorization: Bearer {token}\n", text=True, capture_output=True, check=True)
         data = json.loads(result.stdout)
         if options.json:
@@ -1306,10 +1299,6 @@ def main(machine, binary, args):
         except (ValueError, KeyError, OSError, subprocess.SubprocessError) as error:
             print(f"Cannot bind worktree: {error}", file=sys.stderr)
             return 1
-    if args and args[0] == "unclaim" and os.environ.get("BEADS_HUB_SESSION_TOKEN"):
-        parsed = unclaim_arguments(args[1:])
-        if parsed:
-            return unclaim(*parsed)
     args = shortcut(args)
     if args[:2] == ["gate", "create"]:
         if any(arg in ("-h", "--help") for arg in args):
@@ -1359,8 +1348,8 @@ def main(machine, binary, args):
                 if warning:
                     print(warning, file=sys.stderr)
                 return status
-    if args and args[0] in ("close", "done") and os.environ.get("BEADS_DIR"):
-        return close_claims(binary, args)
+    if args and args[0] in ENDS_CLAIM and os.environ.get("BEADS_DIR"):
+        return end_claims(binary, args)
     flags = args[:args.index("--")] if "--" in args else args
     if args[:1] in (["gate"], ["help"]) or any(arg in ("-h", "--help") for arg in flags):
         if args[:1] in (["create"], ["new"]) or args[:2] in (["help", "create"], ["help", "new"]):

@@ -120,12 +120,28 @@ for port in "$gateway_port" "$core_port"; do
   status=$(curl -sS -o /dev/null -w '%{http_code}' -H "Bd-Project-Id: $project" "http://127.0.0.1:$port/v0/beads/ready")
   check "anonymous ready rejected on $port" test "$status" = 401
 done
+# Links and closes as one write; a claimed source stays with its holder.
+keep=$(bd create 'canonical' -d probe --acceptance 'closed by the test' -l ops,repo:contract --json | jq -er .id)
+for pair in 'duplicate --of duplicates' 'supersede --with supersedes'; do
+  read -r verb flag edge <<< "$pair"
+  source=$(bd create "$verb source" -d probe --acceptance 'closed by the test' -l ops,repo:contract --json | jq -er .id)
+  bdh_session holder update "$source" --claim
+  refused "other session cannot $verb a claimed task" 'Claim changed' bdh_session other "$verb" "$source" "$flag" "$keep"
+  check "refused $verb leaves no link and keeps the claim" jq -e \
+    '.[0] | .status == "in_progress" and ((.dependencies // []) | length) == 0' <<< "$(bd show "$source" --json)"
+  check "holder can $verb" bdh_session holder "$verb" "$source" "$flag" "$keep"
+  check "$verb links and closes" jq -e --arg edge "$edge" \
+    '.[0] | .status == "closed" and any(.dependencies[]; .dependency_type == $edge)' <<< "$(bd show "$source" --json)"
+  check "$verb signals the worker" test -z "$(ls -A "$work/client/.beads/heartbeats")"
+done
 check 'wrapper claim' bdh_session holder update "$id" --claim
-refused 'other session cannot unclaim' 'Only the holder can release' bdh_session other unclaim "$id"
+refused 'other session cannot unclaim' 'is held by' bdh_session other unclaim "$id"
 check 'holder can still heartbeat' bdh_session holder heartbeat "$id"
 locks=("$work/client/.beads/heartbeats/"*)
 check 'refusal preserves holder heartbeat' test -f "${locks[0]}"
-check 'holder can unclaim' bdh_session holder unclaim "$id"
+refused 'force cannot release for another session' 'invalid_argument' bdh_session other unclaim "$id" --force
+check 'holder can unclaim with a reason' bdh_session holder unclaim "$id" --reason 'contract release'
+check 'the release reason is a comment' grep -q 'contract release' <<< "$(bd comments "$id" 2>&1)"
 check 'release signals the worker' test ! -e "${locks[0]}"
 check 'released bead is open without owner or lease' jq -e \
   '.[0] | .status == "open" and (.assignee // "") == "" and .lease_expires_at == null and .heartbeat_at == null' \
@@ -275,6 +291,29 @@ refused 'dispatch guard: update add_labels cannot add a dispatch label' 'may not
   abuse -X PATCH --data '{"patch":{"add_labels":["ci-review"]}}' "$g/issues/$target"
 refused 'dispatch guard: batchApply update cannot add a dispatch label' 'may not add dispatch' \
   abuse --data '{"items":[{"kind":"update","update":{"target":{"id":"'"$target"'"},"patch":{"labels":["dispatch"]}}}]}' "$g/issues:batchApply"
+# Core must not turn a spelling the guard ignores into the label itself.
+for spelling in 'dispatch ' 'Dispatch'; do
+  abuse -X PATCH --data "$(jq -nc --arg l "$spelling" '{patch:{add_labels:[$l]}}')" "$g/issues/$target" > /dev/null 2>&1 || true
+done
+check 'dispatch guard: a near spelling never becomes the label' jq -e \
+  '.[0].labels | index("dispatch") == null' <<< "$(bd show "$target" --json)"
+# A review-only machine may dispatch, but the bead keeps the mark that holds
+# its PR for the owner.
+jq '.dispatch_labels=["dispatch","ci-review"] | .dispatch_actors=["someone-else"] | .dispatch_review_actors=["ct"]' \
+  "$work/config/policy.save" > "$work/config/policy.json"
+reviewed=$(bd create 'review-only dispatch' -d probe --acceptance 'marked' -l dispatch,repo:contract --json | jq -er .id)
+marked() {
+  bd show "$reviewed" --json | jq -e '.[0].labels | index("dispatch") != null and index("external-input") != null'
+}
+check 'review-only create is marked for the owner' marked
+refused 'review-only machine cannot remove the mark' 'may not remove external-input' \
+  bd update "$reviewed" --remove-label external-input
+refused 'review-only machine cannot replace the labels without the mark' 'may not remove external-input' \
+  bd update "$reviewed" --set-labels dispatch,repo:contract
+abuse -X PATCH --data '{"patch":{"Remove_Labels":["external-input"]}}' "$g/issues/$reviewed" > /dev/null 2>&1 || true
+abuse -X PATCH --data '{"patch":{"remove_labels":["external-input "]}}' "$g/issues/$reviewed" > /dev/null 2>&1 || true
+check 'the mark survives other spellings' marked
+bd close "$reviewed" --reason 'contract probe done' > /dev/null
 mv -f "$work/config/policy.save" "$work/config/policy.json"
 
 # Query core through the gateway without the wrapper's parked-label exclusion.
@@ -354,6 +393,9 @@ activity_matches_ready() {
     (.ready.items | map(.id)) == $expected' <<< "$snapshot"
 }
 check 'activity uses the same actionable page as dibs ready' activity_matches_ready
+
+node "$here/parity.mjs" "$client_bin"
+node "$here/shared-work.mjs" "$work" "$project" "$core_port"
 
 if ((failures)); then
   echo "$failures contract check(s) failed. Logs:" >&2

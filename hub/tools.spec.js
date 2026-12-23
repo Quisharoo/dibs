@@ -7,9 +7,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createAutomationApp, mountTasks } from './automation.js';
-import { spaceInstructions } from './connector.js';
-import { LOOPBACK, createGatewayServer } from './http.js';
+import { registerSpaces, spaceInstructions } from './connector.js';
+import { LOOPBACK, createGatewayApp, createGatewayServer } from './http.js';
 import { parseGate } from './human-gate.js';
+import { serveMcp } from './mcp.js';
 import { projectLabelRule, refusal } from './policy.js';
 import {
   ToolError,
@@ -147,6 +148,28 @@ test('gate refuses an incomplete reason with parseGate’s message', async (t) =
         error.message.includes(String(message))
     );
   assert.equal(requests.length, 0);
+});
+
+test('a review-only connector dispatches with the owner-review mark', async (t) => {
+  const { gateway, requests } = await core(
+    t,
+    '{"dispatch_labels":["dispatch"],"dispatch_actors":["pro"],"dispatch_review_actors":["claude-app"]}'
+  );
+  await invokeTool(gateway, 'label', 'claude-app', {
+    id: 'hub-x',
+    add: ['dispatch']
+  });
+  assert.deepEqual(requests[0].body.patch, {
+    add_labels: ['dispatch', 'external-input']
+  });
+  await assert.rejects(
+    invokeTool(gateway, 'label', 'claude-app', {
+      id: 'hub-x',
+      remove: ['external-input']
+    }),
+    /may not remove external-input/
+  );
+  assert.equal(requests.length, 1);
 });
 
 test('label adds and removes labels, and keeps dispatch labels to dispatch machines', async (t) => {
@@ -562,6 +585,8 @@ test('a write returns the revision the next update needs (hub-i781l)', async (t)
   /** @type {string[]} */
   const seen = [];
   let current = 't';
+  /** @type {string | undefined} */
+  let acceptance_criteria;
   const server = createServer(async (request, response) => {
     request.resume();
     await once(request, 'end');
@@ -569,7 +594,12 @@ test('a write returns the revision the next update needs (hub-i781l)', async (t)
     response.setHeader('content-type', 'application/json');
     response.end(
       request.method === 'GET'
-        ? JSON.stringify({ id: 'hub-g1', revision: '7', title: current })
+        ? JSON.stringify({
+            id: 'hub-g1',
+            revision: '7',
+            title: current,
+            acceptance_criteria
+          })
         : '{"id":"hub-g1","title":"t"}'
     );
   }).listen(0, '127.0.0.1');
@@ -592,6 +622,13 @@ test('a write returns the revision the next update needs (hub-i781l)', async (t)
     'POST /v0/beads/issues',
     'GET /v0/beads/issues/hub-g1'
   ]);
+  // A concurrent criteria edit alone must also withhold the new revision.
+  acceptance_criteria = 'Another editor changed the requirement';
+  assert.deepEqual(await invokeTool(gateway, 'create', 'pro', { title: 't' }), {
+    id: 'hub-g1',
+    title: 't'
+  });
+  acceptance_criteria = undefined;
   // Someone else retitled it between the write and the read, possibly in the
   // same second: no revision, so the caller's next update cannot overwrite a
   // title it never saw.
@@ -600,6 +637,30 @@ test('a write returns the revision the next update needs (hub-i781l)', async (t)
     id: 'hub-g1',
     title: 't'
   });
+});
+
+test('update omits unchanged criteria and refuses empty or oversized replacements before writing', async (t) => {
+  const { gateway, requests } = await core(t, '{"require_acceptance":true}');
+  const args = { id: 'hub-g1', expected_version: '7', title: 'Legacy edit' };
+  for (const acceptance_criteria of ['', '  \n', null, 'a'.repeat(16001)]) {
+    await assert.rejects(
+      invokeTool(gateway, 'update', 'pro', { ...args, acceptance_criteria }),
+      /acceptance_criteria/
+    );
+  }
+  assert.equal(requests.length, 0);
+  await invokeTool(gateway, 'update', 'pro', args);
+  assert.deepEqual(requests[0].body.patch, { title: args.title });
+  const acceptance_criteria = 'Save and reopen the edited record';
+  await invokeTool(gateway, 'update', 'pro', {
+    id: args.id,
+    expected_version: '7',
+    acceptance_criteria
+  });
+  assert.deepEqual(
+    requests.filter((r) => r.method === 'PATCH').at(-1)?.body.patch,
+    { acceptance_criteria }
+  );
 });
 
 test('agent edits and closes stop at a transferred claim even with the latest revision', async (t) => {
@@ -770,5 +831,81 @@ test('list passes closure windows and brief through with the paging cursor', asy
     'list',
     'reader',
     args
+  );
+});
+
+test('work__ready opts into brief rows without changing truncation or show', async (t) => {
+  const rows = Array.from({ length: 5 }, (_, i) => ({
+    id: 'hub-test' + i,
+    title: 'Task ' + i,
+    priority: i,
+    labels: ['repo:dibs', 'queue']
+  }));
+  const detail = { description: 'd'.repeat(2500), notes: 'n'.repeat(1000) };
+  const full = rows.map((row) => ({ ...row, ...detail }));
+  const tools = ['ready', 'show'];
+  /** @type {import('./tools.js').Gateway} */
+  const gateway = async (name, actor, { path, params }) => {
+    if (path === '/issues/hub-test0') return full[0];
+    assert.equal(path, '/ready');
+    assert.deepEqual(params?.label, ['repo:dibs']);
+    assert.equal(params?.limit, 5);
+    return {
+      items: params?.brief === 'true' ? rows : full,
+      has_more: !params?.label_any
+    };
+  };
+  const app = createGatewayApp();
+  app.post('/mcp', (req, res) =>
+    serveMcp(req, res, (server) =>
+      registerSpaces(server, [{ name: 'work', tools, gateway }], 'reader', {
+        work: tools
+      })
+    )
+  );
+  const server = createGatewayServer(app).listen(0, LOOPBACK);
+  t.after(() => {
+    server.close();
+  });
+  await once(server, 'listening');
+  const addr = server.address();
+  assert(addr && typeof addr === 'object');
+  /** @param {string} name
+   * @param {object} args */
+  const call = async (name, args) => {
+    const reply = await fetch('http://127.0.0.1:' + addr.port + '/mcp', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream'
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name, arguments: args }
+      })
+    });
+    const { result } = await reply.json();
+    assert.ok(!result.isError, result.content[0].text);
+    return result.content[0].text;
+  };
+  const args = { label: ['repo:dibs'], limit: 5 };
+  const original = await call('work__ready', args);
+  assert.deepEqual(JSON.parse(original), { items: full, has_more: true });
+  assert.equal(await call('work__ready', { ...args, brief: false }), original);
+  const brief = await call('work__ready', { ...args, brief: true });
+  assert.deepEqual(JSON.parse(brief), { items: rows, has_more: true });
+  assert.ok(brief.length < original.length / 10);
+  // An exact fit is a full page too. Only core knows whether another row exists.
+  const exact = await call('work__ready', {
+    ...args,
+    label_any: ['queue'],
+    brief: true
+  });
+  assert.deepEqual(JSON.parse(exact), { items: rows, has_more: false });
+  assert.deepEqual(
+    JSON.parse(await call('work__show', { id: rows[0].id })),
+    full[0]
   );
 });

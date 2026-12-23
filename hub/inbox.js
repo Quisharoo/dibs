@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { acceptedAnswer } from './human-gate.js';
+import { REVIEW_LABEL, loadPolicy, needsReview, policyPath } from './policy.js';
 
 /** @import { parseGate } from './human-gate.js' */
 
@@ -18,6 +19,7 @@ const closeWords = { superseded: 'Superseded', wont_do: "Won't do" };
 
 const issue = z.object({
   id: z.string(),
+  created_by: z.string().nullish(),
   metadata: z
     .object({ inbox_follow_up: z.literal('external').optional() })
     .nullish(),
@@ -82,11 +84,14 @@ export async function resolveWithCore(
   const gate = await show(`${encodeURIComponent(id)}?include_dependents=true`);
   // Read every waiting task before the first write, so a failed read leaves
   // the gate open and unanswered.
+  const policy = directory
+    ? await loadPolicy(policyPath(directory, 'work'))
+    : undefined;
   const waiting = [];
   for (const { id: bead, dependency_type } of gate.dependents ?? [])
     if (dependency_type === 'blocks')
       waiting.push(await show(encodeURIComponent(bead)));
-  for (const { id: bead, metadata } of waiting) {
+  for (const { id: bead, metadata, created_by } of waiting) {
     const path = encodeURIComponent(bead);
     // Its own job acts on the answer, such as a release train.
     const external = metadata?.inbox_follow_up === 'external';
@@ -103,7 +108,15 @@ export async function resolveWithCore(
       await request('PATCH', path, {
         actor,
         patch: {
-          ...(external ? {} : { add_labels: ['dispatch'] }),
+          // The answer settles the question, not the diff: a bot's own task
+          // still opens a PR that waits for the owner.
+          ...(external
+            ? {}
+            : {
+                add_labels: needsReview(policy, created_by?.split('/')[0])
+                  ? ['dispatch', REVIEW_LABEL]
+                  : ['dispatch']
+              }),
           append_notes: `Inbox ${id}: ${answer}`
         }
       });

@@ -3,9 +3,27 @@ import { z } from 'zod';
 import { parseGate } from './human-gate.js';
 import { askOf } from './inbox.js';
 
+export const LABEL = z.string().regex(/^[a-z\d][\w:.-]{0,63}$/i);
+export const activityFilters = z.strictObject({
+  label: z
+    .array(LABEL)
+    .min(1)
+    .max(20)
+    .optional()
+    .describe('Require all of these labels.'),
+  label_any: z
+    .array(LABEL)
+    .min(1)
+    .max(20)
+    .optional()
+    .describe(
+      'Require at least one of these labels. Include current and previous repo: names together for renamed projects.'
+    )
+});
+
 // One bounded page per section. Counts describe only the rows returned.
 const limit = 100;
-const readyFilters = z
+const defaults = z
   .strictObject({
     exclude_type: z.string().min(1),
     exclude_label: z.string().min(1)
@@ -18,6 +36,17 @@ const readyFilters = z
       )
     )
   );
+
+// An explicit request for parked work opts back in, as in dibs ready.
+/** @param {{label?: string[], label_any?: string[]}} [filters] */
+export function readyFilters(filters = {}) {
+  const { exclude_type, exclude_label } = defaults;
+  return filters.label?.includes(exclude_label) ||
+    filters.label_any?.includes(exclude_label)
+    ? { exclude_type }
+    : defaults;
+}
+
 const row = z.object({
   id: z.string().min(1).max(255),
   title: z.string().nullish(),
@@ -74,15 +103,23 @@ function task(item) {
  * @param {(path:string,params:Record<string,string|string[]|number>)=>Promise<unknown>} read
  * @param {boolean} readyAllowed
  * @param {()=>number} [clock]
+ * @param {z.infer<typeof activityFilters>} [filters]
  */
-export async function activity(read, readyAllowed, clock = Date.now) {
+export async function activity(
+  read,
+  readyAllowed,
+  clock = Date.now,
+  filters = {}
+) {
   /**
    * @param {string} path
    * @param {Record<string,string|string[]>} params
    */
   async function section(path, params) {
     try {
-      const result = page.parse(await read(path, { ...params, limit }));
+      const result = page.parse(
+        await read(path, { ...params, ...filters, limit })
+      );
       const truncated =
         !!result.next_cursor ||
         (result.has_more ?? result.items.length >= limit) ||
@@ -99,7 +136,7 @@ export async function activity(read, readyAllowed, clock = Date.now) {
     readyAllowed
       ? section('/ready', {
           sort: 'priority',
-          ...readyFilters,
+          ...readyFilters(filters),
           brief: 'true'
         })
       : null

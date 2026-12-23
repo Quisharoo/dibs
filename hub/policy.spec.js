@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { loadPolicy, refusal } from './policy.js';
+import { loadPolicy, markForReview, needsReview, refusal } from './policy.js';
 import { ToolError, createGateway, invokeTool } from './tools.js';
 
 const on = { require_acceptance: true };
@@ -286,6 +286,99 @@ test('only dispatch_actors may add the labels an agent runner picks up', () => {
     ),
     undefined
   );
+});
+
+test('dispatch_review_actors may dispatch only work marked for the owner', () => {
+  const policy = {
+    ...off,
+    dispatch_labels: ['dispatch', 'ci-review'],
+    dispatch_actors: ['pro'],
+    dispatch_review_actors: ['bot']
+  };
+  const mark = 'external-input';
+  /** @type {[string, any, (body: any) => unknown][]} */
+  const adds = [
+    ['issues.create', { labels: ['dispatch', 'ops'] }, (b) => b.labels],
+    [
+      'issues.update',
+      { patch: { add_labels: ['ci-review'] } },
+      (b) => b.patch.add_labels
+    ],
+    [
+      'issues.batchCreate',
+      { items: [{ labels: ['ops'] }, { labels: ['dispatch'] }] },
+      (b) => b.items[1].labels
+    ],
+    [
+      'issues.batchApply',
+      { items: [{ update: { patch: { labels: { add: ['dispatch'] } } } }] },
+      (b) => b.items[0].update.patch.labels.add
+    ]
+  ];
+  for (const [operation, body, list] of adds) {
+    const before = structuredClone(body);
+    assert.equal(refusal(policy, operation, body, 'bot'), undefined, operation);
+    markForReview(policy, body, 'pro');
+    assert.deepEqual(body, before, 'a trusted machine is not marked');
+    assert.match(
+      refusal(policy, operation, body, 'other') ?? '',
+      /may not add/
+    );
+    markForReview(policy, body, 'bot');
+    assert.deepEqual(list(body), [
+      .../** @type {string[]} */ (list(before)),
+      mark
+    ]);
+  }
+  const plain = {
+    title: 'dispatch',
+    labels: ['ops'],
+    metadata: { labels: ['dispatch'] }
+  };
+  markForReview(policy, plain, 'bot');
+  assert.deepEqual(plain.labels, ['ops']);
+  assert.deepEqual(plain.metadata.labels, ['dispatch']);
+
+  // Neither the bot nor another unlisted machine can take the mark off.
+  for (const patch of [
+    { remove_labels: [mark] },
+    { Remove_Labels: [mark] },
+    { add_labels: ['dispatch'], remove_labels: [mark] },
+    { labels: { remove: [mark] } },
+    { labels: { remove_prefixes: ['ext'] } },
+    { labels: { set: ['dispatch'] } },
+    { labels: ['dispatch'] },
+    { labels: [] }
+  ])
+    for (const [operation, body] of /** @type {[string, unknown][]} */ ([
+      ['issues.update', { patch }],
+      ['issues.batchApply', { items: [{ update: { patch } }] }]
+    ])) {
+      for (const machine of ['bot', 'other'])
+        assert.match(
+          refusal(policy, operation, body, machine) ?? '',
+          /may not remove external-input/,
+          JSON.stringify(patch)
+        );
+      assert.equal(refusal(policy, operation, body, 'pro'), undefined);
+    }
+  for (const patch of [
+    { remove_labels: ['dispatch'] },
+    { add_labels: ['ops'], remove_labels: [] },
+    { labels: { remove_prefixes: ['repo:'] } },
+    { labels: ['ops', mark] },
+    { title: 'x' }
+  ])
+    assert.equal(refusal(policy, 'issues.update', { patch }, 'bot'), undefined);
+  const create = { items: [{ create: { labels: ['ops'] } }] };
+  assert.equal(refusal(policy, 'issues.batchApply', create, 'bot'), undefined);
+
+  // The stricter list wins, and it works without dispatch_actors.
+  assert.ok(needsReview({ ...policy, dispatch_review_actors: ['pro'] }, 'pro'));
+  const open = { ...policy, dispatch_actors: undefined };
+  const drop = { patch: { remove_labels: [mark] } };
+  assert.ok(refusal(open, 'issues.update', drop, 'bot'));
+  assert.equal(refusal(open, 'issues.update', drop, 'other'), undefined);
 });
 
 test('only memory_actors may write memories', () => {

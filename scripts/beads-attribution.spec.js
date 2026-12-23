@@ -1136,30 +1136,20 @@ assert sorted(p.name for p in held.parent.iterdir()) == [held.name]
   );
 });
 
-test('unclaim explains a holder mismatch and preserves the refusal detail', () => {
+test('a refused unclaim names the holder and never suggests --force', () => {
   python(`
 import io, os
 from contextlib import redirect_stderr
 from subprocess import CompletedProcess
 from unittest.mock import patch
-for body in ({"changed": False, "detail": "claim moved"}, {"detail": "claim moved"}):
-    reply = CompletedProcess([], 0, json.dumps(body))
-    with patch.dict(os.environ, BEADS_ACTOR="desk/shell/abc", BEADS_HUB_TOKEN_FILE=sys.argv[1],
-                    BEADS_HUB_LEASE=".shell.x", BEADS_HUB_PROJECT="p", BEADS_HUB_URL="https://hub"), \\
-         patch("subprocess.run", return_value=reply), redirect_stderr(io.StringIO()) as err:
-        assert m["unclaim"]("hub-aki", False) == 1
-        assert "Only the holder can release" in err.getvalue()
-        assert "claim moved" in err.getvalue()
-`);
-});
-
-test('unclaim takes one bead and leaves other forms to the native client', () => {
-  python(`
-parse = m["unclaim_arguments"]
-assert parse(["hub-aki"]) == ("hub-aki", False)
-assert parse(["hub-aki", "--json"]) == ("hub-aki", True)
-assert parse(["hub-aki", "hub-b"]) is None
-assert parse(["hub-aki", "--force"]) is None
+native = ("Error unclaiming hub-aki: issue claimed by a different actor: hub-aki is held by desk/claude/a; "
+          "coordinate with the holder — pass --force only if their claim is abandoned (crashed agent, expired lease)")
+with patch.dict(os.environ, BEADS_ACTOR="desk/shell/abc", BEADS_DIR="/nonexistent"), \\
+     patch("subprocess.run", return_value=CompletedProcess([], 1, None, native.encode())), \\
+     redirect_stderr(io.StringIO()) as err:
+    assert m["end_claims"]("bd", ["unclaim", "hub-aki"]) == 1
+assert "held by desk/claude/a" in err.getvalue() and "/admin" in err.getvalue(), err.getvalue()
+assert "--force" not in err.getvalue(), err.getvalue()
 `);
 });
 
@@ -1522,14 +1512,14 @@ echo "Run 'bd gate --help' for details" >&2
   }
 });
 
-test('heartbeat exits on confirmed close or local launcher exit while holder lives', () => {
+test('heartbeat exits on confirmed close, release or local launcher exit while holder lives', () => {
   python(`
 import os, tempfile
 from subprocess import CompletedProcess
 from unittest.mock import patch
 heartbeat = m["heartbeat"]
 holder = m["Process"](10, 1, "start", "S", "bash")
-for close in (True, False):
+for ended in ("closed", "open", None):
     with tempfile.TemporaryDirectory() as state, patch.dict(os.environ,
             BEADS_DIR=state, BEADS_ACTOR="actor", DIBS_LOCAL_LAUNCHER="99"):
         lock = m["heartbeat_lock"]("hub-1")
@@ -1538,13 +1528,13 @@ for close in (True, False):
         other.touch()
         def finish(seconds):
             assert sleep.call_count == 1
-            if close:
+            if ended:
                 def show(argv, **kwargs):
                     bead = argv[2]
-                    status = "closed" if bead == "hub-1" else "in_progress"
+                    status = ended if bead == "hub-1" else "in_progress"
                     return json.dumps([dict(id=bead, status=status)])
                 with patch("subprocess.check_output", side_effect=show):
-                    assert m["close_claims"]("bd", ["close", "hub-1", "--reason", "hub-2"]) == 0
+                    assert m["end_claims"]("bd", ["close" if ended == "closed" else "unclaim", "hub-1", "--reason", "hub-2"]) == 0
             else:
                 launcher.side_effect = ProcessLookupError
         with lock.open("w") as fd, patch.dict(heartbeat.__globals__, processes=lambda *a: {10: holder}), \\
@@ -1571,8 +1561,10 @@ assert claim != holder(2, BEADS_CALLER_SESSION="run-2")
 
 test('a refused close says how to keep one session, not to force it (hub-jl5g8)', () => {
   python(`
+import os
+os.environ["BEADS_ACTOR"] = "bot/shell/b"
 said = lambda holder: m["HELD_CLOSE"].sub(m["explain_held_close"],
-    f'cannot close hub-x: assignee is "{holder}", actor is "bot/shell/b"; reclaim or use --force to override')
+    f'cannot close hub-x: assignee is "{holder}", and the server did not accept this caller as the assignee; reclaim or use --force to override')
 same = said("bot/shell/a")
 assert "BEADS_CALLER_SESSION=" in same and "BEADS_CALLER=" in same, same
 assert "--force" not in same and "dibs show hub-x" in same, same

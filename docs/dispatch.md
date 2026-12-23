@@ -2,14 +2,22 @@
 
 The hub owns the queue. The operator supplies a local
 `~/.config/beads-hub/dispatch.json` with a default repository and an argument
-array that reads just the gateway policy's dispatch labels. For example:
+array that reads just the gateway policy's dispatch keys. For example:
 
 ```json
 {
   "workflow_repo": "example-owner/app",
-  "read_labels": ["jq", "-c", ".dispatch_labels", "/path/to/policy.json"]
+  "read_labels": [
+    "jq",
+    "-c",
+    "{dispatch_labels, dispatch_actors}",
+    "/path/to/policy.json"
+  ]
 }
 ```
+
+Before the first run, decide [who may dispatch](#who-may-dispatch). By default
+any machine on the hub can start an agent here.
 
 Install `ops/run-latest.sh` as `~/.local/bin/beads-run-latest` and run
 `ops/install-dispatch.sh` in the permanent checkout. Switch launchd only when
@@ -20,6 +28,51 @@ repositories in `pr_repos`
 workflow repository is the default for older merge links. Disable the previous
 client merge timer when switching over. Keep its saved configuration for
 rollback.
+
+Agents only hand work to dispatch if the hub's conventions tell them to. Add a
+line to its [`conventions.md`](beads-hub.md#conventions):
+
+```markdown
+- Unattended work: label it `dispatch`. It runs headlessly and exits when done.
+```
+
+## Who may dispatch
+
+A dispatch label starts an agent on this machine, and its PR can merge without
+you. Limit who can add one in the hub's
+[`policy.json`](beads-hub.md#write-policy):
+
+```json
+{
+  "dispatch_labels": ["dispatch", "ci-review", "github-actions"],
+  "dispatch_actors": ["owner-machine", "hub-machine"],
+  "dispatch_review_actors": ["chat-bot"]
+}
+```
+
+- `dispatch_labels`: the labels dispatch picks work up by. Without it the other
+  two keys do nothing.
+- `dispatch_actors`: machines that may add them. The hub refuses the label from
+  any other machine, which can still create the bead. Include the machine that
+  runs ops-sync. **Without this key, any machine may dispatch**, and each
+  dispatch run says so in its log.
+- `dispatch_review_actors`: machines that may add them only for work you
+  approve. The hub adds the `external-input` label in the same write, and
+  dispatch opens the PR as a draft. Drafts never merge themselves: read the
+  diff, then mark the PR ready or close it. Only a machine in `dispatch_actors`
+  can remove the label. A machine on both lists is treated as review-only.
+
+Use machine names as the hub's owner page shows them. Edits need no restart.
+
+If `read_labels` returns only the list of labels, dispatch still runs, but logs
+that it can't tell who may dispatch. Use the command above instead.
+
+A machine without the label can still edit the text of open beads, including
+ones already queued. The draft rule covers work a listed machine queues, and its
+own beads that your answer to a question queues. It doesn't cover its edits to
+beads queued by others. Workers also read whatever logins you gave them, before
+any PR exists. Run them under a separate account (`worker_user` in
+[Dispatch lifecycle](#dispatch-lifecycle)) with only what they need.
 
 ## Launchd heartbeats
 
@@ -88,12 +141,10 @@ One run starts at most 12 beads. Optional `dispatch.json` settings:
   label outside the dispatch queue, for example `triage`.
 - `max_workers` (default 1, serial as before): the one locked supervisor runs up
   to this many workers at once, never two in the same repository. Each bead is
-  still claimed before its worker starts and unclaimed after.
-- `min_idle_cpu`: starts no further worker unless at least this percent of CPU
-  was idle over one second (also when it cannot be read). Running workers
-  finish; the next scheduled run tries again. It replaced `max_load`, which is
-  refused: on macOS the load average counts waiting threads and stays high on a
-  Mac that is half idle.
+  still claimed before its worker starts and unclaimed after. This is the only
+  limit on load. Dispatch refuses the retired `max_load` and `min_idle_cpu`. A
+  project with heavy builds should queue them itself, as a machine-wide lock
+  does.
 - `worker`: the worker argv, replacing Codex. `{root}` is the checkout,
   `{report}` the report file; without `{report}` the worker's stdout is the
   report (a fenced JSON object is accepted). The brief comes on stdin. Codex's
@@ -107,7 +158,9 @@ One run starts at most 12 beads. Optional `dispatch.json` settings:
   with `gh` and clean up the machine; its brief, not a sandbox, keeps remote
   writes with the supervisor. A PR head, Sentry or Better Stack input and every
   other bead keep the configured sandbox. Works alongside `container`; with no
-  `container` set, every bead runs this worker on the host.
+  `container` set, every bead runs this worker on the host. With `worker_user`
+  set it runs as that account instead of the operator, and dispatch also takes
+  `needs:host` beads.
 - `container` (hub-uzp4x): `{"image", "codex_home", "hosts"?, "docker"?}` runs
   each worker as a Codex agent inside a Docker container instead of Codex's
   Seatbelt over a host worktree. Absent keeps Seatbelt. The container holds a
@@ -126,7 +179,17 @@ One run starts at most 12 beads. Optional `dispatch.json` settings:
 - For the non-container fallback on macOS, omit `container` and run
   `sudo ops/install-dispatch-user.sh "$USER" "$(command -v node)"` as the
   operator. Follow the printed login steps and copy the `worker_user` block into
-  `dispatch.json` to run workers under a separate OS account. Remove
+  `dispatch.json` to run workers, `host_worker` included, under a separate OS
+  account. It cannot reach the operator's home, so it has only the logins you
+  give it. Its brief lets it use those to read, and in Dibs also to file tasks
+  and add notes. The brief is not a control: give it read-only tokens, its own
+  Dibs client, and nothing that can deploy. Each run gets its own copy of the
+  checkout's git history with no remote; dispatch discards that copy, and any
+  other `.git` the worker made, before it publishes. If the account cannot
+  start, the run fails; it never falls back to the operator. A process the
+  worker detaches into its own session can outlive the run. Per-user locks are
+  not shared between accounts: pass a shared path in the argv, such as
+  `["/usr/bin/env", "LOCK_PATH=/Users/Shared/…", "codex", …]`. Remove
   `worker_user` before enabling `container`.
 - A bead needs exactly one `repo:` label: without one dispatch blocks it at once
   instead of defaulting to the workflow repository. Provider errors (`gh`,
@@ -135,8 +198,10 @@ One run starts at most 12 beads. Optional `dispatch.json` settings:
 - For work requiring a host, private media or measurements, add `needs:host`,
   `needs:media` or `needs:metrics` at intake. These labels restrict execution
   and never grant access. The checkout worker skips unknown needs too, except
-  `needs:repo`, which it can meet. It also leaves host-health and deploy-lag
-  tasks to the operator
+  `needs:repo`, which it can meet, and `needs:host` when `host_worker` and
+  `worker_user` are both set. Even then it leaves a monitored bead dispatch gave
+  up on, and one whose PR merged and awaits a live check (`live_check`), to an
+  operator. It also leaves host-health and deploy-lag tasks to the operator
   ([host and backup incidents](beads-hub.md#host-and-backup-incidents)). A check
   of how agents behave (a fresh agent, another model, a connector) is
   `needs:agent` and goes to another agent, never to the owner. An authorized
@@ -164,11 +229,16 @@ One run starts at most 12 beads. Optional `dispatch.json` settings:
   `git apply` on the patch.
 - Work from a `sentry` or `betterstack` bead opens a draft PR: outsiders can
   write that text (a Sentry event needs only the app's public DSN), so it never
-  merges itself. Dispatch checks both the source label and the external
-  reference. Before pushing a repair to a ready PR, dispatch returns it to draft
-  and confirms the same head is still open as a draft. Review the new diff, then
-  mark the draft ready or close it.
+  merges itself. So does work queued by a machine in
+  [`dispatch_review_actors`](#who-may-dispatch). Dispatch checks the source
+  label, the `external-input` label and the external reference. Before pushing a
+  repair to a ready PR, dispatch returns it to draft and confirms the same head
+  is still open as a draft. Review the new diff, then mark the draft ready or
+  close it.
 
+- Dispatch records the Codex session that did the work in
+  metadata.worker_session. `claimed_via.session` is the supervisor's own run.
+  The default workers use `--ephemeral`, so Codex saves no transcript to open.
 - Dispatch records published PRs in metadata.pr. Ops-sync closes the task when
   the PR merges with required checks green. CI incidents still wait for the
   matching job to pass on main.
