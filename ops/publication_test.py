@@ -22,37 +22,27 @@ def capture_commit_error():
 
 
 class PublicationSubject(unittest.TestCase):
-    def test_normalizes_task_titles(self):
-        for title, expected in [
-            ("Fix the helper.", "Fix the helper"),
-            ("  API\r\n\tRETRY\x00now. . ", "API RETRY now"),
-            ("feat(ui): Test…", "feat(ui): Test…"),
-            ("\n . .  ", ""),
-        ]:
-            with self.subTest(title=title):
-                row = dict(id="hub-43.1", title=title)
-                self.assertEqual(
-                    dispatch.publication_subject(row), f"chore: dispatch hub-43.1 {expected}".rstrip()
-                )
+    """hub-62lq7: 'chore: dispatch hub-kl24u PR onemore#3487 stuck' changed code."""
 
-    def test_header_budget_in_utf16_units(self):
-        prefix = "chore: dispatch hub-43 "
-        room = 100 - len(prefix)
-        for title, expected in [
-            ("x" * room + "extra", "x" * room),
-            ("x" * (room - 2) + ". more", "x" * (room - 2)),
-            ("x" * (room - 2) + "🙂more", "x" * (room - 2) + "🙂"),
-            ("x" * (room - 1) + "🙂more", "x" * (room - 1)),
-            ("🙂" * 100, "🙂" * (room // 2)),
+    def test_subject_is_the_workers_description_of_its_change(self):
+        for given, expected in [
+            ("fix(warehouse): share invite codes with provisioning.", "fix(warehouse): share invite codes with provisioning"),
+            ("  feat: Test…\r\n", "feat: Test…"),
         ]:
-            with self.subTest(title=title):
-                subject = dispatch.publication_subject(dict(id="hub-43", title=title))
-                self.assertEqual(subject, prefix + expected)
+            with self.subTest(given=given):
+                row = dict(id="hub-43.1", title="PR org/app#7 stuck", commit=given)
+                self.assertEqual(dispatch.publication_subject(row), expected)
+                self.assertEqual(dispatch.publication_message(row), expected + "\n\nBead: hub-43.1")
 
-    def test_never_truncates_task_id(self):
-        row = dict(id="hub-" + "a" * 100, title="Fix the helper")
-        with self.assertRaisesRegex(ValueError, "Task ID"):
-            dispatch.publication_subject(row)
+    def test_refuses_a_missing_unconventional_or_overlong_subject(self):
+        for given in (None, "", "Fix the helper", "wip: thing", "fix:", "fix: " + "x" * 96, "fix: " + "🙂" * 48):
+            with self.subTest(given=given), self.assertRaisesRegex(ValueError, "conventional commit"):
+                dispatch.publication_subject(dict(id="hub-43", title="Fix the helper", commit=given))
+        self.assertEqual(dispatch.publication_subject(dict(id="h", commit="fix: " + "x" * 95)), "fix: " + "x" * 95)
+
+    def test_a_clean_merge_names_the_merge(self):
+        row = dict(id="hub-43", merge={"staged": []}, repair_base="main")
+        self.assertEqual(dispatch.publication_subject(row), "chore: merge main")
 
 
 class Publication(unittest.TestCase):
@@ -83,7 +73,7 @@ class Publication(unittest.TestCase):
         self.sha = self.git("rev-parse", "HEAD")
         self.git("switch", "-q", "--detach", self.sha)
         (self.root / "example.txt").write_text("new content\n")
-        self.row = dict(id="hub-43", title="Fix the helper.")
+        self.row = dict(id="hub-43", title="Fix the helper.", commit="fix: repair the helper")
         self.report = "Verified the helper"
 
     def git(self, *args):
@@ -155,8 +145,8 @@ class Publication(unittest.TestCase):
         number = dispatch.publish(self.row, "org/app", self.root, self.sha, self.report)
         self.assertEqual(number, "42")
         branch = "dispatch/hub-43-" + self.sha[:10]
-        subject = "chore: dispatch hub-43 Fix the helper"
-        self.assertEqual(self.git("log", "-1", "--format=%B"), subject)
+        subject = "fix: repair the helper"
+        self.assertEqual(self.git("log", "-1", "--format=%B"), subject + "\n\nBead: hub-43")
         self.assertEqual(self.git("rev-parse", "HEAD^"), self.sha)
         pushed = dispatch.call("git", "rev-parse", branch, cwd=self.origin)
         self.assertEqual(pushed, self.git("rev-parse", "HEAD"))
@@ -164,7 +154,7 @@ class Publication(unittest.TestCase):
         self.assertEqual(
             self.hub.matching("gh", "pr", "create")[-1][1:],
             ("pr", "create", "-R", "org/app", "--head", branch, "--title", subject,
-             "--body", self.report),
+             "--body", self.report + "\n\nBead: hub-43"),
         )
 
     def test_repository_hooks_never_run_on_the_host(self):
@@ -226,7 +216,7 @@ class ConflictingRepair(unittest.TestCase):
         (self.root / "shared.txt").write_text("pr\n")
         self.git("commit", "-q", "-am", "chore: pr change")
         self.sha = self.git("rev-parse", "HEAD")
-        self.row = dict(id="hub-43", title="Fix the helper.")
+        self.row = dict(id="hub-43", title="Fix the helper.", commit="fix: resolve the conflict")
 
     def git(self, *args):
         return dispatch.call("git", *args, cwd=self.root)
@@ -306,7 +296,7 @@ class DisposableCheckout(unittest.TestCase):
             self.assertEqual(self.git("status", "--porcelain", cwd=root), "", "A run must start clean")
             if text:
                 (root / "file").write_text(text)
-            return dict(dict(result="done", summary="Fixed"), **report)
+            return dict(dict(result="done", summary="Fixed", commit="fix: change the file"), **report)
 
         with patch.object(dispatch, "work", side_effect=work):
             dispatch.dispatch(self.row, "org/app")

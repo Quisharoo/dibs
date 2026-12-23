@@ -489,7 +489,7 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
                     hub.reply("gh", "api", "repos/org/app/git/matching-refs/heads/dispatch/hub-43-",
                               value=[dict(ref="refs/heads/" + branch, object=dict(sha="c"*40))])
                     hub.reply("gh", "api", "repos/org/app/git/commits/" + "c"*40,
-                              value=dict(parents=[dict(sha="a"*40)], message=d.publication_subject(current)))
+                              value=dict(parents=[dict(sha="a"*40)], message="fix: the helper\n\nBead: hub-43"))
                     hub.reply("gh", "pr", "create", value="https://github.com/org/app/pull/7")
                 with hub.dispatch(d), patch.object(d, "checkout") as checkout:
                     d.dispatch(task(), "org/app")
@@ -723,7 +723,7 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
                  (({}, False), (dict(isDraft=True, headRefOid="def"), False), (dict(isDraft=True), True))]
         cases.append((stuck, dict(base, labels=[dict(name=d.EXTERNAL_LABEL)]), {}, False))
         for row, pr, changes, allowed in cases:
-            row = dict(row)
+            row = dict(row, commit="fix: handle the helper error", holder="pro/dispatch/abc")
             with self.subTest(labels=row["labels"], changes=changes), tempfile.TemporaryDirectory() as tmp:
                 views = iter([pr, dict(pr, **changes)])
                 hub = self.repair_checkout()
@@ -740,7 +740,7 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
                     self.assertIn("isDraft", view[-1])
                 events = [a[2] if a[0] == "gh" else "push" for a in hub.calls
                           if a[:2] == ("gh", "pr") or a[:4] == ("git", *d.NO_HOOKS, "push")]
-                self.assertEqual(events, ["view", "ready", "view"] + (["push"] if allowed else []))
+                self.assertEqual(events, ["view", "ready", "view"] + (["comment", "push"] if allowed else []))
 
     def test_repair_existing_branch(self):
         row = dict(task(), external_ref="github:org/app:pr:7")
@@ -766,9 +766,20 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
                 d.repair_target(row, "org/app")
         hub = self.repair_checkout()
         hub.reply("gh", "pr", "view", "7", value=pr)
+        row.update(commit="fix(helper): retry the read", finding="Codex finding 1: the read is not retried",
+                   holder="pro/dispatch/abc")
         with tempfile.TemporaryDirectory() as tmp, hub.dispatch(d):
             self.assertEqual(d.publish(row, "org/app", Path(tmp), "abc", "Fixed"), "7")
-            self.assertEqual(hub.calls[-1], ("git", *d.NO_HOOKS, "push", "--quiet", "origin", "HEAD:refs/heads/fix/helper"))
+            # hub-62lq7: the PR's author learns who is fixing which finding before the push lands.
+            comment, push = hub.calls[-2:]
+            self.assertEqual(push, ("git", *d.NO_HOOKS, "push", "--quiet", "origin", "HEAD:refs/heads/fix/helper"))
+            self.assertEqual(comment[:6], ("gh", "pr", "comment", "7", "-R", "org/app"))
+            body = comment[comment.index("--body") + 1]
+            for part in ("pro/dispatch/abc", "hub-43", "Codex finding 1: the read is not retried",
+                         "fix(helper): retry the read"):
+                self.assertIn(part, body)
+            commit = hub.matching("git", *d.NO_HOOKS, "commit")[-1]
+            self.assertEqual(commit[-1], "fix(helper): retry the read\n\nBead: hub-43")
 
     def test_review_failure_keeps_budget_and_wakes_repair(self):
         meta = d.wait_metadata("org/app", 7)
