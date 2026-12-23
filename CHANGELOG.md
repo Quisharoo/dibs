@@ -34,6 +34,9 @@ what counts as the public interface.
   [Decant](https://github.com/dosu-ai/decant), where it is installed
   (hub-zqs9n).
 
+- Dispatch saves the Codex session that did the work as `worker_session` in the
+  bead's metadata (hub-3dnfe).
+
 - MCP `ready` now accepts `brief: true` to omit long text, like `list`. Use
   `show` for details. The default response is unchanged.
 
