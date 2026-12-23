@@ -877,6 +877,29 @@ def shortcut(args, stdin=sys.stdin):
     if not args or any(arg in ("-h", "--help") for arg in args):
         return args
     command, rest = args[0], args[1:]
+    if command in ("defer", "undefer"):
+        # The pinned HTTP client implements these writes through update.
+        # Let Beads parse dates and clear only a deferred task's status.
+        import argparse
+        parser = argparse.ArgumentParser(prog="dibs " + command, allow_abbrev=False)
+        parser.add_argument("ids", nargs="+")
+        parser.add_argument("--json", action="store_true")
+        if command == "defer":
+            parser.add_argument("--until")
+            parser.add_argument("--reason")
+        opts = parser.parse_intermixed_args(rest)
+        if any(not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,254}", key) for key in opts.ids):
+            parser.error("Expected task ids")
+        flags = ["--json"] if opts.json else []
+        if command == "undefer":
+            return ["update", *opts.ids, "--defer=", *flags]
+        if opts.until is not None and not opts.until.strip():
+            parser.error("--until needs a date")
+        if opts.reason is not None:
+            if not opts.reason.strip():
+                parser.error("--reason needs a note")
+            flags.append("--append-notes=" + opts.reason)
+        return ["update", *opts.ids, "--status=deferred", "--defer=" + (opts.until or ""), *flags]
     if command == "q":
         # q prints only the new id; create --silent does too.
         return ["create", *rest, "--silent"]
@@ -1188,12 +1211,17 @@ def ready_defaults(args):
 
 
 def show_activity(args):
+    from urllib.parse import urlencode
     import argparse
     parser = argparse.ArgumentParser(prog="dibs activity", description=(
         "Read current and expired claims, blocked work, ready IDs and human gates in one request. "
         "Counts cover the returned page only. A missing section is not a zero count."))
+    parser.add_argument("--label", "-l", action="append", default=[], help="require every label, repeated or comma-separated")
+    parser.add_argument("--label-any", action="append", default=[], help="require at least one label, repeated or comma-separated")
     parser.add_argument("--json", action="store_true", help="same snapshot as the MCP activity tool")
     options = parser.parse_args(args)
+    query = urlencode([(key, label) for key in ("label", "label_any")
+                       for group in getattr(options, key) for label in group.split(",")])
     env = os.environ
     try:
         url = env["BEADS_HUB_URL"]
@@ -1207,7 +1235,7 @@ def show_activity(args):
         token = Path(env["BEADS_HUB_TOKEN_FILE"]).read_text().strip()
         result = subprocess.run([
             "curl", "-qfsS", *(["--cacert", ca] if ca else []), "--max-time", "20", "-H", "@-",
-            *(["-H", f"Bd-Project-Id: {project}"] if project else []), url + "/v0/beads/activity"
+            *(["-H", f"Bd-Project-Id: {project}"] if project else []), url + "/v0/beads/activity" + ("?" + query if query else "")
         ], input=f"Authorization: Bearer {token}\n", text=True, capture_output=True, check=True)
         data = json.loads(result.stdout)
         if options.json:

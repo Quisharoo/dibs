@@ -51,6 +51,15 @@ what counts as the public interface.
 
 - MCP and HTTP `update` can correct `acceptance_criteria` under the same
   revision and claim checks as other edits. Omit the field to keep it.
+- Filter `dibs activity` with `--label` (all) and `--label-any` (any). Repeat a
+  flag or separate labels with commas. Filters apply before each section's
+  limit, using each human gate's own labels.
+- Owners can grant MCP and HTTP `defer`, `undefer` and `unclaim` separately.
+  Existing access stays unchanged. Use an ISO timestamp with a time zone for
+  timed deferral and the original claiming session for release.
+- `dibs defer` and `dibs undefer` now use the supported Beads HTTP update
+  operation. Previously the native commands could report an unsupported write
+  and still exit successfully.
 
 - MCP `activity` accepts `label` and `label_any` just like `list` and `ready`.
   Filters apply before each section’s page limit. Human gates match their own
