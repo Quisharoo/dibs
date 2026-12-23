@@ -189,7 +189,9 @@ class Dispatch(unittest.TestCase):
         for transient, burns in ((0, False), (d.TRANSIENT_LIMIT, True)):
             row["metadata"] = {"dispatch_transient": transient}
             calls = []
-            with patch.object(d, "board", return_value=[row]), patch.object(d, "eligible", return_value=True), \
+            # The burned attempt writes a failure note to d.LOG; keep it out of the real log dir.
+            with tempfile.TemporaryDirectory() as tmp, patch.object(d, "LOG", Path(tmp)), \
+                    patch.object(d, "board", return_value=[row]), patch.object(d, "eligible", return_value=True), \
                     patch.object(d, "repair_target", side_effect=subprocess.CalledProcessError(1, ["gh"])), \
                     patch.object(d, "call", side_effect=lambda *a, **k: calls.append(a) or ""), \
                     self.assertRaises(subprocess.CalledProcessError):
