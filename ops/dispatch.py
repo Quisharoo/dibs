@@ -1127,6 +1127,21 @@ def dry_run(ident, default, hub_slug):
         call("git", "worktree", "remove", "--force", str(root), cwd=source)
 
 
+def record_worker_session(ident, start):
+    """Name the agent session that did the work. claimed_via.session is this
+    supervisor's own run, which no agent's session tool knows (hub-3dnfe).
+
+    Codex prints its id in a header before anything the task can influence, so
+    only the first match past start, where this worker's output begins, counts.
+    The link is a convenience: failing to save it must not fail the run."""
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        with (LOG / (ident + ".log")).open("rb") as log:
+            log.seek(start)
+            header = log.read(65536).decode(errors="replace")
+        if found := re.search(r"^session id: ([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$", header, re.M):
+            call("bdh", "update", ident, "--set-metadata", "worker_session=" + found[1])
+
+
 def event(ident, state):
     with (LOG / "dispatch.log").open("a") as log:
         print(datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), ident, state, file=log)
@@ -1206,8 +1221,13 @@ def dispatch(row, default, hub_slug="beads-hub"):
             prepare_merge(row, repo, ident, root, target)
             event(ident, "start")
             worker_dependencies(ident, root, target)
+            log = LOG / (ident + ".log")
+            start = log.stat().st_size if log.exists() else 0
             try:
-                report = work(row, repo, root, sha)
+                try:
+                    report = work(row, repo, root, sha)
+                finally:
+                    record_worker_session(ident, start)
             except subprocess.TimeoutExpired:
                 # communicate() reports the deadline left, a hair under the limit; name the limit.
                 note = f"Dispatch worker timeout after {WORKER_TIMEOUT}s. See {log_ref(ident)}"
