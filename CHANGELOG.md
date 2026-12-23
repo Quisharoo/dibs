@@ -22,6 +22,14 @@ what counts as the public interface.
 
 ### Changed
 
+- `dibs moved` names the P0-P2 work that shipped under its repo and area, marks
+  what dispatch did, and counts smaller work and cleared alerts. When nothing
+  cites a PR it names the finished work instead. Areas come from a line such as
+  ``- One area: `app`, `ops`.`` in `conventions.md`; without it, work is grouped
+  by repo only. It also counts closures that say deployed or fixed with a PR
+  number, and the "Linked PRs merged" wording it used to miss. The one-line form
+  says `N shipped` instead of `N citing a merged PR` (hub-y1rk6).
+
 - MCP and HTTP `ready` now match `dibs ready`. They exclude epics and parked
   tasks before pagination. Request the `parked` label explicitly to include
   parked tasks, or use `list` to see epics (hub-bq22v).
