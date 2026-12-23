@@ -300,7 +300,16 @@ async function renewLease(gateway, holder, id) {
 const WITH_REVISION = new Set(['create', 'update', 'close']);
 
 /** The fields update can change. A returned revision must match them all. */
-const PATCHABLE = ['title', 'description', 'priority', 'due_at'];
+const UPDATE_FIELDS = {
+  title: TITLE.optional(),
+  due_at: z.iso.datetime({ offset: true }).nullish(),
+  description: DESCRIPTION.optional(),
+  acceptance_criteria: DESCRIPTION.min(1)
+    .regex(/\S/, 'State what must be true for the task to be done.')
+    .optional(),
+  priority: PRIORITY.optional()
+};
+const PATCHABLE = Object.keys(UPDATE_FIELDS);
 
 /**
  * Add the issue's revision to a write's reply, so an assistant can edit right
@@ -436,10 +445,7 @@ const TOOLS = Object.freeze({
     {
       id: ID,
       expected_version: z.string().min(1),
-      title: TITLE.optional(),
-      due_at: z.iso.datetime({ offset: true }).nullish(),
-      description: DESCRIPTION.optional(),
-      priority: PRIORITY.optional()
+      ...UPDATE_FIELDS
     },
     ({ id, expected_version, ...patch }, actor) => {
       if (Object.values(patch).every((value) => value === undefined)) {
