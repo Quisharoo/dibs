@@ -30,9 +30,8 @@ what counts as the public interface.
 
 ### Added
 
-- Agent guidance says how to open the session behind a past task with
-  [Decant](https://github.com/dosu-ai/decant), where it is installed
-  (hub-zqs9n).
+- Agent guidance says how to open the session behind a past task, with any
+  session tool or none (hub-zqs9n, hub-inuph).
 
 - Dispatch saves the Codex session that did the work as `worker_session` in the
   bead's metadata (hub-3dnfe).
