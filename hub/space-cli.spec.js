@@ -341,7 +341,19 @@ test('activity stays within the selected Space and requires list access', async 
   const registry = JSON.parse(await readFile(file, 'utf8'));
   registry.desk.grants.house = ['list'];
   await writeFile(file, JSON.stringify(registry));
-  const result = await call(path, desk);
+  for (const bad of [
+    '?limit=1',
+    '?label=',
+    '?label_any=bad%20label',
+    '?' + 'label=a&'.repeat(21)
+  ]) {
+    assert.equal((await call(path + bad, desk)).status, 400);
+  }
+  assert.equal(calls.length, 0);
+  const result = await call(
+    path + '?label=a&label=b&label_any=repo%3Aone',
+    desk
+  );
   assert.equal(result.status, 200);
   assert.equal(JSON.parse(result.text).ready.unavailable, 'not_granted');
   assert.equal(calls.length, 2);
@@ -349,5 +361,8 @@ test('activity stays within the selected Space and requires list access', async 
     assert.equal(entry.project, 'house-project');
     assert.equal(entry.token, 'Bearer house-internal');
     assert.match(entry.url, /18201\/v0\/beads\/issues\?/);
+    const params = new URL(entry.url).searchParams;
+    assert.deepEqual(params.getAll('label'), ['a', 'b']);
+    assert.deepEqual(params.getAll('label_any'), ['repo:one']);
   }
 });

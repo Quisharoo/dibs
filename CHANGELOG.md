@@ -22,6 +22,14 @@ what counts as the public interface.
 
 ### Changed
 
+- `dibs moved` names the P0-P2 work that shipped under its repo and area, marks
+  what dispatch did, and counts smaller work and cleared alerts. When nothing
+  cites a PR it names the finished work instead. Areas come from a line such as
+  ``- One area: `app`, `ops`.`` in `conventions.md`; without it, work is grouped
+  by repo only. It also counts closures that say deployed or fixed with a PR
+  number, and the "Linked PRs merged" wording it used to miss. The one-line form
+  says `N shipped` instead of `N citing a merged PR` (hub-y1rk6).
+
 - MCP and HTTP `ready` now match `dibs ready`. They exclude epics and parked
   tasks before pagination. Request the `parked` label explicitly to include
   parked tasks, or use `list` to see epics (hub-bq22v).
@@ -43,6 +51,15 @@ what counts as the public interface.
 
 - MCP and HTTP `update` can correct `acceptance_criteria` under the same
   revision and claim checks as other edits. Omit the field to keep it.
+- Filter `dibs activity` with `--label` (all) and `--label-any` (any). Repeat a
+  flag or separate labels with commas. Filters apply before each section's
+  limit, using each human gate's own labels.
+- Owners can grant MCP and HTTP `defer`, `undefer` and `unclaim` separately.
+  Existing access stays unchanged. Use an ISO timestamp with a time zone for
+  timed deferral and the original claiming session for release.
+- `dibs defer` and `dibs undefer` now use the supported Beads HTTP update
+  operation. Previously the native commands could report an unsupported write
+  and still exit successfully.
 
 - MCP `activity` accepts `label` and `label_any` just like `list` and `ready`.
   Filters apply before each section’s page limit. Human gates match their own

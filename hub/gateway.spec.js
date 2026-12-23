@@ -1523,8 +1523,11 @@ test('list_spaces distinguishes cached definitions from missing grants', async (
   const stricter = await discover();
   assert.deepEqual(stricter.tools, current.tools);
   assert.notEqual(stricter.revision, current.revision);
-  grants.work.push('heartbeat');
+  const scoped = ['heartbeat', 'defer', 'undefer', 'unclaim'];
+  for (const name of scoped) assert.ok(!('work__' + name in current.tools));
+  grants.work.push(...scoped);
   const expanded = await discover();
-  assert.ok(expanded.tools.work__heartbeat);
+  for (const name of scoped)
+    assert.ok(expanded.tools['work__' + name].includes('session_id'));
   assert.notEqual(expanded.revision, stricter.revision);
 });

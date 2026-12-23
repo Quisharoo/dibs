@@ -54,7 +54,7 @@ await assert.rejects(invokeTool(gateway, 'close', second, { id }), {
 });
 // Drive the connector's actual update and readback against the claimed row.
 const app = createGatewayApp();
-const tools = ['show', 'update'];
+const tools = ['show', 'update', 'unclaim', 'defer', 'undefer'];
 app.post('/mcp', (req, res) =>
   serveMcp(req, res, (server) =>
     registerSpaces(
@@ -123,11 +123,28 @@ try {
   const after = JSON.parse((await call('work__show', { id })).content[0].text);
   assert.equal(after.acceptance_criteria, update.acceptance_criteria);
   assert.equal(after.title, 'Legacy title edit');
+  const foreign = await call('work__unclaim', {
+    id,
+    session_id: other.session_id
+  });
+  assert.equal(foreign.isError, true);
+  assert.match(foreign.content[0].text, /HTTP 409/);
+  const renewed = await invokeTool(gateway, 'heartbeat', first, { id });
+  assert.equal(renewed.holder, first);
+  for (const [action, status] of [
+    ['unclaim', 'open'],
+    ['defer', 'deferred'],
+    ['undefer', 'open']
+  ]) {
+    const result = await call('work__' + action, { id, session_id });
+    assert.ok(!result.isError, result.content[0].text);
+    const row = JSON.parse((await call('work__show', { id })).content[0].text);
+    assert.equal(row.status, status);
+    assert(!row.assignee);
+  }
 } finally {
   server.close();
 }
-const renewed = await invokeTool(gateway, 'heartbeat', first, { id });
-assert.equal(renewed.holder, first);
 await invokeTool(gateway, 'close', first, { id });
 db.close();
 
