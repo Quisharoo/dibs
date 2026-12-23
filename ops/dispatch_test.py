@@ -182,6 +182,29 @@ class Lifecycle(unittest.TestCase):
             self.assertEqual(d.board("ready"), [row])
             self.assertTrue(d.eligible(row))
 
+    def test_pending_verification_publishes_and_preserves_checks(self):
+        row = claimed(task())
+        hub = self.repair_checkout()
+        hub.beads[row["id"]] = row
+        report = dict(result="done_pending_verification", summary="tests passed",
+                      checks=["Confirm deployed counts"], commit="fix: count records", finding="missing counts")
+        with tempfile.TemporaryDirectory() as root, hub.dispatch(d):
+            d.finish(row, "org/app", Path(root), "abc", report)
+        self.assertEqual(len(hub.matching("gh", "pr", "create")), 1)
+        self.assertEqual(row["metadata"]["pr"], "42")
+        self.assertEqual(row["metadata"]["post_merge_checks"], report["checks"])
+        self.assertIn(report["result"], d.brief(row, "org/app", "abc"))
+
+    def test_pending_verification_requires_changes_and_specific_checks(self):
+        hub = Hub()
+        with hub.dispatch(d):
+            for checks in (None, [], "deploy", [" "], [1], ["Check deployment"]):
+                hub.reply("git", "status", value="" if checks == ["Check deployment"] else "M helper.py")
+                with self.subTest(checks=checks), self.assertRaises(d.Refusal):
+                    d.finish(task(), "org/app", Path("."), "abc",
+                             dict(result="done_pending_verification", summary="tested", checks=checks))
+        self.assertFalse(hub.writes)
+
     def test_publication_closes_only_on_green_merge_without_worker_or_gate(self):
         for state, result in [("OPEN", "SUCCESS"), ("MERGED", "PENDING"),
                               ("MERGED", "FAILURE"), ("MERGED", "SUCCESS")]:

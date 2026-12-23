@@ -1527,6 +1527,33 @@ class Heartbeat(unittest.TestCase):
 
 
 class ParkLabel(unittest.TestCase):
+    def test_pending_merge_routes_checks_to_source_or_host(self):
+        for ref in ("betterstack:7", "github:org/app:nightly:job", "sentry:7", ""):
+            meta = dict(repo="org/app", pr="7", dispatch_owner="supervisor",
+                        post_merge_checks=["Verify live count", "Check deployment"])
+            row = dict(id="hub-1", revision=17, status="blocked", labels=["parked", "dispatch"],
+                       metadata=meta, external_ref=ref)
+            hub = Hub([row], views={"7": pr(state="MERGED")})
+            with self.subTest(ref=ref), patch.object(sync, "command", hub):
+                sync.resume_wait(row, ["org/app"], True)
+                sync.park_label(row, True)
+                self.assertFalse(hub.matching("bdh", "close"))
+                self.assertNotIn("pr", meta)
+                self.assertNotIn("dispatch_owner", meta)
+                update, = hub.matching("bdh", "update")
+                notes = update[update.index("--append-notes") + 1]
+                self.assertIn("Verify live count", notes)
+                self.assertIn("Check deployment", notes)
+                if ref.startswith(("betterstack:", "github:")):
+                    self.assertTrue(meta["awaiting_source"])
+                    self.assertEqual(row["status"], "blocked")
+                    sync.reconcile(sync.observation(ref, "job", "recovered", "url", "green", "done"),
+                                   {ref: row}, True)
+                    self.assertTrue(hub.matching("bdh", "close"))
+                else:
+                    self.assertEqual(row["status"], "open")
+                    self.assertIn("needs:host", row["labels"])
+
     def test_wait_clear_refreshes_before_reopening(self):
         row = dict(id="hub-1", status="blocked", labels=["parked"], metadata={})
         for change in (dict(assignee="other"), dict(metadata=dict(pr="7")), {}):
