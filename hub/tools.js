@@ -887,17 +887,17 @@ export async function registerTools(
       prefix + 'activity',
       {
         description:
-          'Read current holders, expired and unleased tasks, blocked work, ready IDs and human gate headlines in this Space. Counts cover one page per section. Check truncated and unavailable before reporting totals.',
-        inputSchema: z.strictObject({}),
+          'Read current holders, expired and unleased tasks, blocked work, ready IDs and human gate headlines in this Space. Filter by labels before pagination, using each gate’s own labels. Counts cover one page per section. Check truncated and unavailable before reporting totals.',
+        inputSchema: z.strictObject(labelFilters),
         annotations: { readOnlyHint: true }
       },
-      async () => {
+      async (filters) => {
         const result = await activity(
           (path, params) =>
             gateway(path === '/ready' ? 'ready' : 'list', actor, {
               method: 'GET',
               path,
-              params
+              params: { ...params, ...filters }
             }),
           allowed.includes('ready')
         );

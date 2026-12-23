@@ -1282,6 +1282,113 @@ for (const mode of ['project', 'read', 'parallel', 'reconnect']) {
   );
 }
 
+/**
+ * @param {TestContext} t
+ * @param {Express} core
+ * @param {string[]} tools
+ */
+async function workRpc(t, core, tools) {
+  const { port } = await listen(t, core);
+  const dir = await mkdtemp(join(tmpdir(), 'work-read-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const token = join(dir, 'token');
+  await writeFile(token, 'internal');
+  const work = {
+    name: 'work',
+    tools,
+    gateway: createGateway(token, 'workspace', port)
+  };
+  const app = createGatewayApp();
+  app.post('/mcp', (req, res) =>
+    serveMcp(req, res, (server) =>
+      registerSpaces(server, [work], 'reader', { work: work.tools })
+    )
+  );
+  const { base } = await listen(t, app);
+  const rpc = async (/** @type {string} */ method, params = {}) => {
+    const reply = await fetch(base + '/mcp', {
+      method: 'POST',
+      headers: HEADERS,
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params })
+    });
+    return (await reply.json()).result;
+  };
+  return rpc;
+}
+
+test('work__activity filters each core page before counting and truncating', async (t) => {
+  const core = createGatewayApp();
+  let readyReads = 0;
+  core.get(['/v0/beads/issues', '/v0/beads/ready'], (req, res) => {
+    const query = new URL(req.url, ORIGIN).searchParams;
+    const ready = req.path.endsWith('/ready');
+    if (ready) readyReads++;
+    const gate = query.get('type') === 'gate';
+    const all = query.getAll('label');
+    const any = query.getAll('label_any');
+    const limit = Number(query.get('limit'));
+    // A full page of unrelated work precedes both names of the project.
+    const rows = Array.from({ length: ready ? 201 : 102 }, (_, i) => ({
+      id: 'row-' + i,
+      labels: [
+        'team',
+        i < 100 ? 'repo:other' : i === 100 ? 'repo:old' : 'repo:new'
+      ],
+      status: ready || gate ? 'open' : i === 100 ? 'in_progress' : 'blocked',
+      ...(gate ? { await_type: 'human', title: 'Question' } : {}),
+      assignee: 'agent',
+      lease_expires_at: '2099-01-01T00:00:00Z'
+    })).filter(
+      ({ labels }) =>
+        all.every((x) => labels.includes(x)) &&
+        (!any.length || any.some((x) => labels.includes(x)))
+    );
+    res.json({ items: rows.slice(0, limit), has_more: rows.length > limit });
+  });
+  const grants = ['list', 'ready'];
+  const rpc = await workRpc(t, core, grants);
+  const call = async (args = {}) => {
+    const result = await rpc('tools/call', {
+      name: 'work__activity',
+      arguments: args
+    });
+    assert.ok(!result.isError, result.content[0].text);
+    return JSON.parse(result.content[0].text);
+  };
+  const whole = await call();
+  assert.equal(whole.work.counts.blocked, 100);
+  assert.equal(whole.inbox.count, 100);
+  assert.equal(whole.ready.items[0].id, 'row-0');
+  assert.ok(
+    whole.work.truncated && whole.inbox.truncated && whole.ready.truncated
+  );
+  const filters = { label: ['team'], label_any: ['repo:new', 'repo:old'] };
+  const { work, inbox, ready } = await call(filters);
+  assert.deepEqual(work.counts, {
+    current: 1,
+    holders: 1,
+    blocked: 1,
+    expired: 0,
+    unleased: 0
+  });
+  assert.deepEqual(work.holders, { agent: ['row-100'] });
+  assert.equal(work.blocked[0].id, 'row-101');
+  assert.equal(work.truncated, false);
+  assert.equal(inbox.count, 2);
+  assert.equal(inbox.items[0].id, 'row-100');
+  assert.equal(inbox.truncated, false);
+  assert.equal(ready.count, 100);
+  assert.equal(ready.items[0].id, 'row-100');
+  assert.equal(ready.truncated, true);
+  const empty = await call({ ...filters, label: ['team', 'absent'] });
+  assert.equal(empty.work.counts.current, 0);
+  assert.equal(empty.inbox.count, 0);
+  assert.equal(empty.ready.count, 0);
+  grants.pop();
+  assert.deepEqual((await call(filters)).ready, { unavailable: 'not_granted' });
+  assert.equal(readyReads, 3);
+});
+
 test('work__list exposes deferred and sends status filters on every page', async (t) => {
   const statuses = ['open', 'in_progress', 'blocked', 'closed', 'deferred'];
   const rows = [...statuses, 'deferred'].map((status, i) => ({
@@ -1300,31 +1407,7 @@ test('work__list exposes deferred and sends status filters on every page', async
       next_cursor: end < matches.length ? String(end) : undefined
     });
   });
-  const { port } = await listen(t, core);
-  const dir = await mkdtemp(join(tmpdir(), 'work-list-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const token = join(dir, 'token');
-  await writeFile(token, 'internal');
-  const work = {
-    name: 'work',
-    tools: ['list'],
-    gateway: createGateway(token, 'workspace', port)
-  };
-  const app = createGatewayApp();
-  app.post('/mcp', (req, res) =>
-    serveMcp(req, res, (server) =>
-      registerSpaces(server, [work], 'reader', { work: work.tools })
-    )
-  );
-  const { base } = await listen(t, app);
-  const rpc = async (/** @type {string} */ method, params = {}) => {
-    const reply = await fetch(base + '/mcp', {
-      method: 'POST',
-      headers: HEADERS,
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params })
-    });
-    return (await reply.json()).result;
-  };
+  const rpc = await workRpc(t, core, ['list']);
   const name = 'work__list';
   const tool = (await rpc('tools/list')).tools.find(
     (/** @type {{name:string}} */ entry) => entry.name === name

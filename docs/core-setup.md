@@ -378,8 +378,8 @@ Linux assets:
 
 | Tool         | Release asset                    | SHA-256                                                            | Where the digest comes from                                                                                                                             |
 | ------------ | -------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Beads v1.4.0 | `beads_1.4.0_linux_amd64.tar.gz` | `aa15ed0645ad56ccccfb152d636c88877a3b8715c5c0c4a517da72dab0b81c5d` | Pinned in this repo: `scripts/install-binary.sh` (client installer), `Linux-x86_64` line.                                                               |
-| Beads v1.4.0 | `beads_1.4.0_linux_arm64.tar.gz` | `aeeb3adf3bec5d6d85a682d6e45db42f674d0f874e4dd17b8cc75047dd233ad0` | Pinned in this repo: same file, `Linux-aarch64` line.                                                                                                   |
+| Beads v1.4.0 | `beads_1.4.0_linux_amd64.tar.gz` | `aa15ed0645ad56ccccfb152d636c88877a3b8715c5c0c4a517da72dab0b81c5d` | GitHub lists the same digest for that asset on the gastownhall/beads v1.4.0 release (rechecked 2026-12-23).                                             |
+| Beads v1.4.0 | `beads_1.4.0_linux_arm64.tar.gz` | `aeeb3adf3bec5d6d85a682d6e45db42f674d0f874e4dd17b8cc75047dd233ad0` | GitHub lists the same digest for that asset on the gastownhall/beads v1.4.0 release (rechecked 2026-12-23).                                             |
 | Dolt v2.7.5  | `dolt-linux-amd64.tar.gz`        | `ab4f57f6031da5123d4edb9fa43676d5fe50cd08d099cdf3e0ae632bf378dbba` | Pinned in this repo (`scripts/contract/fetch.sh`), and equal to the digest GitHub lists for that asset on the dolthub/dolt v2.7.5 release (2026-12-18). |
 | Dolt v2.7.5  | `dolt-linux-arm64.tar.gz`        | `56d1fbf89f173ba386421f13d401efce1dc1bd50f7f981ce37479b6aaa548d69` | Pinned in this repo (`scripts/contract/fetch.sh`), and equal to the per-asset digest on the dolthub/dolt v2.7.5 release (rechecked 2026-12-19).         |
 
@@ -391,7 +391,8 @@ Linux assets:
   archive unpacks to `dolt-linux-<arch>/bin/dolt`. The retest found no checksums
   file at the release URL, so the only upstream source is the per-asset digest:
   `gh api repos/dolthub/dolt/releases/tags/v2.7.5 --jq '.assets[] | [.name,.digest] | @tsv'`.
-- The repo pins all four digests above.
+- The repo pins the Dolt digests above. Clients install Beads 1.4.2, pinned in
+  `scripts/install-binary.sh`. This table is for the hub's own `bin/bd`.
 - Go module path: the core build fetches source from the `gastownhall/beads`
   repo by commit, but the module inside it is `github.com/steveyegge/beads` (see
   `hub/core-memory-author.patch`). That matters only if you fetch it through the
@@ -697,7 +698,7 @@ Those are the owner's own estate. Replace each with yours, or leave it out.
 For changing Dibs itself. To try Dibs instead, use the
 [local trial](#try-it-on-one-machine), which runs pinned release binaries.
 `npm run dev` starts Dolt, the core and the gateway on loopback, with no systemd
-or Tailscale. It needs Dolt and the Beads 1.4.0 client (`bd-hub`, from the
+or Tailscale. It needs Dolt and the Beads 1.4.2 client (`bd-hub`, from the
 installer) on `PATH`, or `BEADS_DEV_DOLT`, `BEADS_DEV_CLIENT` and
 `BEADS_DEV_CORE` pointing at them. Data lives in `.dev/` (git-ignored, separate
 from the contract tests), so a restart keeps your tasks. Ctrl-C stops every

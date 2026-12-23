@@ -18,15 +18,27 @@ what counts as the public interface.
 
 ### Changed
 
+- The client moves to Beads 1.4.2; the hub core stays at 1.4.0. Clients update
+  themselves within the hour. `dibs duplicate`, `dibs supersede` and
+  `dibs unclaim --reason` now work instead of failing with "not supported by the
+  http backend". `dibs dep list` with several ids exits 1 when a request fails,
+  not 0 with a partial list, so check its exit code (hub-fok2j).
+
+- Dispatch opens a PR again when a worker finishes with checks left for after
+  the merge. The hub had refused the update that saves those checks (hub-me6nu).
+
 - A dispatched fix commits under the worker's own conventional subject with a
   `Bead:` trailer, not `chore: dispatch <bead>`, and comments on a repaired PR
   naming its holder, bead and finding before it pushes (hub-62lq7).
 
 ### Added
 
-- Agent guidance says how to open the session behind a past task with
-  [Decant](https://github.com/dosu-ai/decant), where it is installed
-  (hub-zqs9n).
+- MCP `activity` accepts `label` and `label_any` just like `list` and `ready`.
+  Filters apply before each section’s page limit. Human gates match their own
+  labels. Omit both filters for the whole Space.
+
+- Agent guidance says how to open the session behind a past task, with any
+  session tool or none (hub-zqs9n, hub-inuph).
 
 - Dispatch saves the Codex session that did the work as `worker_session` in the
   bead's metadata (hub-3dnfe).

@@ -88,10 +88,6 @@ if [[ ${1:-} == activity ]]; then
     export BEADS_HUB_URL="https://$endpoint/${space_dir##*/}" BEADS_HUB_PROJECT=
   fi
 fi
-# pickup releases what its own dead agent held, so it needs the same access.
-if [[ -z $space_dir && ${1:-} =~ ^(unclaim|pickup)$ ]]; then
-  export BEADS_HUB_URL="https://$endpoint" BEADS_HUB_TOKEN_FILE="$token_file" BEADS_HUB_PROJECT="$expected_project" BEADS_HUB_CA_FILE="$hub_ca"
-fi
 # Run before auto-update. Only static messages reach either output format,
 # even when Python itself is missing or the gateway echoes a credential.
 if [[ ${1:-} == doctor ]]; then
@@ -367,8 +363,8 @@ if sys.argv[1]:
   done
   scopes=$granted
   read -r _ _ version _ <<< "$("$bin/bd-hub" --version)"
-  if [[ $core != 1.4.0 || $version != 1.4.0 ]]; then
-    echo "version=mismatch core=$core client=$version expected=1.4.0/1.4.0 Deploy the pinned hub and reinstall." >&2
+  if [[ $core != 1.4.0 || $version != 1.4.2 ]]; then
+    echo "version=mismatch core=$core client=$version expected=1.4.0/1.4.2 Deploy the pinned hub and reinstall." >&2
     exit 1
   fi
   metrics=$("$bin/bd-hub" metrics status)
