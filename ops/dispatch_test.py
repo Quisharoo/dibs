@@ -1043,13 +1043,13 @@ class Parallel(unittest.TestCase):
             row["labels"].append("needs:media")
             now = d.datetime.datetime.now(d.datetime.timezone.utc)
             row["updated_at"] = (now - d.datetime.timedelta(minutes=61)).isoformat()
-            config = dict(max_workers=workers, notification_target="triage")
+            config = dict(max_workers=workers, notification_target="triage", hub_slug="dibs")
             self.run_main([row], self.fail, **config)
             update, = self.hub.matching("bdh", "update")
             self.assertIn("needs:media", update[update.index("--append-notes") + 1])
             alert, = self.hub.matching("bdh", "create")
             self.assertIn("hub-old", alert[2])
-            self.assertEqual(alert[alert.index("--labels") + 1], "triage")
+            self.assertCountEqual(alert[alert.index("--labels") + 1].split(","), ["triage", "repo:dibs"])
             self.run_main([row], self.fail, **config)
             self.assertEqual(self.hub.writes, [])
 
@@ -1059,6 +1059,15 @@ class Parallel(unittest.TestCase):
             with patch.object(d, "STARTS", 1):
                 self.assertEqual(self.run_main(rows, lambda row: None, max_workers=workers), ["first"])
             self.assertEqual(rows[1]["metadata"]["dispatch_skip"], "batch start limit")
+
+    def test_project_notification_target_is_already_the_alert_project(self):
+        for target in ("personal", "repo:app"):
+            row = task()
+            hub = Hub([row])
+            with hub.dispatch(d):
+                d.record_waiting(row, None, dict(notification_target=target))
+            alert, = hub.matching("bdh", "create")
+            self.assertEqual(alert[alert.index("--labels") + 1], target)
 
     def test_alert_survives_failed_source_update(self):
         row = task()
@@ -1083,6 +1092,9 @@ class Parallel(unittest.TestCase):
             self.run_main(rows, self.fail, min_idle_cpu=25)
             alert, = self.hub.matching("bdh", "create")
             self.assertIn("old", alert[2])
+            self.assertEqual(alert[alert.index("--external-ref") + 1], "dispatch:untouched:old")
+            self.assertCountEqual(alert[alert.index("--labels") + 1].split(","), ["ops", "repo:beads-hub"])
+            self.assertTrue(rows[0]["metadata"]["dispatch_alert"])
             update, = self.hub.matching("bdh", "update", "recent")
             self.assertIn("min_idle_cpu", update[update.index("--append-notes") + 1])
             self.run_main(rows, self.fail, min_idle_cpu=25, untouched_seconds=600)
