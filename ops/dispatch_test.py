@@ -356,6 +356,43 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
                 self.assertNotIn(d.PARKED, hub.calls[-1])  # ops-sync would reopen it.
                 self.assertIn("dispatch_attempts=0", hub.calls[-1])
 
+    def test_exhausted_observation_releases_in_one_dispatch(self):
+        for label in ("github-actions", "github-pr"):
+            row = dict(task(dispatch_attempts=d.LIMIT, dispatch_owner="supervisor"),
+                       labels=["dispatch", "repo:app", label], external_ref="github:org/app:pr:7")
+            hub = Hub([row])
+            with hub.dispatch(d), patch.object(d, "repair_target", return_value="branch"):
+                d.dispatch(row, "org/app")
+            self.assertEqual((row["status"], row["assignee"]), ("open", ""))
+            self.assertNotIn("dispatch_owner", row["metadata"])
+            self.assertIn("needs:host", row["labels"])
+            self.assertFalse(d.eligible(row))
+            self.assertEqual(len(hub.matching("bdh", "unclaim")), 1)
+
+    def test_exhausted_update_refusal_names_step_without_private_input(self):
+        row = dict(task(dispatch_cycles=d.CYCLE_LIMIT), labels=["github-actions"], external_ref="github:org/app:job")
+        hub = Hub([row])
+        refusal = "Invalid arguments or identity fields. The hub sets actor, owner and session itself."
+        call = d.call
+        hub.reply("bdh", "update", row["id"], "--add-label", value=lambda: call("bdh", "update", "private"))
+        with (
+            tempfile.TemporaryDirectory() as temp,
+            patch.object(d, "LOG", Path(temp)),
+            patch.dict(os.environ, PATH=temp),
+            patch.object(sys, "stderr", io.StringIO()) as stderr,
+            hub.dispatch(d),
+        ):
+            bdh = Path(temp) / "bdh"
+            bdh.write_text(f"#!/bin/sh\necho '400 {refusal} private' >&2\nexit 1\n")
+            bdh.chmod(0o700)
+            with self.assertRaises(subprocess.CalledProcessError):
+                d.dispatch(row, "org/app")
+            (failure,) = hub.matching("bdh", "update", row["id"], "--append-notes")
+            self.assertIn("bdh update exit 1", failure[-1])
+            self.assertIn(refusal, failure[-1])
+            self.assertNotIn("private", failure[-1])
+            self.assertIn(refusal, stderr.getvalue())
+
     def test_exhausted_ci_bead_ignores_a_repeat_failure_and_closes_on_recovery(self):
         # dibs#449 review (P1): awaiting_source reopened it on every sync while the job stayed red.
         ref = "github:org/app:nightly:job"
