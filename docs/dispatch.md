@@ -21,6 +21,13 @@ workflow repository is the default for older merge links. Disable the previous
 client merge timer when switching over. Keep its saved configuration for
 rollback.
 
+Agents only hand work to dispatch if the hub's conventions tell them to. Add a
+line to its [`conventions.md`](beads-hub.md#conventions):
+
+```markdown
+- Unattended work: label it `dispatch`. It runs headlessly and exits when done.
+```
+
 ## Launchd heartbeats
 
 Install the current `ops/run-latest.sh` as `~/.local/bin/beads-run-latest` on

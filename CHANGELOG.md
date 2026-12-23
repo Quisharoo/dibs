@@ -22,6 +22,10 @@ what counts as the public interface.
 
 ### Changed
 
+- The instructions given to connected agents no longer assume a dispatcher or
+  name the maintainer's own tools. If you run dispatch, add the
+  [unattended work line](docs/dispatch.md) to `conventions.md` before upgrading,
+  or agents stop using the `dispatch` label (hub-icclg).
 - MCP and HTTP `ready` now match `dibs ready`. They exclude epics and parked
   tasks before pagination. Request the `parked` label explicitly to include
   parked tasks, or use `list` to see epics (hub-bq22v).
