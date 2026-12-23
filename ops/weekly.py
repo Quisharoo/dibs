@@ -7,7 +7,7 @@ import json
 import re
 
 import flow
-from sync import CONFIG, FAILURES, HOME, command, hub_repository, load_config, workflow_file
+from sync import CONFIG, FAILURES, HOME, command, hub_repository, job_groups, load_config, run_jobs, workflow_file
 
 WEEK = timedelta(days=7)
 STATE = HOME / ".local/state/beads-hub"
@@ -126,14 +126,25 @@ def counted(run, mode):
     return run["event"] in SIGNAL_EVENTS
 
 
-def episodes(runs, mode=None):
-    """Red episodes, oldest first: first red run to the next green run (end None
-    while still red), with the red run count."""
+def episodes(runs, mode=None, *, jobs_for=lambda run: run["jobs"]):
+    """Track unresolved job groups and their last appearance across counted runs."""
     found, current = [], None
+    pending = {}
     for run in sorted((r for r in runs if counted(r, mode)), key=lambda r: r["createdAt"]):
+        green = run["conclusion"] == "success"
+        if green and not current:
+            continue
         at = timestamp(run["createdAt"])
-        if run["conclusion"] == "success":
-            if current:
+        groups = job_groups(jobs_for(run))
+        for name, jobs in groups.items():
+            if all(job["conclusion"] == "success" for job in jobs):
+                pending.pop(name, None)
+            elif name in pending or (not green and any(job["conclusion"] in FAILURES for job in jobs)):
+                pending[name] = at
+        if green:
+            # Retire missing groups only on green. Skips above refresh last seen.
+            pending = {name: seen for name, seen in pending.items() if at - seen < WEEK}
+            if not pending:
                 current["end"] = at
                 found.append(current)
                 current = None
@@ -169,7 +180,8 @@ def history(config, now):
     since = (now - LOOKBACK).date()
     found = {w: episodes(command("gh", "run", "list", "-R", repo, "-w", workflow_file(w, modes),
                                  "-s", "completed", "--created", f">={since}", "-L", str(RUN_LIMIT),
-                                 "--json", RUN_FIELDS), mode)
+                                 "--json", RUN_FIELDS), mode,
+                         jobs_for=lambda run: run_jobs(repo, run["databaseId"], command))
              for w, mode in modes.items()}
     files = {workflow_file(w, modes) for w in modes}
     listed = command("gh", "workflow", "list", "-R", repo, "--json", "name,path,state")
@@ -235,9 +247,9 @@ def file_red(now, apply=True):
             continue
         command("bdh", "create", title, "--type", "task", "--priority", "2",
                 "--external-ref", ref, "--labels", alarm_labels(),
-                "-d", f"{workflow} in {repo} has failed on every scheduled or main run since "
+                "-d", f"{workflow} in {repo} has an unresolved failure since "
                       f"{red['since']} and no open bead tracks it (ops/weekly.py signals).",
-                "--acceptance", "The workflow has a green scheduled or main run, and the cause is "
+                "--acceptance", "Verify recovery of the failed jobs on main and ensure the cause is "
                                 "fixed or recorded.",
                 "--json")
 

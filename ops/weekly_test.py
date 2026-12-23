@@ -17,7 +17,7 @@ def pr(number):
 
 def run(at, conclusion, event="schedule", branch="main", title="CI"):
     return dict(createdAt=at, conclusion=conclusion, event=event, headBranch=branch,
-                displayTitle=title, databaseId=1, url="u")
+                displayTitle=title, databaseId=1 if conclusion == "failure" else 2, url="u", jobs=[dict(name="validation", conclusion=conclusion)])
 
 
 class Evidence(unittest.TestCase):
@@ -38,6 +38,30 @@ class Evidence(unittest.TestCase):
                 run("2026-12-08T10:00:00Z", "success", event="workflow_dispatch", branch="fix"),
                 run("2026-12-09T03:00:00Z", "failure"), run("2026-12-10T03:00:00Z", "success")]
         self.assertEqual([(e["start"].day, e["end"].day, e["runs"]) for e in weekly.episodes(runs)], [(7, 10, 3)])
+
+    def test_skipped_job_keeps_alarm_open_until_it_passes(self):
+        name = "validate / ios-batched-validation"
+        red = run("2026-12-20T03:00:00Z", "failure")
+        red["jobs"] = [dict(name=name, conclusion="failure")]
+        skipped = run("2026-12-21T03:00:00Z", "success")
+        skipped["jobs"].append(dict(name=name, conclusion="skipped"))
+        passed = run("2026-12-23T03:00:00Z", "success")
+        passed["jobs"].append(dict(name=name, conclusion="success"))
+        eps = weekly.episodes([red, skipped])
+        self.assertIsNone(eps[0]["end"])
+        self.assertEqual(weekly.red_now(eps, weekly.timestamp("2026-12-22T03:00:00Z"))["hours"], 48)
+        self.assertEqual(weekly.episodes([red, skipped, passed]),
+                         [dict(start=weekly.timestamp(red["createdAt"]), runs=1,
+                               end=weekly.timestamp(passed["createdAt"]))])
+
+    def test_removed_job_needs_a_week_absent_and_a_green_run(self):
+        red = run("2026-12-07T03:00:00Z", "failure")
+        early = run("2026-12-08T03:00:00Z", "success")
+        later = run("2026-12-14T03:00:00Z", "success")
+        for green in (early, later):
+            green["jobs"][0]["name"] = "replacement"
+        self.assertIsNone(weekly.episodes([red, early])[0]["end"])
+        self.assertEqual(weekly.episodes([red, early, later])[0]["end"], weekly.timestamp(later["createdAt"]))
 
     def test_latest_main_dispatch_determines_red_status(self):
         now = weekly.timestamp("2026-12-11T03:00:00Z")
@@ -68,6 +92,10 @@ class Evidence(unittest.TestCase):
         config = dict(workflow_repo="o/app", workflows=["ci", "train", "coach"],
                       workflow_modes=dict(coach=dict(titles=["coach"], file="coach.yml")), pr_repos=[])
         hub = Hub()
+        for run_id, status in enumerate(("failure", "success"), 1):
+            hub.reply("gh", "api",
+                      f"repos/o/app/actions/runs/{run_id}/jobs?per_page=100&filter=latest",
+                      value=[dict(jobs=[dict(name="validation", conclusion=status)])])
         hub.reply("gh", "run", "list", "-R", "o/app", "-w", "ci.yml", value=[        # 3-run streak, bead late
             run("2026-12-07T03:00:00Z", "failure"), run("2026-12-08T03:00:00Z", "failure"),
             run("2026-12-09T03:00:00Z", "failure"), run("2026-12-10T03:00:00Z", "success"),
@@ -93,6 +121,7 @@ class Evidence(unittest.TestCase):
         with patch.object(weekly, "command", hub), patch.object(weekly, "load_config", return_value=config), \
                 patch.object(weekly, "beads", return_value=rows):
             week = weekly.signals(START, now)
+        self.assertEqual(len(hub.matching("gh", "api")), 7, "five red runs and two recovery candidates")
         ci = week["workflows"]["ci"]
         self.assertEqual(ci["red_hours"], 72 + 24)
         self.assertEqual([(e["red_runs"], e["bead"]) for e in ci["episodes"]], [(3, False), (1, True)])
