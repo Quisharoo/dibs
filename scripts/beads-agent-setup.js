@@ -26,6 +26,7 @@ const HUB_GUIDANCE = [
   'Before starting a shared fix or opening its PR, claim the bead via the CLI or work__claim unless your supervisor already claimed it for you. Stop if the claim fails. Include `Bead: <id>` on its own line in the PR body.',
   'Use `dibs prime` to refresh context manually. Run any Beads commands shown in that output with `dibs`.',
   'Separate projects live in hub spaces rather than the work queue: `dibs health` lists them and whether this machine may use each, and `dibs --space <name> <command>` runs a command in one.',
+  'To see why a past task went the way it did, get `claimed_via.session` from `dibs show <id>`. If Decant is installed on the machine in `claimed_via.machine`, run `decant show <session> --outline` there.',
   '`dibs` writes straight to the hub, so task changes need no Git commit or push. If a command fails, run `dibs health`; if it reports a refused token, ask the owner instead of re-enrolling.',
   'Before designing, state the need and how you’ll know the change helped.',
   'Put anything needing the owner in the inbox as a human gate (work__gate or `dibs gate create --type=human --blocks <id> --reason "<decision or task JSON from dibs conventions>"`) instead of asking in chat, and label unattended work `dispatch` to run headlessly and exit when done instead of opening a Rex or terminal session.'
