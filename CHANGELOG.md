@@ -22,6 +22,10 @@ what counts as the public interface.
 
 ### Changed
 
+- The instructions given to connected agents no longer assume a dispatcher or
+  name the maintainer's own tools. If you run dispatch, add the
+  [unattended work line](docs/dispatch.md) to `conventions.md` before upgrading,
+  or agents stop using the `dispatch` label (hub-icclg).
 - `dibs moved` names the P0-P2 work that shipped under its repo and area, marks
   what dispatch did, and counts smaller work and cleared alerts. When nothing
   cites a PR it names the finished work instead. Areas come from a line such as

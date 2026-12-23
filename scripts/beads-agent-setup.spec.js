@@ -206,7 +206,7 @@ echo '{"hookSpecificOutput":{"additionalContext":"workflow"}}'
   assert.match(guidance[0], /Before designing.*need.*know.*helped/);
   assert.match(
     guidance[1],
-    /owner.*inbox.*human gate.*chat.*dispatch.*headlessly.*Rex/
+    /owner.*inbox.*human gate.*chat.*unattended.*dibs conventions/
   );
   for (const file of ['.claude/settings.json', '.codex/hooks.json']) {
     const { hooks } = JSON.parse(readFileSync(join(root, file), 'utf8'));
