@@ -116,16 +116,26 @@ Run `dibs health` and summarise the result.
 
 ## Undo
 
-What each step changes and how to reverse it: [undo](client.md#undo). To remove
-the install, paste:
+For project changes, see [Undo](client.md#undo). Ask your agent to list proposed
+removals and wait for your approval.
 
-```text
-Remove Dibs from this machine: delete the installed dibs symlink, bdh, bd-hub and the beads-* helpers
-in ~/.local/bin, and the ~/.local/share/beads-hub and ~/.config/beads-hub
-folders. Include ~/.local/state/dibs-attention and ~/.local/state/dibs/pickup.
-Inspect ~/.local/share/dibs/worktrees for work to preserve. Use git worktree
-remove only for unused worktrees. List all proposed removals and wait for my OK first.
-```
+<!-- generated:undo -->
+
+Save work in `~/.local/share/dibs/worktrees` first. Use `git worktree remove`
+from the repository for each unused worktree. Ask the owner to disconnect this
+machine.
+
+- In `~/.local/bin`, remove only the installed files (`dibs`, `bdh`, `bd-hub`,
+  `beads-agent-setup.mjs`, `beads-attribution.py`, `beads-read.py`,
+  `beads-ready.json`, `beads-task-hook`). Remove `dibs` only if it links to
+  `bdh`.
+- Remove `~/.config/beads-hub` and `~/.local/share/beads-hub/client`. If you
+  used `--setup-path`, remove the marked PATH entry from your shell settings.
+  The installer also disables bd usage metrics.
+- Remove `~/.local/state/dibs-attention` and `~/.local/state/dibs/pickup` when
+  you no longer need their state.
+
+<!-- /generated:undo -->
 
 ## Troubleshooting
 

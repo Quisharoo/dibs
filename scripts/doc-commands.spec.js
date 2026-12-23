@@ -87,6 +87,10 @@ test('the docs mark the create, ready, claim, close and gate flow', async () => 
       ),
       `${file} should mark (<!-- doc-test -->) a block with ${pattern}. Marked:\n${commands.join('\n')}`
     );
+  marked('docs/core-setup.md', /task=\$\(dibs create/);
+  marked('docs/core-setup.md', /BEADS_CALLER_SESSION=a.*dibs update/);
+  marked('docs/core-setup.md', /BEADS_CALLER_SESSION=b.*dibs update/);
+  marked('docs/core-setup.md', /dibs show .*holderMatches/);
   marked('docs/quickstart.md', /dibs create .*--silent/);
   marked('docs/quickstart.md', /dibs ready/);
   marked('docs/quickstart.md', /dibs update <id> --claim/);

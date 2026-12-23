@@ -1,7 +1,9 @@
+import { execFileSync } from 'node:child_process';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
+import { PORTS } from '../hub/ports.js';
 
 // Every fact has one owner. Reference blocks in the docs are copies of facts
 // the code owns, so this script writes them from that code, between
@@ -185,12 +187,100 @@ async function handoffWakeConfig() {
   ].join('\n');
 }
 
+async function ports() {
+  /** @type {Record<string, string>} */
+  const services = {
+    dolt: 'Dolt SQL | None; SSH forward',
+    core: 'Beads HTTP | None',
+    public: 'MCP and OAuth | Optional dedicated HTTPS origin',
+    gateway: 'Gateway | Tailscale automation on 10443 or proxy on 10000',
+    enrollment:
+      'Installer, enrollment and CLI | HTTPS on 443 (Funnel or proxy)',
+    legacyItems: 'Legacy item API | None',
+    cloud_read: 'Cloud task reader | Optional HTTPS route for `POST /v1/task`',
+    workflow_webhook: 'Workflow webhook | Optional operator proxy'
+  };
+  return [
+    '| Loopback listener | Service | Ingress |',
+    '| --- | --- | --- |',
+    ...Object.entries(PORTS).map(([name, port]) => {
+      if (!services[name]) throw new Error('Describe the ingress for ' + name);
+      return `| ${port} | ${services[name]} |`;
+    }),
+    '| serve.sock | Private gateway and retained CLI connections | Tailnet HTTPS on 10000 |'
+  ].join('\n');
+}
+
+/** @param {string} root */
+async function callers(root) {
+  const names = execFileSync(
+    'python3',
+    [
+      '-I',
+      '-c',
+      "import runpy, sys; print(', '.join(runpy.run_path(sys.argv[1])['AGENT_ENV']))",
+      join(root, 'scripts/beads-attribution.py')
+    ],
+    { encoding: 'utf8' }
+  ).trim();
+  return (
+    'The client recognises these caller IDs automatically: ' +
+    names
+      .split(', ')
+      .map((name) => '`' + name + '`')
+      .join(', ') +
+    '.'
+  );
+}
+
+async function undo() {
+  // Read the installer inventory without installing or contacting a hub.
+  const { renderInstaller } = await import('../hub/enroll.js');
+  const output = execFileSync(
+    'bash',
+    ['-c', await renderInstaller('example.invalid'), 'install', '--dry-run'],
+    {
+      encoding: 'utf8',
+      env: { HOME: '/home/example', PATH: process.env.PATH },
+      stdio: ['ignore', 'pipe', 'pipe']
+    }
+  );
+  const inventory = output
+    .replaceAll('/home/example', '~')
+    .split('\n')
+    .filter((line) => line.startsWith('~/'))
+    .map((line) => line.split('/{'));
+  if (inventory.length !== 3 || inventory.some((row) => !row[1]?.includes('}')))
+    throw new Error(
+      'Expected config, client and binary paths from install --dry-run'
+    );
+  const [[config], [client], [bin, helpers]] = inventory;
+  const files = helpers
+    .split('}')[0]
+    .split(',')
+    .map((name) => '`' + name + '`')
+    .join(', ');
+  const attention = '~/.local/state/dibs-attention';
+  const pickup = '~/.local/state/dibs/pickup';
+  const worktrees = '~/.local/share/dibs/worktrees';
+  return [
+    `Save work in \`${worktrees}\` first. Use \`git worktree remove\` from the repository for each unused worktree. Ask the owner to disconnect this machine.`,
+    '',
+    `- In \`${bin}\`, remove only the installed files (${files}). Remove \`dibs\` only if it links to \`bdh\`.`,
+    `- Remove \`${config}\` and \`${client}\`. If you used \`--setup-path\`, remove the marked PATH entry from your shell settings. The installer also disables bd usage metrics.`,
+    `- Remove \`${attention}\` and \`${pickup}\` when you no longer need their state.`
+  ].join('\n');
+}
+
 /** @type {Record<string, (root: string) => Promise<string>>} */
 export const GENERATORS = {
   'handoff-wake-config': handoffWakeConfig,
   'unit-resources': unitResources,
   timers,
-  'space-refused': spaceRefused
+  'space-refused': spaceRefused,
+  ports,
+  callers,
+  undo
 };
 
 /** @param {string} root */

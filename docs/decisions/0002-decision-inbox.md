@@ -53,17 +53,17 @@ Status: Accepted 2026-12-14 (owner, beads-hub#69, onemore#3215)
 
 - 2026-12-18 (hub-r37x2, hub-vq4wo, hub-sfgdz) The inbox became a channel
   contract with GitHub as its first channel. The core checks who can answer
-  across all channels.
+  across all delivery methods.
 
 - 2026-12-15 (hub-segw.26) Removed the phone alert fallback at the owner’s
   request. Missing inbox configuration now logs an error.
 - 2026-12-18 (hub-8of83, inbox hub-ba8la) The owner accepted named approvers for
   teams. The original single recipient kept one person's queue simple. Teams
   keep one inbox and can share responsibility. Area routing is deferred.
-- 2026-12-20 (hub-4nchz) Recorded that Telegram and Matrix channels shipped
-  alongside GitHub, chosen in `channels.json`.
-- 2026-12-21 (hub-42bo5) Removed the Telegram and Matrix channels, pairing and
-  every pushed notice. The owner found the cards confusing and wants no pushed
+- 2026-12-20 (hub-4nchz) Recorded that two chat integrations shipped alongside
+  GitHub.
+- 2026-12-21 (hub-42bo5) Removed both chat integrations, pairing and every
+  pushed notice. The owner found the cards confusing and wants no pushed
   messages: gates are answered on the owner page and `dibs moved` shows how many
   wait. GitHub stays until page answers are proven.
 - 2026-12-22 (hub-flm87) Removed the GitHub channel, its timer, named approvers

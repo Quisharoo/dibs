@@ -359,26 +359,32 @@ Every install adds `beads-task-hook`, and `dibs` handles merge-only acceptance:
 
 ## Caller attribution
 
+<!-- generated:callers -->
+
+The client recognises these caller IDs automatically: `claude`, `codex`, `agy`,
+`grok`, `pi`.
+
+<!-- /generated:callers -->
+
 For ordinary `dibs create` and `dibs new` commands, the client stores the
 configured machine name in `metadata.created_via.machine`. It adds the caller
-and session when the environment identifies Codex, Claude, Pi, Antigravity
-(`agy`) or Grok. Other tools and services can set `BEADS_CALLER` and optionally
-`BEADS_CALLER_SESSION`. Set these explicitly when launching one agent inside
-another. Existing issues claimed with `dibs update ID --claim` record
-`metadata.claimed_via`; machine lease ownership is unchanged. Read attribution
-with `dibs show ID --json`. A leased claim starts one detached heartbeat per
-bead and actor; the worker refreshes the lease once a minute while the nearest
-agent ancestor is alive and active. Without a known agent, a claim follows the
-terminal's shell, or the program that launched a one-off `sh -c` command.
-`BEADS_CALLER` also names the holder: lowercase letters, digits, `-` and `_`, up
-to 32 characters, and other characters become `-`. If one program runs several
-sessions, give each its own `BEADS_CALLER_SESSION`. Renewals stop when the
-process tree uses less than 5 CPU seconds in two hours, or when no `bdh` command
-from the claiming session has named the bead for 12 hours. Any command naming it
-counts: `bdh show`, a note, a comment, a close or `bdh heartbeat <id>`. Set
-`BEADS_HUB_IDLE_SECONDS`, `BEADS_HUB_IDLE_CPU_SECONDS` or
-`BEADS_HUB_ISSUE_IDLE_SECONDS` before claiming to change these. Running workers
-pick up an updated client automatically.
+and session when the environment identifies a caller. Other tools and services
+can set `BEADS_CALLER` and optionally `BEADS_CALLER_SESSION`. Set these
+explicitly when launching one agent inside another. Existing issues claimed with
+`dibs update ID --claim` record `metadata.claimed_via`; machine lease ownership
+is unchanged. Read attribution with `dibs show ID --json`. A leased claim starts
+one detached heartbeat per bead and actor; the worker refreshes the lease once a
+minute while the nearest agent ancestor is alive and active. Without a known
+agent, a claim follows the terminal's shell, or the program that launched a
+one-off `sh -c` command. `BEADS_CALLER` also names the holder: lowercase
+letters, digits, `-` and `_`, up to 32 characters, and other characters become
+`-`. If one program runs several sessions, give each its own
+`BEADS_CALLER_SESSION`. Renewals stop when the process tree uses less than 5 CPU
+seconds in two hours, or when no `bdh` command from the claiming session has
+named the bead for 12 hours. Any command naming it counts: `bdh show`, a note, a
+comment, a close or `bdh heartbeat <id>`. Set `BEADS_HUB_IDLE_SECONDS`,
+`BEADS_HUB_IDLE_CPU_SECONDS` or `BEADS_HUB_ISSUE_IDLE_SECONDS` before claiming
+to change these. Running workers pick up an updated client automatically.
 
 A claim exists only while its task is in progress: setting it to open, blocked
 or deferred ends the claim. The holder can also run `bdh unclaim <id>`, and the
@@ -572,17 +578,24 @@ without delete or sweep. Keep the secret away from untrusted jobs.
 
 - **A project's setup:** `dibs setup` only adds files to the project folder.
   Before you commit, discard them with git; after, revert that commit.
-- **The connection:** ask the owner to disconnect the machine. The hub stops
-  accepting its key at once.
-- **The install:** delete the installed `dibs` symlink, `bdh`, `bd-hub` and the
-  `beads-*` helpers from `~/.local/bin`, then the `~/.local/share/beads-hub` and
-  `~/.config/beads-hub` folders. Unless you passed `--setup-path`, the installer
-  doesn't edit your shell settings. It also turns off bd's usage metrics.
 
-- **Local state:** save any work in `~/.local/share/dibs/worktrees` first.
-  Remove unused worktrees with `git worktree remove` from their repositories.
-  Remove `~/.local/state/dibs-attention` and `~/.local/state/dibs/pickup` when
+<!-- generated:undo -->
+
+Save work in `~/.local/share/dibs/worktrees` first. Use `git worktree remove`
+from the repository for each unused worktree. Ask the owner to disconnect this
+machine.
+
+- In `~/.local/bin`, remove only the installed files (`dibs`, `bdh`, `bd-hub`,
+  `beads-agent-setup.mjs`, `beads-attribution.py`, `beads-read.py`,
+  `beads-ready.json`, `beads-task-hook`). Remove `dibs` only if it links to
+  `bdh`.
+- Remove `~/.config/beads-hub` and `~/.local/share/beads-hub/client`. If you
+  used `--setup-path`, remove the marked PATH entry from your shell settings.
+  The installer also disables bd usage metrics.
+- Remove `~/.local/state/dibs-attention` and `~/.local/state/dibs/pickup` when
   you no longer need their state.
+
+<!-- /generated:undo -->
 
 ## Troubleshooting
 

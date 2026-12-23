@@ -34,21 +34,20 @@ for _ in $(seq 600); do
 done
 grep -q '^Local hub ready' "$log" || { cat "$log" >&2; echo 'The hub was not ready within 300s' >&2; exit 1; }
 
-dibs() { "$state/client/dibs" "$@"; }
-one=$(BEADS_CALLER_SESSION=a dibs create 'Task one' -d demo --acceptance closed --silent)
-BEADS_CALLER_SESSION=a dibs update "$one" --claim
-status=0
-refusal=$(BEADS_CALLER_SESSION=b dibs update "$one" --claim 2>&1) || status=$?
-if ((status == 0)) || [[ $refusal != "$one is held by "*"run dibs ready"* ]] || (($(wc -l <<< "$refusal") != 1)); then
-  printf '%s\n' "$refusal" >&2
-  echo "A second session was not refused with one line naming the holder (exit $status)" >&2
-  exit 1
-fi
-BEADS_CALLER_SESSION=a dibs close "$one" --reason 'Local trial works'
+check_refusal() {
+  if ((status == 0)) || [[ $refusal != "$one is held by "*"run dibs ready"* ]] || (($(wc -l <<< "$refusal") != 1)); then
+    printf '%s\n' "$refusal" >&2
+    echo "A second session was not refused with one line naming the holder (exit $status)" >&2
+    exit 1
+  fi
+}
+export DIBS_STATE="$state"
+node scripts/contract/trial-docs.js > "$root/examples.sh"
+source "$root/examples.sh"
+BEADS_CALLER_SESSION=a dibs close "$one" --reason 'Demo complete'
 [[ $(dibs show "$one" --json | jq -r '.[0].status') == closed ]]
-# A claim left open when the trial stops must not leave its heartbeat behind.
-two=$(BEADS_CALLER_SESSION=a dibs create 'Task two' -d demo --acceptance closed --silent)
-BEADS_CALLER_SESSION=a dibs update "$two" --claim
+# Leave B's claim open to verify shutdown reaps its worker.
+[[ $(dibs show "$two" --json | jq -r '.[0].status') == in_progress ]]
 pgrep -f "heartbeat-worker $bin/bd " > /dev/null || { echo 'An open claim started no heartbeat worker' >&2; exit 1; }
 
 kill "$launcher"
