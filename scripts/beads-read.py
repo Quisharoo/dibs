@@ -146,6 +146,48 @@ def stale(binary, args):
     return 0
 
 
+# The area labels `dibs conventions` asks for, in the order the report lists them.
+# Work without one ("") may be a product fix, so it comes before upkeep.
+AREAS = ("app", "coach", "growth", "", "ci", "ops")
+
+
+def shipped(row):
+    reason = row.get("close_reason") or ""
+    return bool(re.search(r"\b(?:merged|deployed|fixed (?:in|by))\b", reason, re.I) and
+                re.search(r"(?:#|/pull/|\bPRs?\s+(?:merged:\s*)?)\d+", reason, re.I))
+
+
+def is_alert(row):
+    # ops-sync and the weekly signals key the tasks they raise. Clearing one is upkeep.
+    return (row.get("external_ref") or "").startswith(("github:", "signal:"))
+
+
+def short_title(row):
+    title = " ".join(row["title"].split())
+    return title[:77] + "..." if len(title) > 80 else title
+
+
+def shipped_lines(rows):
+    groups = {}
+    for row in rows:
+        labels = row.get("labels") or []
+        area = next((i for i, name in enumerate(AREAS) if name in labels), AREAS.index(""))
+        repo = min((name[5:] for name in labels if name.startswith("repo:")), default="")
+        groups.setdefault((area, repo), []).append(row)
+    lines = ["Shipped"] if groups else []
+    for (area, repo), group in sorted(groups.items()):
+        name = " ".join(filter(None, (repo, AREAS[area])))
+        lines.append(f"  {name or 'other'} ({len(group)})")
+        named = [row for row in group if row.get("priority", 2) <= 2]
+        for row in sorted(named, key=lambda row: row.get("priority", 2)):
+            claim = (row.get("metadata") or {}).get("claimed_via")
+            by = " (dispatch)" if isinstance(claim, dict) and claim.get("caller") == "dispatch" else ""
+            lines.append(f"    {row['id']} {short_title(row)}{by}")
+        if len(group) > len(named):
+            lines.append(f"    + {len(group) - len(named)} smaller")
+    return lines
+
+
 def movement(rows, gates, page, since, now, brief):
     closed, blocked = [], []
     claims = {"Current": [], "Expired": [], "No lease": []}
@@ -170,14 +212,13 @@ def movement(rows, gates, page, since, now, brief):
         if status == "blocked":
             blocked.append(row)
     closed.sort(key=lambda r: timestamp(r["closed_at"]), reverse=True)
-    merged = sum(1 for r in closed if re.search(
-        r"\bmerged\b", r.get("close_reason") or "", re.I) and re.search(
-        r"(?:#|/pull/|\bPR\s+)\d+", r["close_reason"], re.I))
+    alerts = [r for r in closed if is_alert(r)]
+    landed = [r for r in closed if not is_alert(r) and shipped(r)]
     waiting = sum(g["status"] == "open" and g.get("await_type") == "human" for g in gates)
     holders = {r["assignee"] for r in claims["Current"] if r.get("assignee")}
     if page:
         parts = [f"Dibs moved since {since.isoformat(timespec='seconds').replace('+00:00', 'Z')}",
-                 f"{len(closed)} closed ({merged} citing a merged PR)"]
+                 f"{len(closed)} closed ({len(landed)} shipped)"]
     else:
         parts = [f"Dibs claims at {now.isoformat(timespec='seconds').replace('+00:00', 'Z')}"]
     unit = "holder" if len(holders) == 1 else "holders"
@@ -189,18 +230,26 @@ def movement(rows, gates, page, since, now, brief):
         parts.extend([f"{len(blocked)} blocked", f"{waiting} waiting on you"])
     lines = []
     if not brief:
-        for label, group in [("Closed", closed), *claims.items(), ("Blocked", blocked)]:
+        lines.extend(shipped_lines(landed))
+        rest = len(closed) - len(landed) - len(alerts)
+        upkeep = [text for count, text in ((len(alerts), f"{len(alerts)} alert{'s' * (len(alerts) != 1)} cleared"),
+                                           (rest, f"{rest} closed without citing a landed PR")) if count]
+        if upkeep:
+            lines.append("Also closed: " + " · ".join(upkeep))
+        for label, group in [*claims.items(), ("Blocked", blocked)]:
             if not group:
                 continue
             lines.append(label)
             for row in (group[:3] if page else group):
-                title = " ".join(row["title"].split())
                 detail = ""
                 if label in claims:
                     detail = " · " + (row.get("assignee") or "unassigned") + timing(row, now)
-                lines.append(f"  {row['id']} {title[:77] + '...' if len(title) > 80 else title}{detail}")
+                lines.append(f"  {row['id']} {short_title(row)}{detail}")
     if page:
-        (parts if brief else lines).append(page)
+        if brief:
+            parts.append(page)
+        else:
+            lines.append(f"Waiting on you: {waiting} · {page}")
     return "\n".join([" · ".join(parts), *lines])
 
 
@@ -212,10 +261,12 @@ def moved(binary, args):
 
     parser = argparse.ArgumentParser(prog="dibs moved", description=(
         "Closed counts non-gate beads closed since the last successful report on this machine "
-        "(first run: 24h). Merged counts those whose close reason mentions merged and a PR number. "
+        "(first run: 24h). Shipped counts those whose close reason gives a PR number and says merged, "
+        "deployed or fixed, and names each P0-P2 one by repo and area. (dispatch) marks work "
+        "dispatch claimed. Alerts are tasks ops-sync or the weekly signals raised. "
         "Current counts unexpired leases and distinct named holders. Expired, unleased and "
         "blocked tasks are separate. Waiting counts open human gates. "
-        "Shows up to three titles per group, newest closures first."))
+        "In-progress and blocked groups show up to three titles."))
     window = parser.add_mutually_exclusive_group()
     window.add_argument("--claims", action="store_true", help="one read of all in-progress tasks with holders and timing, without advancing the window")
     window.add_argument("--since", help="override the window with e.g. 2h, 7d or an ISO timestamp (UTC by default)")
