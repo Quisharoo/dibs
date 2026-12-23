@@ -21,7 +21,7 @@ export const shared = [
     'update',
     'update',
     'issues.update',
-    'id=@ title description priority due_at=due expected_version=if-revision'
+    'id=@ title description priority due_at=due expected_version=if-revision acceptance_criteria=acceptance'
   ],
   ['claim', 'update', 'issues.claim', 'id=@', 'claim'],
   ['heartbeat', 'heartbeat', 'issues.heartbeat', 'id=@'],
@@ -127,7 +127,7 @@ todo
 todo/add description priority
 todo/done reason
 todo/list all
-update acceptance allow-empty-description append-notes assignee await-id body-file clear-notes design design-file ephemeral estimate external-ref force history if-assignee if-status metadata no-history notes parent persistent session set-labels set-metadata spec-id stdin type unset-metadata`,
+update allow-empty-description append-notes assignee await-id body-file clear-notes design design-file ephemeral estimate external-ref force history if-assignee if-status metadata no-history notes parent persistent session set-labels set-metadata spec-id stdin type unset-metadata`,
   'Local views and additional filters outside the bounded MCP queries': `
 children pretty
 list all assignee created-after created-before defer-after defer-before deferred deps desc-contains empty-description exclude-label exclude-type external-contains external-ref flat format has-metadata-key id include-comments include-ephemeral include-gates include-infra include-templates label-pattern label-regex long max-rows metadata-field mol-type no-assignee no-labels no-pager no-parent no-pinned notes-contains offset overdue parent pinned pretty priority priority-max priority-min ready reverse skip-labels sort spec title title-contains tree type updated-after updated-before watch wisp-type
