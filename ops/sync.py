@@ -93,7 +93,9 @@ def configure(config):
 
 
 ITEM_ERRORS = "beads-hub:ops-sync:error:items"
-SOURCES = (ITEM_ERRORS, "vps-health:", "sentry:", "betterstack:", "github:", "testflight:", "beads-hub:deploy-lag:")
+MONITORS = ("betterstack:", "vps-health:")
+AUTO_CLEAR = ("github:", "testflight:", "beads-hub:deploy-lag:")
+SOURCES = (ITEM_ERRORS, "sentry:", *MONITORS, *AUTO_CLEAR)
 FAILURES = {"failure", "timed_out", "startup_failure", "action_required"}
 # A PR nobody has touched for this long is stuck, not still being worked on.
 PR_QUIET = timedelta(minutes=20)
@@ -1207,11 +1209,12 @@ def reconcile(item, existing, apply):
     matches = re.findall(r"\[ops-sync ([a-f0-9]{16}) (\w+)\]",
                          (bead or {}).get("description", "") + "\n" + ((bead or {}).get("notes") or ""))
     noted = bool(matches) and (matches[-1][0] == marker or state in CLEARED and matches[-1][1] in CLEARED)
-    monitor = ref == ITEM_ERRORS or ref.startswith(("betterstack:", "vps-health:"))
+    monitor = ref == ITEM_ERRORS or ref.startswith(MONITORS)
     if bead and monitor:
         # A manual close during an outage must not suppress the next poll.
         if state == "recovered":
-            if bead["status"] == "open" and not bead.get("assignee"):
+            if (not bead.get("assignee") and (bead["status"] == "open"
+                    or (managed(bead) and meta.get("awaiting_source")))):
                 print(f"close {bead['id']}: {ref} ({state})")
                 if apply:
                     command("bdh", "close", bead["id"], "--if-revision", str(bead["revision"]),
@@ -1226,7 +1229,7 @@ def reconcile(item, existing, apply):
                         "--status", "open", *(("--add-label", "needs:host") if ref.startswith("vps-health:") else ()),
                         "--append-notes", f"[ops-sync {marker} {state}]\n{details}", "--json")
             return
-    if bead and bead["status"] != "closed" and state in CLEARED and ref.startswith(("github:", "testflight:", "beads-hub:deploy-lag:")):
+    if bead and bead["status"] != "closed" and state in CLEARED and ref.startswith(AUTO_CLEAR):
         # CI, PR and TestFlight beads clear themselves: the cleared state is their
         # acceptance. Sentry stays manual, since a resolved issue is not a verified fix.
         # Whoever holds the claim closes a claimed one.
@@ -1429,12 +1432,21 @@ def resume_wait(row, repos, apply):
         if key == "pr" and len(numbers) == 1 and meta.get("dispatch_owner") == "supervisor":
             if not required_checks_pass(pr, required_checks(repo)):
                 return
-        if "github-actions" in (row.get("labels") or []) and (row.get("external_ref") or "").startswith("github:"):
-            # Only the matching job on main can clear a CI incident.
+        ref = row.get("external_ref") or ""
+        checks = meta.get("post_merge_checks")
+        # A main job still owns CI recovery even for an ordinary done report.
+        ci = "github-actions" in (row.get("labels") or []) and ref.startswith("github:")
+        if checks or ci:
+            source = ref == ITEM_ERRORS or ref.startswith(MONITORS + AUTO_CLEAR)
+            handoff = ("--set-metadata", "awaiting_source=true", *PARK) if source else (
+                *UNPARK, "--add-label", "needs:host")
+            if checks:
+                note = f"After {repo} PR {number} merged, verify:\n- " + "\n- ".join(checks)
+                handoff += ("--unset-metadata", "post_merge_checks", "--append-notes", note)
             if apply:
                 command("bdh", "update", ident, "--if-revision", str(row["revision"]),
                         "--unset-metadata", key, "--unset-metadata", "dispatch_owner",
-                        "--set-metadata", "awaiting_source=true", *PARK, parse=False)
+                        *handoff, parse=False)
             return
         reason = f"Linked PRs merged: {number} ({repo})"
         print(f"close {ident}: {reason}")
