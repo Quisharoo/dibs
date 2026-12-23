@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -1366,6 +1367,75 @@ printf '[{"id":"%s","labels":[ "repo:%s" ],"assignee":"%s","status":"in_progress
   git('-C', first, 'switch', '-qc', 'other');
   assert.notEqual(run('hub-a').status, 0);
   assert.equal(readFileSync(join(first, 'draft'), 'utf8'), 'pending');
+});
+
+test('worktree --done removes a worktree only once GitHub has its work (hub-s6ypu)', (t) => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'dibs-done-')));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const main = join(home, 'demo');
+  const tree = join(home, 'tree');
+  const pulls = join(home, 'pulls.json');
+  mkdirSync(join(home, 'bin'));
+  writeFileSync(join(home, 'bin/gh'), `#!/bin/sh\ncat "${pulls}"\n`, {
+    mode: 0o755
+  });
+  const env = {
+    ...process.env,
+    PATH: join(home, 'bin') + ':' + process.env.PATH,
+    HOME: home,
+    BEADS_DIR: home,
+    BEADS_HUB_MACHINE: 'test',
+    BEADS_HUB_SESSION_TOKEN: ''
+  };
+  execFileSync('git', ['init', '-q', '-b', 'trunk', main]);
+  /** @param {...string} args */
+  const git = (...args) =>
+    execFileSync(
+      'git',
+      ['-c', 'user.name=T', '-c', 'user.email=t@example.com', ...args],
+      { cwd: main, env, encoding: 'utf8' }
+    ).trim();
+  writeFileSync(join(main, '.gitignore'), '.env.local\n');
+  git('add', '.');
+  git('commit', '-qm', 'initial');
+  git('worktree', 'add', '-q', '-b', 'work', tree);
+  /**
+   * @param {string} cwd
+   * @param {...string} rest
+   */
+  const done = (cwd, ...rest) =>
+    spawnSync(
+      'python3',
+      [script, '/usr/bin/false', 'worktree', '--done', ...rest],
+      { cwd, env, encoding: 'utf8' }
+    );
+  /** @param {RegExp} why */
+  const kept = (why) => {
+    const result = done(tree);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, why);
+    assert.ok(existsSync(tree));
+  };
+  writeFileSync(pulls, '[]');
+  kept(/Push it and open the PR first/);
+  writeFileSync(pulls, '[{"state":"closed","merged_at":null}]');
+  kept(/Push it and open the PR first/);
+  writeFileSync(pulls, '[{"state":"open"}]');
+  writeFileSync(join(tree, 'draft'), 'pending');
+  kept(/uncommitted changes/);
+  rmSync(join(tree, 'draft'));
+  writeFileSync(join(tree, '.env.local'), 'secret');
+  kept(/\.env\.local is ignored/);
+  rmSync(join(tree, '.env.local'));
+  assert.match(done(main).stderr, /main checkout/);
+  const result = done(tree);
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(result.stdout.includes(`Continue from ${main}`));
+  assert.equal(existsSync(tree), false);
+  git('worktree', 'add', '-q', tree, 'work');
+  assert.equal(done(main, tree).status, 0);
+  assert.equal(existsSync(tree), false);
+  assert.ok(git('rev-parse', 'work'));
 });
 
 test('a new task worktree installs locked dependencies and keeps stdout to the path (hub-yse68)', (t) => {

@@ -87,9 +87,14 @@ again from the same CLI session to resume with your edits intact. A new claim
 gets a separate checkout. A new worktree gets the locked dependencies of the
 repository root and `hub/` installed (`npm ci --ignore-scripts`, with output on
 stderr); if that fails it warns and prints the path anyway, and `npm run setup`
-retries it. A resumed worktree is left as it is. Closing the task leaves your
-files in place. Remove a finished clean checkout with
-`git worktree remove "$tree"`.
+retries it. A resumed worktree is left as it is.
+
+Once your PR is open, run `dibs worktree --done` in the worktree, or pass its
+path. The work is on GitHub by then, and nobody is left to clean up when the PR
+merges later. It works on any linked worktree and keeps the branch. It refuses
+if anything is uncommitted, if no open or merged PR has your commit, or if an
+ignored `.env` file would be lost. If the PR needs a fix, check the branch out
+again with `git worktree add <path> <branch>`.
 
 This command checks the CLI holder and lease. It cannot adopt an MCP claim or
 move an already running editor. Normal claims and non-repository tasks need no
