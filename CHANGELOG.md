@@ -18,6 +18,10 @@ what counts as the public interface.
 
 ### Changed
 
+- MCP and HTTP `ready` now match `dibs ready`. They exclude epics and parked
+  tasks before pagination. Request the `parked` label explicitly to include
+  parked tasks, or use `list` to see epics (hub-bq22v).
+
 - The client moves to Beads 1.4.2; the hub core stays at 1.4.0. Clients update
   themselves within the hour. `dibs duplicate`, `dibs supersede` and
   `dibs unclaim --reason` now work instead of failing with "not supported by the
