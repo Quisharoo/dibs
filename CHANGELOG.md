@@ -24,6 +24,9 @@ what counts as the public interface.
   http backend". `dibs dep list` with several ids exits 1 when a request fails,
   not 0 with a partial list, so check its exit code (hub-fok2j).
 
+- Dispatch opens a PR again when a worker finishes with checks left for after
+  the merge. The hub had refused the update that saves those checks (hub-me6nu).
+
 - A dispatched fix commits under the worker's own conventional subject with a
   `Bead:` trailer, not `chore: dispatch <bead>`, and comments on a repaired PR
   naming its holder, bead and finding before it pushes (hub-62lq7).

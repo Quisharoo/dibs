@@ -983,7 +983,8 @@ def finish(row, repo, root, sha, report):
                     isinstance(check, str) and check.strip() for check in checks):
                 raise Refusal("Post-merge checks required")
             # A push can succeed before record_wait runs. Recovery must inherit the checks.
-            call("bdh", "update", ident, "--if-status", "in_progress", "--if-assignee", row["assignee"],
+            # The hub checks the holder itself and refuses --if-assignee outside parking.
+            call("bdh", "update", ident, "--if-status", "in_progress",
                  "--metadata", json.dumps({"post_merge_checks": checks}))
         number = publish(row, repo, root, sha, note)
         return record_wait(row, repo, number, note)
