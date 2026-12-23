@@ -924,13 +924,42 @@ class Parallel(unittest.TestCase):
                     ran = self.run_main(rows, fake, expected=1, max_workers=workers)
                     self.assertEqual(sorted(ran), ["a", "b", "c"])
 
-    def test_load_ceiling_stops_a_third_worker(self):
-        loads = iter([0.5, 0.5])
+    def test_idle_cpu_floor_stops_a_third_worker(self):
+        idles = iter([80.0, 40.0])
         both = __import__("threading").Barrier(2, timeout=5)
-        with patch.object(d.os, "getloadavg", side_effect=lambda: (next(loads, 9.0), 0, 0)):
+        with patch.object(d, "idle_cpu", side_effect=lambda: next(idles, 10.0)):
             ran = self.run_main([self.bead(x, x) for x in ("a", "b", "c")],
-                                lambda row: both.wait(), max_workers=3, max_load=4)
+                                lambda row: both.wait(), max_workers=3, min_idle_cpu=25)
         self.assertEqual(sorted(ran), ["a", "b"])
+
+    def test_unreadable_idle_cpu_starts_no_worker(self):
+        with patch.object(d, "idle_cpu", return_value=None):
+            ran = self.run_main([self.bead("a", "app")], lambda row: None, expected=0, min_idle_cpu=25)
+        self.assertEqual(ran, [])
+
+    def test_idle_cpu_reads_tops_second_sample_not_the_load_average(self):
+        # 2026-12-23: load average 112 on a 15-core Pro that top showed 55% idle.
+        out = ("Load Avg: 112.51, 54.35, 40.39\nCPU usage: 9.0% user, 6.0% sys, 85.0% idle\n"
+               "Load Avg: 112.51, 54.35, 40.39\nCPU usage: 21.91% user, 23.34% sys, 54.74% idle\n")
+        done = subprocess.CompletedProcess([], 0, stdout=out)
+        with (patch.object(d.Path, "is_file", return_value=False),
+              patch.object(d.subprocess, "run", return_value=done) as top):
+            self.assertEqual(d.idle_cpu(), 54.74)
+        self.assertEqual(top.call_args.args[0][:3], ["top", "-l", "2"])
+        for broken in ("", out.split("\n", 2)[2], "CPU usage: n/a"):
+            with (self.subTest(broken=broken), patch.object(d.Path, "is_file", return_value=False),
+                  patch.object(d.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout=broken))):
+                self.assertIsNone(d.idle_cpu())
+        with (patch.object(d.Path, "is_file", return_value=False),
+              patch.object(d.subprocess, "run", side_effect=subprocess.TimeoutExpired("top", 30))):
+            self.assertIsNone(d.idle_cpu())
+
+    def test_idle_cpu_on_linux_counts_idle_and_iowait(self):
+        stats = iter(["cpu  100 0 100 700 100 0 0 0 0 0\n", "cpu  150 0 150 950 150 0 0 0 0 0\n"])
+        with (patch.object(d.Path, "is_file", return_value=True),
+              patch.object(d.Path, "read_text", side_effect=lambda: next(stats)),
+              patch.object(d.time, "sleep")):
+            self.assertEqual(d.idle_cpu(), 75.0)
 
     def test_beads_sharing_a_repo_never_overlap(self):
         threading = __import__("threading")
@@ -955,16 +984,17 @@ class Parallel(unittest.TestCase):
     def test_unset_max_workers_stays_serial_on_the_main_thread(self):
         threading = __import__("threading")
         threads = []
-        with patch.object(d.os, "getloadavg") as load:
+        with patch.object(d, "idle_cpu") as idle:
             ran = self.run_main([self.bead("a", "app"), self.bead("b", "web")],
                                 lambda row: threads.append(threading.current_thread()))
-            load.assert_not_called()
+            idle.assert_not_called()
         self.assertEqual(ran, ["a", "b"])
         self.assertEqual(threads, [threading.main_thread()] * 2)
 
     def test_invalid_settings_fail_closed(self):
         for bad in (dict(max_workers=0), dict(max_workers=True), dict(max_workers="2"),
-                    dict(max_load=-1), dict(worker=[]), dict(worker=["{root}"]), dict(worker="codex")):
+                    dict(min_idle_cpu=-1), dict(min_idle_cpu=100), dict(min_idle_cpu="25"),
+                    dict(max_load=15), dict(worker=[]), dict(worker=["{root}"]), dict(worker="codex")):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 self.run_main([], lambda row: None, **bad)
 
