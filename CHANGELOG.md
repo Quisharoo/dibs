@@ -88,6 +88,9 @@ what counts as the public interface.
 
 ### Changed
 
+- A `dibs create` whose description has an `## Acceptance Criteria` section now
+  meets the acceptance policy without `--acceptance`. The hub copies the section
+  into the field, so following the bug template no longer ends in a refusal.
 - `dibs worktree` installs the locked npm dependencies of a newly created
   worktree (repository root and `hub/`, without lifecycle scripts), so tests and
   lint run at once. It warns and still prints the path if the install fails

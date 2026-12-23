@@ -10,6 +10,7 @@ import { ClaimConflict, guardClaim } from './claim-guard.js';
 import { bearerToken } from './http.js';
 import { FORGED_ANSWER, forgesAnswer } from './inbox.js';
 import { inheritLabels } from './inherit-labels.js';
+import { liftAcceptance } from './lift-acceptance.js';
 import {
   invalidPolicy,
   loadPolicy,
@@ -462,6 +463,7 @@ function mountGateway(app, directory, send, options) {
         );
         if (forgesAnswer(input))
           return refuse(res, 400, 'invalid_argument', FORGED_ANSWER);
+        liftAcceptance(operation, input);
         const reason = policy && refusal(policy, operation, input, actor);
         if (reason) return refuse(res, 400, 'invalid_argument', reason);
         if (operation === 'issues.addComment') input.author = holder;
