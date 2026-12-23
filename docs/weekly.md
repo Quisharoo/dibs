@@ -33,6 +33,16 @@ it counts only dispatches on `main` whose title matches one of the configured
 neither red nor green. Runs come from `gh run list` per workflow, newest 1000
 created in the last five weeks, so a busier workflow loses its oldest runs.
 
+A red episode starts at the first counted failure. It ends on a successful run
+once every failed job group has passed. As in `ops/sync.py`, all jobs in a
+matching group must succeed together. Groups can pass on different runs, and a
+new failure reopens that group. A skipped job keeps the episode open even when
+the workflow succeeds. If a group disappears after a rename or removal, a
+successful run without it clears it at least seven days after its last
+appearance. A skip counts as an appearance. If no job identifies the failure,
+the next successful run suffices. Only failed runs and potential recovery runs
+need job lookups.
+
 - `workflows.<name>.red_hours`: hours red inside the week. `episodes`: those
   that began that week, each `first_red`, `next_green` (null while red),
   `red_runs` and `bead` (a bead with external ref `github:<repo>:<name>:...`

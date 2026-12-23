@@ -317,6 +317,21 @@ def infra_rerun(workflow, run, jobs, apply):
     return True
 
 
+def run_jobs(repo, run_id, invoke):
+    pages = invoke("gh", "api", "--paginate", "--slurp",
+                   f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100&filter=latest")
+    return [job for page in pages for job in page["jobs"]]
+
+
+def job_groups(jobs):
+    grouped = {}
+    for job in jobs:
+        name = job["name"]
+        job_slug = slug(re.sub(r" \([0-9/, ]+\)$", "", name.split(" / ")[-1]))
+        grouped.setdefault(job_slug, []).append(job)
+    return grouped
+
+
 def github(workflow, existing, apply=False):
     run = latest_run(workflow)
     if not run:
@@ -325,17 +340,11 @@ def github(workflow, existing, apply=False):
     tracked = {ref for ref in existing if ref.startswith(prefix)}
     if not tracked and run["conclusion"] == "success":
         return
-    all_jobs = command("gh", "api", "--paginate", "--slurp",
-                       f"repos/{REPO}/actions/runs/{run['databaseId']}/jobs?per_page=100&filter=latest")
-    if infra_rerun(workflow, run, [job for page in all_jobs for job in page["jobs"]], apply):
+    all_jobs = run_jobs(REPO, run["databaseId"], command)
+    if infra_rerun(workflow, run, all_jobs, apply):
         return
-    grouped = {}
-    for page in all_jobs:
-        for job in page["jobs"]:
-            name = job["name"]
-            job_slug = slug(re.sub(r" \([0-9/, ]+\)$", "", name.split(" / ")[-1]))
-            grouped.setdefault(prefix + job_slug, []).append(job)
-    for ref, jobs in grouped.items():
+    for job_slug, jobs in job_groups(all_jobs).items():
+        ref = prefix + job_slug
         failures = [job for job in jobs if job["conclusion"] in FAILURES]
         # A successful live budget hold is neither a failure nor recovery evidence.
         held = (WORKFLOW_MODES.get(workflow) or {}).get("held_suffix")
