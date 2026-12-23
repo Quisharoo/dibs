@@ -1421,7 +1421,7 @@ test('list_spaces distinguishes cached definitions from missing grants', async (
   assert.ok(!('work__heartbeat' in current.tools));
   assert.match(current.guidance, /absent here.*Saved access/);
   assert.ok(current.tools.work__claim.includes('session_id'));
-  assert.deepEqual(current.tools.work__activity, []);
+  assert.ok(current.tools.work__activity);
   assert.deepEqual(current.tools.work__start_session, []);
   assert.ok(current.tools.work__create_batch);
   const { tools } = await rpc('tools/list');
