@@ -80,6 +80,12 @@ Beads.
 
 One run starts at most 12 beads. Optional `dispatch.json` settings:
 
+- `untouched_seconds` (default 3600) sets how long a ready, unassigned
+  `dispatch` bead can go without an attempt before dispatch files one task.
+  Dispatch measures from the last update, falling back to creation, and
+  preserves that time when recording a skip reason on the bead.
+- `notification_target` (default `ops`) sets the label for those tasks. Choose a
+  label outside the dispatch queue, for example `triage`.
 - `max_workers` (default 1, serial as before): the one locked supervisor runs up
   to this many workers at once, never two in the same repository. Each bead is
   still claimed before its worker starts and unclaimed after.

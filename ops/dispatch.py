@@ -101,20 +101,25 @@ def waiting(meta, *, exclude=None):
     return any(meta.get(k) not in (None, "", False) for k in PARK_KEYS if k != exclude)
 
 
-def eligible(row):
+def skip_reason(row):
+    # This worker has only a local checkout. Leave specialist work for its operator.
+    for label in row.get("labels") or []:
+        if (label.startswith("needs:") and label != "needs:repo") or label == "vps-health":
+            return f"specialist label {label}"
+    for source in ("vps-health:", "beads-hub:deploy-lag:"):
+        if (row.get("external_ref") or "").startswith(source):
+            return f"specialist source {source}"
+    if row.get("status") != "open" or row.get("assignee"):
+        return "requires open, unassigned work"
+    if row.get("issue_type") == "gate":
+        return "gate requires a decision"
     meta = row.get("metadata") or {}
-    # This worker has only a local checkout. Leave specialist work ready
-    # for its operator, even if an old task also has a dispatch label.
-    labels = row.get("labels") or []
-    return (
-        not any(label.startswith("needs:") and label != "needs:repo" for label in labels)
-        and "vps-health" not in labels
-        and not (row.get("external_ref") or "").startswith(("vps-health:", "beads-hub:deploy-lag:"))
-        and row.get("status") == "open"
-        and not row.get("assignee")
-        and row.get("issue_type") != "gate"
-        and not waiting(meta)
-    )
+    if waiting(meta):
+        return "waiting on " + ", ".join(k for k in PARK_KEYS if meta.get(k))
+
+
+def eligible(row):
+    return skip_reason(row) is None
 
 
 def wait_metadata(repo, number):
@@ -1250,11 +1255,86 @@ def guarded(ident, *args):
         return False
 
 
+def overdue(row, seconds):
+    meta = row.get("metadata") or {}
+    if any(meta.get(k) not in (None, 0, "0", "") for k in
+           ("dispatch_attempts", "dispatch_cycles", "dispatch_transient", "dispatch_alert")):
+        return False
+    stamp = meta.get("dispatch_wait_since") or row.get("updated_at") or row["created_at"]
+    since = datetime.datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    if since.tzinfo is None:
+        since = since.replace(tzinfo=datetime.timezone.utc)
+    return (datetime.datetime.now(datetime.timezone.utc) - since).total_seconds() > seconds
+
+
+def record_waiting(row, limit, operator):
+    if "dispatch" not in (row.get("labels") or []) or row.get("assignee") or row.get("status") != "open":
+        return
+    seconds = operator.get("untouched_seconds", 3600)
+    reason = skip_reason(row) or limit
+    if not overdue(row, seconds) and (not reason or (row.get("metadata") or {}).get("dispatch_skip") == reason):
+        return
+    # Ready rows have no revision. Recheck before writing, including any attempt
+    # another supervisor recorded while this one was selecting work.
+    ident = row["id"]
+    if not re.fullmatch("[A-Za-z0-9][A-Za-z0-9._-]*", ident):
+        raise Refusal("Bad id")
+    current = board("show", ident)[0]
+    if ("dispatch" not in (current.get("labels") or []) or current.get("assignee")
+            or current.get("status") != "open"):
+        return
+    reason = skip_reason(current) or limit
+    meta = current.get("metadata") or {}
+    updates = []
+    if reason and meta.get("dispatch_skip") != reason:
+        since = meta.get("dispatch_wait_since") or current.get("updated_at") or current["created_at"]
+        updates.extend(("--append-notes", f"Dispatch skipped: {reason}.",
+                        "--set-metadata", f"dispatch_skip={reason}",
+                        "--set-metadata", f"dispatch_wait_since={since}"))
+    if overdue(current, seconds):
+        ref = f"dispatch:untouched:{ident}"
+        target = operator.get("notification_target", "ops")
+        # A previous create may have succeeded even if the revision check failed.
+        alert = next((item for item in board("list", "--all", "--label", target, "--limit", "0")
+                      if item.get("external_ref") == ref), None)
+        if not alert:
+            alert = board("create", f"Investigate {ident} waiting for dispatch", "--type", "task",
+                          "--priority", "2", "--external-ref", ref, "--labels", target,
+                          "-d", f"{ident} has no dispatch attempt after {seconds}s. "
+                          + (reason or "Still in the ready queue."),
+                          "--acceptance", f"{ident} gets an attempt or is routed to its operator.")
+        updates.extend(("--set-metadata", "dispatch_alert=" + alert["id"]))
+    if updates:
+        call("bdh", "update", ident, "--if-revision", str(current["revision"]), *updates)
+
+
+def ready_candidates(labels, seen, operator, min_idle):
+    rows = board("ready", "--label-any", ",".join(labels), "--unassigned", "--limit", "0")
+    if not isinstance(rows, list):
+        raise Refusal("Invalid hub ready response")
+    release_stale(rows)
+    pending = [r for r in rows if r["id"] not in seen]
+    candidates = [r for r in pending if eligible(r)]
+    limit = None
+    if len(seen) >= STARTS:
+        limit = "batch start limit"
+    elif candidates and over_load(min_idle):
+        limit = "min_idle_cpu"
+    failed = False
+    for row in pending:
+        try:
+            record_waiting(row, limit, operator)
+        except Exception as error:
+            report_error(row["id"], error)
+            failed = True
+    return ([] if limit else candidates), failed
+
+
 def dispatch_parallel(labels, default, operator, workers, min_idle):
     """Up to `workers` beads at once, never two in one repository. Each still
     goes through dispatch(): the same claim, checks and unclaim as a serial run."""
     hub_slug = operator.get("hub_slug", "beads-hub")
-    seen, busy, started = set(), {}, 0
+    seen, busy = set(), {}
 
     status = 0
 
@@ -1267,27 +1347,22 @@ def dispatch_parallel(labels, default, operator, workers, min_idle):
                 status = 1
 
     with concurrent.futures.ThreadPoolExecutor(workers) as pool:
-        while started < STARTS:
+        while True:
             if len(busy) >= workers:
                 settle()
                 continue
-            rows = board("ready", "--label-any", ",".join(labels), "--unassigned", "--limit", "0")
-            if not isinstance(rows, list):
-                raise Refusal("Invalid hub ready response")
-            release_stale(rows)
-            candidates = [r for r in rows if r["id"] not in seen and eligible(r)]
+            candidates, failed = ready_candidates(labels, seen, operator, min_idle)
+            if failed:
+                status = 1
             if not candidates:
                 break
             free = [r for r in candidates if lane(r, default, hub_slug) not in busy.values()]
             if not free:
                 settle()
                 continue
-            if over_load(min_idle):
-                break
             candidate = min(free, key=lambda r: (r["priority"], r["created_at"]))
             ident = candidate["id"]
             seen.add(ident)
-            started += 1
             try:
                 if not re.fullmatch("[A-Za-z0-9][A-Za-z0-9._-]*", ident):
                     raise Refusal("Bad id")
@@ -1298,7 +1373,6 @@ def dispatch_parallel(labels, default, operator, workers, min_idle):
                 if repo in busy.values():
                     # Its labels changed since the ready list: try it again later.
                     seen.discard(ident)
-                    started -= 1
                     settle()
                     continue
                 busy[pool.submit(guarded, ident, row, default, hub_slug)] = repo
@@ -1370,20 +1444,21 @@ def main(argv=None):
             or not all(re.fullmatch("[a-z0-9-]+", label) for label in labels)
         ):
             raise Refusal("Invalid dispatch labels")
+        if not positive(operator.get("untouched_seconds", 3600), "untouched_seconds", int):
+            raise Refusal("Invalid untouched_seconds")
+        target = operator.get("notification_target", "ops")
+        if not isinstance(target, str) or not re.fullmatch("[a-z0-9][a-z0-9._:-]*", target) or target in labels:
+            raise Refusal("Invalid notification_target")
         default = operator["workflow_repo"]
         if workers > 1:
             return dispatch_parallel(labels, default, operator, workers, min_idle)
         seen = set()
         status = 0
-        for _ in range(STARTS):
-            rows = board("ready", "--label-any", ",".join(labels), "--unassigned", "--limit", "0")
-            if not isinstance(rows, list):
-                raise Refusal("Invalid hub ready response")
-            release_stale(rows)
-            candidates = [r for r in rows if r["id"] not in seen and eligible(r)]
+        while True:
+            candidates, failed = ready_candidates(labels, seen, operator, min_idle)
+            if failed:
+                status = 1
             if not candidates:
-                break
-            if over_load(min_idle):
                 break
             candidate = min(candidates, key=lambda r: (r["priority"], r["created_at"]))
             ident = candidate["id"]
