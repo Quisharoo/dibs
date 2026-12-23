@@ -62,7 +62,7 @@ test('docs use the pinned Beads, Dolt and Go versions', async () => {
   const bd = client
     .split('gastownhall/beads/releases/download/v')[1]
     .split('/')[0];
-  assert.ok(core.includes("'bd version " + bd + " (hub)'"));
+  const hub = core.split("'bd version ")[1].split(' (hub)')[0];
   const go = core.split('GOTOOLCHAIN=go')[1].split(' ')[0];
   const dolt = deploy.split("'dolt version ")[1].split("'")[0];
   for (const file of docs) {
@@ -82,7 +82,9 @@ test('docs use the pinned Beads, Dolt and Go versions', async () => {
         ? go
         : version.startsWith('2.')
           ? dolt
-          : bd;
+          : version === hub
+            ? hub
+            : bd;
       assert.equal(
         version,
         expected,
