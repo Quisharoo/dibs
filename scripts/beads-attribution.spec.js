@@ -4,11 +4,12 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { refusal } from '../hub/policy.js';
 
@@ -376,6 +377,86 @@ print(json.dumps(actors))
   assert.match(identities[4], /^desk\/grok\//);
   assert.match(identities[5], /^desk\/shell\//);
   assert.match(identities[6], /^desk\/grok\//);
+});
+
+test('recognises Pi by its process and session, and a nearer agent inside it', () => {
+  python(`
+identity, owner, Process = m["identity"], m["owner"], m["Process"]
+tree = {103: Process(103, 102, "start", "S", "bash"),
+        102: Process(102, 101, "start", "S", "pi"),
+        101: Process(101, 100, "start", "S", "claude")}
+process, tool = owner(103, tree)
+assert (process.pid, tool) == (102, "pi"), (process, tool)
+env = {"PI_SESSION_ID": "one", "CLAUDE_CODE_SESSION_ID": "outer"}
+actor, metadata = identity("desk", env, process, tool)
+assert actor.startswith("desk/pi/") and metadata == {"machine": "desk", "caller": "pi", "session": "one"}
+assert actor != identity("desk", {**env, "PI_SESSION_ID": "two"}, process, tool)[0]
+tree[104] = Process(104, 103, "start", "S", "claude")
+assert owner(104, tree)[1] == "claude"
+`);
+});
+
+test('a Pi Roam session keeps one identity across restarts and never shares it', () => {
+  python(`
+identity, Process = m["identity"], m["Process"]
+one, two = "01a2a1e8-9e13-759b-9808-4baa1aa4288f", "01a2a1fc-bdb1-759b-9808-51a08d583c5d"
+stores = {10: one, 11: two, 12: one}
+read = m["roam_session"]
+identity.__globals__["roam_session"] = lambda process: read(
+    process, lambda pid: ["/dev/null", f"/data/workers/{stores[pid]}/store.sqlite"] if pid in stores else [])
+# Everything here is inherited from the shell that started the shared server.
+env = {"REX_LABEL": "shared", "REX_SESSION": "shared", "PI_SESSION_ID": "outer", "CLAUDE_CODE_SESSION_ID": "outer"}
+def actor(pid):
+    return identity("desk", env, Process(pid, 1, "start", "S", "node"), "pi")
+assert actor(10)[1] == {"machine": "desk", "caller": "pi", "session": one}
+assert actor(10)[0].startswith("desk/pi/")
+assert actor(10)[0] != actor(11)[0]
+assert actor(10)[0] == actor(12)[0]
+# With no readable store, each worker still has its own identity.
+assert len({actor(pid)[0] for pid in (10, 11, 20, 21)}) == 4
+env["BEADS_CALLER"], env["BEADS_CALLER_SESSION"] = "grok", "job-42"
+assert actor(10)[1]["session"] == "job-42"
+`);
+});
+
+test('a Pi Roam worker holds the claim across separate terminal calls', (t) => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'bdh-roam-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const session = '01a2a1e8-9e13-759b-9808-4baa1aa4288f';
+  const store = join(dir, 'workers', session, 'store.sqlite');
+  const worker = join(dir, 'pi-roam', 'dist', 'worker.js');
+  const probe = join(dir, 'probe.py');
+  mkdirSync(dirname(store), { recursive: true });
+  mkdirSync(dirname(worker), { recursive: true });
+  writeFileSync(store, '');
+  writeFileSync(
+    probe,
+    `import json, os, runpy, sys
+m = runpy.run_path(sys.argv[1])
+process, tool = m["owner"](os.getppid(), m["processes"]("-ax"))
+actor, metadata = m["identity"]("desk", os.environ, process, tool)
+print(json.dumps([process.pid, actor, metadata["session"]]))
+`
+  );
+  // The trailing command keeps each shell alive as the probe's parent.
+  writeFileSync(
+    worker,
+    `const { execFileSync } = require('node:child_process');
+require('node:fs').openSync(${JSON.stringify(store)}, 'r');
+const run = () => JSON.parse(execFileSync('bash', ['-c', 'python3 "$0" "$1"; true', ${JSON.stringify(probe)}, ${JSON.stringify(script)}]));
+console.log(JSON.stringify([process.pid, run(), run()]));
+`
+  );
+  const [pid, first, second] = JSON.parse(
+    execFileSync(process.execPath, [worker], {
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH, REX_LABEL: 'shared' }
+    })
+  );
+  assert.deepEqual(first, second);
+  assert.equal(first[0], pid);
+  assert.match(first[1], /^desk\/pi\/[a-f0-9]{12}$/);
+  assert.equal(first[2], session);
 });
 
 test('rewrites implicit and self-assigned in-progress updates as leased claims', () => {

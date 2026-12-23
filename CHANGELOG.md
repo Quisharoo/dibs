@@ -18,6 +18,11 @@ what counts as the public interface.
 
 ### Added
 
+- `dibs` recognises Pi and Pi Roam. Their claims show as `pi` with the Pi
+  session, and each Pi Roam session has its own holder that lasts across
+  terminal calls and worker restarts. Clients update from the hub, so deploy the
+  hub first (hub-roam3).
+
 - The MCP `list` tool accepts `closed_after`, `closed_before` and `brief` to
   narrow history reads before paging. Keep the same filters on each page.
   `dibs list --status closed --sort closed --limit 150` now checks recent

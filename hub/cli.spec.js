@@ -325,6 +325,11 @@ test('native CLI gateway enforces registry, route, actor, project and lease boun
     await (await call('issues/job-1:claim', 'POST', lease)).json()
   ).body.actor;
   assert.match(holder, /^desk\/shell\/[a-f0-9]{12}$/);
+  const pi = token + '.pi.' + randomBytes(32).toString('hex');
+  assert.match(
+    (await (await call('issues/job-1:claim', 'POST', pi)).json()).body.actor,
+    /^desk\/pi\/[a-f0-9]{12}$/
+  );
   const release = (credential = lease, body = {}) =>
     call(
       'issues/job-1:release',
