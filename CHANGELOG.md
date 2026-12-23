@@ -18,6 +18,12 @@ what counts as the public interface.
 
 ### Added
 
+- `dibs setup` installs a Stop hook for Claude Code and Codex. When a turn ends,
+  the agent's last message is noted on each in-progress bead this session
+  claimed, so the next agent sees where work stopped without reading the chat. A
+  message is noted once; the hook prints nothing and never blocks the turn
+  (hub-1f9wj).
+
 - [A Pi Roam plugin](integrations/pi-roam/README.md) lists the queue in Roam,
   starts a session from a task and gives each Roam conversation its own holder
   (hub-lhti7).

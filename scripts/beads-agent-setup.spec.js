@@ -105,6 +105,7 @@ test('replaces upstream project hooks and preserves unrelated settings', (t) => 
     'PreCompact',
     'PreToolUse',
     'SessionStart',
+    'Stop',
     'UserPromptSubmit'
   ]);
   assert.equal(codex.hooks.SessionStart.length, 2);
@@ -595,4 +596,89 @@ test('fresh connector-only homes start silently without running discovery, insta
     }
   }
   assert.ok(!existsSync(join(root, 'contacted')));
+});
+
+test('a finished turn notes where it left off on beads this session claimed, once', async (t) => {
+  const root = fixture(t);
+  const bin = join(root, '.local/bin');
+  const log = join(root, 'bdh.log');
+  mkdirSync(bin, { recursive: true });
+  mkdirSync(join(root, '.local/share/beads-hub/client'), { recursive: true });
+  const beads = JSON.stringify([
+    { id: 'hub-mine1', metadata: { claimed_via: { session: 's-1' } } },
+    { id: 'hub-other', metadata: { claimed_via: { session: 's-2' } } },
+    { id: 'hub-bare1' }
+  ]);
+  writeFileSync(join(root, 'beads.json'), beads);
+  writeFileSync(
+    join(bin, 'bdh'),
+    `#!/bin/sh
+if [ "$1" = agent-hook ]; then exec "${process.execPath}" "${SCRIPT}" "$@"; fi
+if [ "$1" = list ]; then cat "${join(root, 'beads.json')}"; exit 0; fi
+if [ "$1" = note ]; then printf '%s %s\\n' "$2" "$(cat)" >> "${log}"; exit 0; fi
+echo "$*" >> "${log}"
+`,
+    { mode: 0o755 }
+  );
+  assert.equal(setup(root).status, 0);
+  const transcript = join(root, 'transcript.jsonl');
+  writeFileSync(
+    transcript,
+    [
+      {
+        type: 'assistant',
+        message: { content: [{ type: 'text', text: 'old' }] }
+      },
+      { type: 'user', message: { content: 'next' } },
+      {
+        type: 'assistant',
+        message: { content: [{ type: 'text', text: 'PR open; next: CI' }] }
+      },
+      { type: 'assistant', message: { content: [{ type: 'tool_use' }] } }
+    ]
+      .map((line) => JSON.stringify(line))
+      .join('\n')
+  );
+  for (const [file, agent, input] of /** @type {const} */ ([
+    [
+      '.claude/settings.json',
+      'claude',
+      { session_id: 's-1', transcript_path: transcript }
+    ],
+    [
+      '.codex/hooks.json',
+      'codex',
+      { session_id: 's-1', last_assistant_message: 'Codex: tests red' }
+    ]
+  ])) {
+    const { hooks } = JSON.parse(readFileSync(join(root, file), 'utf8'));
+    const command = hooks.Stop.at(-1).hooks[0].command;
+    assert.match(command, new RegExp(`agent-hook ${agent} Stop`));
+    for (const extra of [{}, {}, { stop_hook_active: true }]) {
+      const result = spawnSync('sh', ['-c', command], {
+        cwd: root,
+        env: { ...process.env, HOME: root },
+        encoding: 'utf8',
+        input: JSON.stringify({ ...input, ...extra })
+      });
+      assert.equal(result.status, 0);
+      assert.equal(result.stdout, '', 'a Stop hook prints nothing');
+    }
+  }
+  const want = [
+    'hub-mine1 Left off (claude): PR open; next: CI',
+    'hub-mine1 Left off (codex): Codex: tests red'
+  ];
+  for (let i = 0; i < 100; i++) {
+    const seen = readFileSync(log, { flag: 'a+', encoding: 'utf8' });
+    if (seen.split('\n').filter(Boolean).length >= 2) break;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  await new Promise((r) => setTimeout(r, 200));
+  const lines = readFileSync(log, 'utf8').split('\n').filter(Boolean).sort();
+  assert.deepEqual(
+    lines,
+    want,
+    "one note per message, only on this session's claim"
+  );
 });

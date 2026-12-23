@@ -13,6 +13,7 @@ import {
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const HUB_GUIDANCE = [
   '## Shared Dibs task list',
@@ -36,7 +37,8 @@ const CLAUDE_EVENTS = {
   PreToolUse: 'Bash',
   SessionStart: '',
   PreCompact: '',
-  UserPromptSubmit: ''
+  UserPromptSubmit: '',
+  Stop: ''
 };
 const LEGACY_CLAUDE_HOOKS = [
   'bd prime',
@@ -50,7 +52,8 @@ const CODEX_EVENTS = {
   SessionStart: 'startup|resume|clear',
   PreCompact: 'manual|auto',
   PostCompact: 'manual|auto',
-  UserPromptSubmit: ''
+  UserPromptSubmit: '',
+  Stop: ''
 };
 const BDH_PATH = join(homedir(), '.local/bin/bdh');
 
@@ -375,7 +378,10 @@ function installHooks(content, agent, file) {
     const add_hook =
       agent === 'codex' ||
       (agent === 'claude' &&
-        (guard || event === 'SessionStart' || event === 'UserPromptSubmit'));
+        (guard ||
+          event === 'SessionStart' ||
+          event === 'UserPromptSubmit' ||
+          event === 'Stop'));
     const groups = Object.hasOwn(settings.hooks, event)
       ? settings.hooks[event]
       : [];
@@ -535,6 +541,120 @@ function attentionTick(
   send(['attention', agent, kind, session]);
 }
 
+const LEFT_OFF = join(homedir(), '.local/state/dibs-left-off');
+const LEFT_OFF_LIMIT = 2000;
+
+/**
+ * The text of the last assistant message in a Claude transcript.
+ *
+ * @param {string} file
+ */
+function lastAssistantText(file) {
+  const lines = readFileSync(file, 'utf8').trimEnd().split('\n');
+  for (let i = lines.length - 1; i >= 0; i--) {
+    let entry;
+    try {
+      entry = JSON.parse(lines[i]);
+    } catch {
+      continue;
+    }
+    if (entry?.type !== 'assistant') continue;
+    const content = entry.message?.content;
+    const text = Array.isArray(content)
+      ? content
+          .filter((part) => part?.type === 'text')
+          .map((part) => part.text)
+          .join('\n')
+      : typeof content === 'string'
+        ? content
+        : '';
+    if (text.trim()) return text;
+  }
+  return '';
+}
+
+/**
+ * Record where a session left off: when a turn ends, start a detached note
+ * of the agent's last message for each bead this session claimed, and return
+ * at once. The note is for the next agent; owner decisions stay human gates.
+ * The same message is noted once, even when a project and a global hook both
+ * run.
+ *
+ * @param {'claude' | 'codex'} agent
+ * @param {{session_id?: unknown, last_assistant_message?: unknown, transcript_path?: unknown, stop_hook_active?: unknown}} input
+ * @param {(session: string, text: string) => void} [send]
+ */
+function leftOff(
+  agent,
+  input,
+  send = (session, text) =>
+    spawn(
+      process.execPath,
+      [fileURLToPath(import.meta.url), 'left-off', agent, session],
+      {
+        detached: true,
+        stdio: 'ignore',
+        env: { ...process.env, DIBS_LEFT_OFF: text }
+      }
+    ).unref()
+) {
+  const session = input.session_id;
+  if (typeof session !== 'string' || input.stop_hook_active === true) return;
+  let text =
+    typeof input.last_assistant_message === 'string'
+      ? input.last_assistant_message
+      : typeof input.transcript_path === 'string'
+        ? lastAssistantText(input.transcript_path)
+        : '';
+  text = text.trim();
+  if (!text) return;
+  if (text.length > LEFT_OFF_LIMIT)
+    text = `${text.slice(0, LEFT_OFF_LIMIT - 1)}…`;
+  const marker = createHash('sha256')
+    .update(`${session}\n${text}`)
+    .digest('hex')
+    .slice(0, 32);
+  mkdirSync(LEFT_OFF, { recursive: true, mode: 0o700 });
+  try {
+    writeFileSync(join(LEFT_OFF, marker), '', { flag: 'wx' });
+  } catch {
+    return;
+  }
+  send(session, text);
+}
+
+/**
+ * Note the text on every in-progress bead whose claim names this session.
+ *
+ * @param {'claude' | 'codex'} agent
+ * @param {string} session
+ * @param {string} text
+ */
+function noteLeftOff(agent, session, text) {
+  const listed = spawnSync(
+    BDH_PATH,
+    ['list', '--status', 'in_progress', '--json'],
+    {
+      encoding: 'utf8',
+      timeout: 30_000
+    }
+  );
+  if (listed.status !== 0) return;
+  /** @type {Array<{id?: unknown, metadata?: {claimed_via?: {session?: unknown}}}>} */
+  const beads = JSON.parse(listed.stdout || '[]');
+  for (const bead of beads) {
+    if (
+      typeof bead.id !== 'string' ||
+      bead.metadata?.claimed_via?.session !== session
+    )
+      continue;
+    spawnSync(BDH_PATH, ['note', bead.id, '--stdin'], {
+      input: `Left off (${agent}): ${text}`,
+      timeout: 30_000
+    });
+  }
+}
+
 /**
  * @param {'claude' | 'codex'} agent
  * @param {string} event
@@ -542,15 +662,25 @@ function attentionTick(
 function runHook(agent, event) {
   const supported =
     agent === 'claude'
-      ? event === 'SessionStart' || event === 'UserPromptSubmit'
+      ? event === 'SessionStart' ||
+        event === 'UserPromptSubmit' ||
+        event === 'Stop'
       : Object.hasOwn(CODEX_EVENTS, event);
   if (!supported) {
     throw new Error('Unsupported Dibs hook event.');
   }
   const stdin =
-    event === 'UserPromptSubmit' || agent === 'codex'
+    event === 'UserPromptSubmit' || event === 'Stop' || agent === 'codex'
       ? readFileSync(0)
       : undefined;
+  if (event === 'Stop') {
+    try {
+      leftOff(agent, JSON.parse(String(stdin)));
+    } catch {
+      // A missed note never blocks or fails the agent's turn.
+    }
+    return;
+  }
   if (event === 'UserPromptSubmit') {
     try {
       attentionTick(agent, JSON.parse(String(stdin)));
@@ -712,6 +842,13 @@ const [action, agent, event, ...extra] = process.argv.slice(2);
 try {
   if (action === 'print-cloud-hook') {
     process.stdout.write(CLOUD_SCRIPT);
+  } else if (
+    action === 'left-off' &&
+    (agent === 'claude' || agent === 'codex') &&
+    event &&
+    extra.length === 0
+  ) {
+    noteLeftOff(agent, event, process.env.DIBS_LEFT_OFF ?? '');
   } else if (
     action === 'setup' &&
     agent === '--github-discovery' &&
