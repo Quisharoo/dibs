@@ -48,6 +48,24 @@ test('lists registered machines whose last reported client is not the hub’s (h
   );
 });
 
+test('machines reporting at once are all recorded, also after a failed write', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'hub-clients-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const failed = recordClient(join(directory, 'missing'), 'pro', current);
+  const names = ['pro', 'air', 'hel', 'a-much-longer-machine-name'];
+  const reports = names.map((name) => recordClient(directory, name, current));
+  await assert.rejects(failed);
+  await Promise.all(reports);
+  assert.deepEqual(
+    Object.keys(
+      JSON.parse(
+        await readFile(join(directory, 'client-versions.json'), 'utf8')
+      )
+    ),
+    names
+  );
+});
+
 test('the admin page lists machines behind, escaped', async () => {
   /** @param {Parameters<typeof administration>[5]} behind */
   async function page(behind) {
