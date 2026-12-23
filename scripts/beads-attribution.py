@@ -840,6 +840,10 @@ GATE_USAGE = """Build the human-gate --reason from flags instead of JSON:
             --done-when "<check>" [--detail "<link or id>"]...
   Example:  dibs gate create --blocks <id> --authority money --question "Renew the subscription?" \\
               --why "Access ends on Friday." --option "Cancel=Access ends on Friday." --option "Renew=We pay 10 more."
+
+Or pass JSON directly (replace hub-123 with the blocked issue ID):
+  dibs gate create --type=human --blocks hub-123 --reason '{"kind":"decision","authority":"money","question":"Renew the subscription?","why":"Access ends on Friday.","you_do":"nothing, just decide","options":[{"label":"Cancel","outcome":"Access ends on Friday.","recommended":true},{"label":"Renew","outcome":"We pay €10 for another month."}]}'
+  dibs gate create --type=human --blocks hub-123 --reason '{"kind":"task","what":"Sign in to the app.","when_where":"Laptop, about 2 minutes","steps":["Open Settings → Account → Sign in."],"done_when":"Your name appears in Settings.","details":["Account settings"]}'
 """
 
 # Flag -> (field, repeats). Values are always the next word or after =.

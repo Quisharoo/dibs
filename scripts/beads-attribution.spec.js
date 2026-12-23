@@ -11,6 +11,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
+import { EXAMPLES, parseGate } from '../hub/human-gate.js';
 import { refusal } from '../hub/policy.js';
 
 const script = new URL('./beads-attribution.py', import.meta.url).pathname;
@@ -135,6 +136,24 @@ test('shortcuts the hub cannot serve run as their supported equivalents (hub-98a
     rmSync(dir, { recursive: true, force: true });
   }
   assert.deepEqual(run('note', '--help'), ['note', '--help']);
+});
+
+test('gate create help shows valid decision and task commands (hub-cn5rf)', () => {
+  const help = run('gate', 'create', '--help');
+  for (const example of EXAMPLES) {
+    const json = JSON.stringify(example);
+    assert.ok(
+      help.some((line) =>
+        line
+          .trim()
+          .endsWith(
+            `dibs gate create --type=human --blocks hub-123 --reason '${json}'`
+          )
+      ),
+      `Missing ${example.kind} example`
+    );
+    assert.equal(parseGate(json).data?.kind, example.kind);
+  }
 });
 
 test('gate create builds a valid human-gate reason from flags (hub-ngbhz)', () => {
