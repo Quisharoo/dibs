@@ -43,6 +43,10 @@ what counts as the public interface.
 - Dispatch saves the Codex session that did the work as `worker_session` in the
   bead's metadata (hub-3dnfe).
 
+- MCP `list_spaces` includes the current connection’s tool names, parameters,
+  top-level enum choices and input schema revision so agents can spot stale
+  client definitions.
+
 - MCP `ready` now accepts `brief: true` to omit long text, like `list`. Use
   `show` for details. The default response is unchanged.
 

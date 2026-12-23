@@ -28,10 +28,14 @@ stop and use a compatible workspace; a local trial will not connect your list.
 ### Parallel agents
 
 Check `list_spaces` for the deployed commit (null outside a versioned release).
-To check individual tool grants when `work__heartbeat` is missing, ask the owner
-to expand this connection under **Saved access** and check for **heartbeat** in
-**work**. Claim and heartbeat are separate grants. If heartbeat is already
-approved, refresh the app’s tools and check again in a new session.
+Compare `contract.tools` and `contract.choices` with the tools, parameters and
+choices your app offers. If the hub lists something your app lacks, refresh the
+app’s tools and check again in a new session. `contract.revision` tracks this
+connection’s tool names and input schemas across calls.
+
+If `work__heartbeat` is missing from the hub’s list, or an older hub returns no
+contract, ask the owner to check **heartbeat** under **Saved access** for this
+connection in **work**. Claim and heartbeat are separate grants.
 
 If creating a task first, pass `session_id: "new"` to `work__create` when
 offered. This starts the session in the same call. For other first writes, call

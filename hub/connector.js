@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { registerItems, usesItems } from './item-tools.js';
 import { registerTools, taskInstructions } from './tools.js';
@@ -40,6 +41,42 @@ export function spaceInstructions(spaces, grants) {
 }
 
 /**
+ * Read the SDK's tools/list input schemas only on discovery. The revision
+ * covers full inputs, including constraints omitted from the compact view.
+ *
+ * @param {import('@modelcontextprotocol/server').McpServer} server
+ * @param {string[]} names
+ */
+function contract(server, names) {
+  const hash = createHash('sha256');
+  /** @type {Record<string, string[]>} */
+  const tools = {};
+  /** @type {Record<string, string[]>} */
+  const choices = {};
+  for (const name of [...names].sort()) {
+    const schema = server.toolInputSchemaJson(name);
+    hash.update(JSON.stringify([name, schema]));
+    const fields =
+      /** @type {Record<string, {enum?:string[], anyOf?:{enum?:string[]}[]}>} */ (
+        schema?.properties ?? {}
+      );
+    tools[name] = Object.keys(fields);
+    for (const [key, field] of Object.entries(fields)) {
+      const values =
+        field.enum ?? field.anyOf?.find((option) => option.enum)?.enum;
+      if (values) choices[name + '.' + key] = values;
+    }
+  }
+  return {
+    revision: hash.digest('hex'),
+    tools,
+    choices,
+    guidance:
+      'Compare these tools, parameters and choices with your client. If listed here but missing locally, refresh tools and start a new session. If a tool is absent here, check Saved access for this connection.'
+  };
+}
+
+/**
  * @param {import('@modelcontextprotocol/server').McpServer} server
  * @param {import('./spaces.js').Space[]} spaces
  * @param {string} actor
@@ -49,14 +86,26 @@ export function spaceInstructions(spaces, grants) {
 export async function registerSpaces(server, spaces, actor, grants, sessions) {
   /** @type {string[]} */
   const visible = [];
+  // Record actual registrations, including derived tools and legacy aliases.
+  /** @type {string[]} */
+  const names = [];
+  /** @type {Pick<typeof server, 'registerTool'>} */
+  const registry = {
+    registerTool: new Proxy(server.registerTool, {
+      apply(target, _, args) {
+        names.push(args[0]);
+        return Reflect.apply(target, server, args);
+      }
+    })
+  };
   for (const { name, gateway, tools } of spaces) {
     const allowed = tools.filter((t) => grants[name]?.includes(t));
     if (!allowed.length) continue;
     if (usesItems(tools))
-      registerItems(server, gateway, actor, allowed, name + '__');
+      registerItems(registry, gateway, actor, allowed, name + '__');
     else
       await registerTools(
-        server,
+        registry,
         gateway,
         actor,
         allowed,
@@ -66,11 +115,11 @@ export async function registerSpaces(server, spaces, actor, grants, sessions) {
       );
     visible.push(name);
   }
-  server.registerTool(
+  registry.registerTool(
     'list_spaces',
     {
       description:
-        'Show authorized Dibs spaces and current UTC time and deployed commit. Use the space prefix on tools. Ask which space if unclear.',
+        'Show authorized Dibs spaces, UTC time, deployed commit and current tool contract. Compare with local definitions to detect stale tools. Use the space prefix on tools. Ask which space if unclear.',
       inputSchema: z.object({}),
       annotations: { readOnlyHint: true }
     },
@@ -81,7 +130,8 @@ export async function registerSpaces(server, spaces, actor, grants, sessions) {
           text: JSON.stringify({
             spaces: visible,
             commit,
-            now: new Date().toISOString()
+            now: new Date().toISOString(),
+            contract: contract(server, names)
           })
         }
       ]

@@ -824,7 +824,7 @@ export function invokeTool(gateway, name, actor, input) {
 }
 
 /**
- * @param {McpServer} server
+ * @param {Pick<McpServer, 'registerTool'>} server
  * @param {Gateway} gateway
  * @param {string} actor
  * @param {string[]} [allowed]
