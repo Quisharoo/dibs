@@ -369,6 +369,60 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
             self.assertFalse(d.eligible(row))
             self.assertEqual(len(hub.matching("bdh", "unclaim")), 1)
 
+    def test_a_changed_dispatch_retries_what_its_own_failure_parked(self):
+        # onemore#3460 sat a day under needs:host after dibs#473 fixed the publish
+        # failure that parked it: the PR's failure, ops-sync's evidence, never changed.
+        ref = "github:org/app:pr:7"
+        row = dict(claimed(task(dispatch_attempts=d.LIMIT, dispatch_cycles=2)),
+                   labels=["dispatch", "github-pr", "repo:app"], external_ref=ref)
+        hub = Hub([row])
+        with hub.dispatch(d):
+            d.recover(row, "Dispatch exhausted 2 attempts.")
+            self.assertEqual(row["metadata"][d.PARKED_BY], d.VERSION)
+            def ready():  # `bdh ready` rows carry no revision
+                return {k: v for k, v in row.items() if k != "revision"}
+            d.release_stale([ready()])
+            self.assertIn("needs:host", row["labels"])  # the same dispatch learns nothing new
+            with patch.object(d, "VERSION", "fffffffffffa"):
+                d.release_stale([ready()])
+        self.assertNotIn("needs:host", row["labels"])
+        self.assertNotIn(d.PARKED_BY, row["metadata"])
+        self.assertEqual(row["metadata"]["dispatch_attempts"], 0)
+        self.assertEqual(row["metadata"]["dispatch_cycles"], 2)  # the total bound still holds
+        self.assertTrue(d.eligible(row))
+        update, = [c for c in hub.matching("bdh", "update", row["id"], "--if-revision")]
+        self.assertIn("--remove-label", update)
+
+    def test_needs_host_without_dispatchs_own_failure_stays(self):
+        ref = "github:org/app:pr:7"
+        base = dict(task(), labels=["dispatch", "github-pr", "repo:app"], external_ref=ref)
+        for reason, kwargs in (("Worker blocked twice: needs a device", dict(ours=False)),
+                               ("Dispatch exhausted 6 total cycles.", dict(ours=False))):
+            row = claimed(dict(base, metadata={d.PARKED_BY: "000000000000"}))
+            hub = Hub([row])
+            with self.subTest(reason=reason), hub.dispatch(d), patch.object(d, "VERSION", "fffffffffffa"):
+                d.recover(row, reason, **kwargs)
+                self.assertNotIn(d.PARKED_BY, row["metadata"])
+                d.release_stale([row])
+                self.assertIn("needs:host", row["labels"])
+        intake = dict(base, labels=base["labels"] + ["needs:host"])          # set by a person
+        held = dict(base, labels=intake["labels"], metadata={d.PARKED_BY: "000000000000"},
+                    assignee="pro", status="in_progress")                     # someone holds it
+        task_bead = dict(task(**{d.PARKED_BY: "000000000000"}), labels=["dispatch", "needs:host"])
+        hub = Hub([intake, held, task_bead])
+        with hub.dispatch(d), patch.object(d, "VERSION", "fffffffffffa"):
+            d.release_stale([intake, held, task_bead])
+        self.assertEqual(hub.writes, [])
+
+    def test_worker_blocked_twice_is_not_dispatchs_failure(self):
+        row = dict(claimed(task(blocked_retry="1")), labels=["dispatch", "github-pr", "repo:app"],
+                   external_ref="github:org/app:pr:7")
+        hub = Hub([row])
+        with hub.dispatch(d):
+            d.blocked(row, "needs a device")
+        self.assertIn("needs:host", row["labels"])
+        self.assertNotIn(d.PARKED_BY, row["metadata"])
+
     def test_exhausted_update_refusal_names_step_without_private_input(self):
         row = dict(task(dispatch_cycles=d.CYCLE_LIMIT), labels=["github-actions"], external_ref="github:org/app:job")
         hub = Hub([row])

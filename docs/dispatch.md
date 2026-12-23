@@ -183,7 +183,10 @@ One run starts at most 12 beads. Optional `dispatch.json` settings:
   the bead `blocked` with the reason in its notes, and `dibs moved` counts it as
   stuck. Setting it to `open` buys a fresh run. A CI or PR bead instead stays
   open with `needs:host`: ops-sync closes it on recovery and returns it to
-  dispatch only for a new failure.
+  dispatch only for a new failure. When dispatch itself failed (not the worker's
+  verdict, not the six-cycle bound), the bead records which dispatch gave up,
+  and the first run of a changed dispatch removes `needs:host` and resets its
+  attempts.
 
 Set `log_archive` in `~/.config/beads-hub/dispatch.json` to
 `{"host": "<ssh host>", "dir": "<absolute path>"}` to archive worker logs on
