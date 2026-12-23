@@ -9,6 +9,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  utimesSync,
   writeFileSync
 } from 'node:fs';
 import { homedir } from 'node:os';
@@ -23,6 +24,7 @@ const HUB_GUIDANCE = [
   'For unrelated work, never prompt for invites, run discovery or install software just because Dibs is missing. If shared work requires a connection from chat, direct the owner to Connect a workspace → Copy MCP address. Pair a machine only when explicitly requested; if trusted discovery fails, ask for Copy invite for an agent. Never start a local trial to join an existing hub.',
   'CLI commands: `dibs ready`, `dibs show <id>`, `dibs update <id> --claim`, `dibs close <id>`. Never run plain `bd setup` in a hub-connected repository.',
   'A task id is the prefix hub-, followed by a short code of letters and digits, such as hub-x1y2z, or hub-x1y2z.3 for a child task. A message that is only a task id names a Dibs task: read it with `dibs show <id>` or the MCP show tool before searching anywhere else.',
+  'When DIBS_STOP_HANDOFF=1, share an intentional progress note only by making the entire final reply one line: Dibs handoff hub-x1y2z: <shareable summary>. Use the exact task id you hold. Omit private details.',
   'Before starting a shared fix or opening its PR, claim the bead via the CLI or work__claim unless your supervisor already claimed it for you. Stop if the claim fails. Include `Bead: <id>` on its own line in the PR body.',
   'Use `dibs prime` to refresh context manually. Run any Beads commands shown in that output with `dibs`.',
   'Separate projects live in hub spaces rather than the work queue: `dibs health` lists them and whether this machine may use each, and `dibs --space <name> <command>` runs a command in one.',
@@ -542,117 +544,124 @@ function attentionTick(
 }
 
 const LEFT_OFF = join(homedir(), '.local/state/dibs-left-off');
-const LEFT_OFF_LIMIT = 2000;
+const NOTE_TIMEOUT = 30_000;
 
 /**
- * The text of the last assistant message in a Claude transcript.
- *
- * @param {string} file
- */
-function lastAssistantText(file) {
-  const lines = readFileSync(file, 'utf8').trimEnd().split('\n');
-  for (let i = lines.length - 1; i >= 0; i--) {
-    let entry;
-    try {
-      entry = JSON.parse(lines[i]);
-    } catch {
-      continue;
-    }
-    if (entry?.type !== 'assistant') continue;
-    const content = entry.message?.content;
-    const text = Array.isArray(content)
-      ? content
-          .filter((part) => part?.type === 'text')
-          .map((part) => part.text)
-          .join('\n')
-      : typeof content === 'string'
-        ? content
-        : '';
-    if (text.trim()) return text;
-  }
-  return '';
-}
-
-/**
- * Record where a session left off: when a turn ends, start a detached note
- * of the agent's last message for each bead this session claimed, and return
- * at once. The note is for the next agent; owner decisions stay human gates.
- * The same message is noted once, even when a project and a global hook both
- * run.
+ * Only a deliberately addressed, single-line handoff may leave the turn.
+ * Never consult a transcript, including when the current turn has no text.
  *
  * @param {'claude' | 'codex'} agent
- * @param {{session_id?: unknown, last_assistant_message?: unknown, transcript_path?: unknown, stop_hook_active?: unknown}} input
- * @param {(session: string, text: string) => void} [send]
+ * @param {{session_id?: unknown, last_assistant_message?: unknown, stop_hook_active?: unknown}} input
+ * @param {boolean} [worker]
  */
-function leftOff(
-  agent,
-  input,
-  send = (session, text) =>
-    spawn(
-      process.execPath,
-      [fileURLToPath(import.meta.url), 'left-off', agent, session],
-      {
-        detached: true,
-        stdio: 'ignore',
-        env: { ...process.env, DIBS_LEFT_OFF: text }
-      }
-    ).unref()
-) {
-  const session = input.session_id;
-  if (typeof session !== 'string' || input.stop_hook_active === true) return;
-  let text =
-    typeof input.last_assistant_message === 'string'
-      ? input.last_assistant_message
-      : typeof input.transcript_path === 'string'
-        ? lastAssistantText(input.transcript_path)
-        : '';
-  text = text.trim();
-  if (!text) return;
-  if (text.length > LEFT_OFF_LIMIT)
-    text = `${text.slice(0, LEFT_OFF_LIMIT - 1)}…`;
-  const marker = createHash('sha256')
-    .update(`${session}\n${text}`)
-    .digest('hex')
-    .slice(0, 32);
-  mkdirSync(LEFT_OFF, { recursive: true, mode: 0o700 });
-  try {
-    writeFileSync(join(LEFT_OFF, marker), '', { flag: 'wx' });
-  } catch {
+function leftOff(agent, input, worker = false) {
+  const { session_id: session, last_assistant_message: message } = input;
+  if (
+    process.env.DIBS_STOP_HANDOFF !== '1' ||
+    input.stop_hook_active ||
+    typeof session !== 'string' ||
+    !session.trim() ||
+    typeof message !== 'string'
+  )
+    return;
+  const match = /^Dibs handoff (hub-[a-z0-9]+(?:\.\d+)*): (.{1,2000})$/.exec(
+    message
+  );
+  if (!match || !match[2].trim()) return;
+  if (worker) {
+    delete process.env.DIBS_LEFT_OFF;
+    noteLeftOff(agent, session, match[1], match[2].trim());
     return;
   }
-  send(session, text);
+  spawn(
+    process.execPath,
+    [fileURLToPath(import.meta.url), 'left-off', agent, session],
+    {
+      detached: true,
+      stdio: 'ignore',
+      env: { ...process.env, DIBS_LEFT_OFF: message }
+    }
+  )
+    .on('error', () => {}) // No delivery marker exists if the worker fails to start.
+    .unref();
 }
 
 /**
- * Note the text on every in-progress bead whose claim names this session.
+ * Bind the write to the current claim and revision. A second hook can retry
+ * a rejected write, but a lost acknowledgement requires a fresh read first.
  *
  * @param {'claude' | 'codex'} agent
  * @param {string} session
- * @param {string} text
+ * @param {string} id
+ * @param {string} summary
  */
-function noteLeftOff(agent, session, text) {
-  const listed = spawnSync(
-    BDH_PATH,
-    ['list', '--status', 'in_progress', '--json'],
-    {
-      encoding: 'utf8',
-      timeout: 30_000
-    }
-  );
-  if (listed.status !== 0) return;
-  /** @type {Array<{id?: unknown, metadata?: {claimed_via?: {session?: unknown}}}>} */
-  const beads = JSON.parse(listed.stdout || '[]');
-  for (const bead of beads) {
-    if (
-      typeof bead.id !== 'string' ||
-      bead.metadata?.claimed_via?.session !== session
+function noteLeftOff(agent, session, id, summary) {
+  const shown = spawnSync(BDH_PATH, ['show', id, '--json'], {
+    encoding: 'utf8',
+    timeout: NOTE_TIMEOUT
+  });
+  if (shown.status !== 0) return;
+  const [bead] = JSON.parse(shown.stdout);
+  const claim = bead?.metadata?.claimed_via;
+  if (
+    bead?.id !== id ||
+    bead.status !== 'in_progress' ||
+    !bead.assignee ||
+    claim?.holder !== bead.assignee ||
+    claim.session !== session ||
+    claim.caller !== agent ||
+    !claim.at ||
+    !(Date.parse(bead.lease_expires_at) > Date.now()) ||
+    !bead.revision
+  )
+    return;
+
+  const key = createHash('sha256')
+    .update(
+      JSON.stringify([id, agent, session, claim.holder, claim.at, summary])
     )
-      continue;
-    spawnSync(BDH_PATH, ['note', bead.id, '--stdin'], {
-      input: `Left off (${agent}): ${text}`,
-      timeout: 30_000
-    });
+    .digest('hex');
+  const sent = join(LEFT_OFF, key);
+  const pending = `${sent}.pending`;
+  const note = `Left off (${agent}): ${summary}`;
+  mkdirSync(LEFT_OFF, { recursive: true, mode: 0o700 });
+  if (existsSync(sent)) return;
+  // Earlier claims can have identical notes. Save only their count so an
+  // interrupted append can be reconciled without storing any message text.
+  const notes = String(bead.notes ?? '').split('\n');
+  const matches = notes.filter((line) => line === note).length;
+  if (existsSync(pending)) {
+    if (Date.now() - lstatSync(pending).mtimeMs < 2 * NOTE_TIMEOUT) return;
+    if (matches > Number(readFileSync(pending, 'utf8'))) {
+      renameSync(pending, sent);
+      return;
+    }
+    rmSync(pending);
   }
+  try {
+    writeFileSync(pending, String(matches), { flag: 'wx' });
+  } catch {
+    return;
+  }
+  if (existsSync(sent)) {
+    rmSync(pending);
+    return;
+  }
+  const result = spawnSync(
+    BDH_PATH,
+    [
+      'update',
+      id,
+      '--if-revision',
+      String(bead.revision),
+      `--append-notes=${note}`
+    ],
+    { timeout: NOTE_TIMEOUT }
+  );
+  if (result.status === 0) renameSync(pending, sent);
+  // A nonzero exit can still mean the acknowledgement was lost. Allow
+  // immediate reconciliation on replay. A timed-out process gets a grace period.
+  else if (result.status !== null || !result.pid) utimesSync(pending, 0, 0);
 }
 
 /**
@@ -848,7 +857,11 @@ try {
     event &&
     extra.length === 0
   ) {
-    noteLeftOff(agent, event, process.env.DIBS_LEFT_OFF ?? '');
+    leftOff(
+      agent,
+      { session_id: event, last_assistant_message: process.env.DIBS_LEFT_OFF },
+      true
+    );
   } else if (
     action === 'setup' &&
     agent === '--github-discovery' &&
