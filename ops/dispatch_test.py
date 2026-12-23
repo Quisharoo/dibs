@@ -1123,6 +1123,27 @@ class Parallel(unittest.TestCase):
         self.assertFalse(hub.matching("bdh", "create"))
         self.assertEqual(row["metadata"]["dispatch_alert"], "hub-alert")
 
+    def test_waiting_alert_closes_once_its_bead_is_no_longer_waiting(self):
+        beads = [dict(self.bead(name, "app"), assignee="") for name in ("waiting", "tried", "claimed", "parked", "done")]
+        beads[1]["metadata"] = dict(dispatch_attempts=1)
+        beads[2].update(status="in_progress", assignee="pro")
+        beads[3]["status"] = "blocked"
+        beads[4]["status"] = "closed"
+        alerts = [dict(id="alert-" + b["id"], external_ref="dispatch:untouched:" + b["id"]) for b in beads]
+        alerts.append(dict(id="unrelated", external_ref=None))
+        alerts.append(dict(id="alert-held", external_ref="dispatch:untouched:held", assignee="someone"))
+        hub = Hub(beads)
+        hub.reply("bdh", "list", "--status", "open", value=alerts)
+        hub.reply("bdh", "list", "--all", "--id", value=beads)
+        with hub.dispatch(d):
+            d.close_answered_alerts({})
+        self.assertEqual([args[2] for args in hub.matching("bdh", "close")],
+                         ["alert-tried", "alert-claimed", "alert-parked", "alert-done"])
+
+    def test_failed_alert_cleanup_does_not_stop_dispatch(self):
+        with patch.object(d, "close_answered_alerts", side_effect=ValueError("hub")):
+            self.assertEqual(self.run_main([self.bead("a", "app")], lambda row: None, expected=1), ["a"])
+
     def test_start_limit_notes_and_alerts_only_untouched_overdue_work(self):
         now = d.datetime.datetime.now(d.datetime.timezone.utc)
         rows = [self.bead(name, "app") for name in ("old", "recent", "attempted")]

@@ -1395,6 +1395,9 @@ def guarded(ident, *args):
         return False
 
 
+UNTOUCHED = "dispatch:untouched:"
+
+
 def overdue(row, seconds):
     meta = row.get("metadata") or {}
     if any(meta.get(k) not in (None, 0, "0", "") for k in
@@ -1432,7 +1435,7 @@ def record_waiting(row, limit, operator):
                         "--set-metadata", f"dispatch_skip={reason}",
                         "--set-metadata", f"dispatch_wait_since={since}"))
     if overdue(current, seconds):
-        ref = f"dispatch:untouched:{ident}"
+        ref = UNTOUCHED + ident
         target = operator.get("notification_target", "ops")
         # A previous create may have succeeded even if the revision check failed.
         alert = next((item for item in board("list", "--all", "--label", target, "--limit", "0")
@@ -1451,6 +1454,22 @@ def record_waiting(row, limit, operator):
         call("bdh", "update", ident, "--if-revision", str(current["revision"]), *updates)
 
 
+def close_answered_alerts(operator):
+    """Close each waiting alert whose bead has since been started, claimed or closed."""
+    alerts = {item["external_ref"].removeprefix(UNTOUCHED): item
+              for item in board("list", "--status", "open", "--label", operator.get("notification_target", "ops"),
+                                "--limit", "0")
+              if str(item.get("external_ref") or "").startswith(UNTOUCHED) and not item.get("assignee")}
+    if not alerts:
+        return
+    for row in board("list", "--all", "--id", ",".join(alerts), "--limit", "0"):
+        meta = row.get("metadata") or {}
+        started = any(meta.get(k) not in (None, 0, "0", "") for k in ("dispatch_attempts", "dispatch_cycles"))
+        if row["id"] in alerts and (started or row.get("assignee") or row["status"] != "open"):
+            call("bdh", "close", alerts[row["id"]]["id"], "--reason",
+                 f"{row['id']} is no longer waiting for dispatch: it was started, claimed or closed.")
+
+
 def ready_candidates(labels, seen, operator):
     rows = board("ready", "--label-any", ",".join(labels), "--unassigned", "--limit", "0")
     if not isinstance(rows, list):
@@ -1460,6 +1479,11 @@ def ready_candidates(labels, seen, operator):
     candidates = [r for r in pending if eligible(r)]
     limit = "batch start limit" if len(seen) >= STARTS else None
     failed = False
+    try:
+        close_answered_alerts(operator)
+    except Exception as error:
+        report_error("waiting alerts", error)
+        failed = True
     for row in pending:
         try:
             record_waiting(row, limit, operator)
