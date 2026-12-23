@@ -1,7 +1,9 @@
 # Conventions
 
 - Priority: P1 users hit now, P2 red CI or agent friction, P3 polish, P4 nice to have.
-- Labels: one area (for example `app`, `ci`, `ops`), exactly one project
+- One area: `app`, `ci`, `ops`. Put your own here: `dibs moved` groups finished
+  work by the names on this line, in this order.
+- Labels: one area, exactly one project
   (`repo:<name>`, or `personal` for the owner's own tasks), plus a source when
   known. The hub refuses a new bead without a project when policy.json lists
   `projects`.
