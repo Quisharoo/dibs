@@ -137,12 +137,14 @@ One run starts at most 12 beads. Optional `dispatch.json` settings:
   operator. Follow the printed login steps and copy the `worker_user` block into
   `dispatch.json` to run workers, `host_worker` included, under a separate OS
   account. It cannot reach the operator's home, so it has only the logins you
-  give it. Each run gets its own copy of the checkout's git history with no
-  remote; dispatch discards that copy, and any other `.git` the worker made,
-  before it publishes. If the account cannot start, the run fails; it never
-  falls back to the operator. A process the worker detaches into its own session
-  can outlive the run. Per-user locks are not shared between accounts: pass a
-  shared path in the argv, such as
+  give it. Its brief lets it use those to read, and in Dibs also to file tasks
+  and add notes. The brief is not a control: give it read-only tokens, its own
+  Dibs client, and nothing that can deploy. Each run gets its own copy of the
+  checkout's git history with no remote; dispatch discards that copy, and any
+  other `.git` the worker made, before it publishes. If the account cannot
+  start, the run fails; it never falls back to the operator. A process the
+  worker detaches into its own session can outlive the run. Per-user locks are
+  not shared between accounts: pass a shared path in the argv, such as
   `["/usr/bin/env", "LOCK_PATH=/Users/Shared/…", "codex", …]`. Remove
   `worker_user` before enabling `container`.
 - A bead needs exactly one `repo:` label: without one dispatch blocks it at once
