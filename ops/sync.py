@@ -1442,7 +1442,7 @@ def resume_wait(row, repos, apply):
         if checks or ci:
             source = ref == ITEM_ERRORS or ref.startswith(MONITORS + AUTO_CLEAR)
             handoff = ("--set-metadata", "awaiting_source=true", *PARK) if source else (
-                *UNPARK, "--add-label", "needs:host")
+                *UNPARK, "--add-label", "needs:host", "--set-metadata", "live_check=true")
             if checks:
                 note = f"After {repo} PR {number} merged, verify:\n- " + "\n- ".join(checks)
                 handoff += ("--unset-metadata", "post_merge_checks", "--append-notes", note)
