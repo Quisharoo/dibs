@@ -356,7 +356,7 @@ Every install adds `beads-task-hook`, and `dibs` handles merge-only acceptance:
 
 For ordinary `dibs create` and `dibs new` commands, the client stores the
 configured machine name in `metadata.created_via.machine`. It adds the caller
-and session when the environment identifies Codex or Claude. Other tools and
+and session when the environment identifies Codex, Claude or Pi. Other tools and
 services can set `BEADS_CALLER` and optionally `BEADS_CALLER_SESSION`. Set these
 explicitly when launching one agent inside another. Existing issues claimed with
 `dibs update ID --claim` record `metadata.claimed_via`; machine lease ownership

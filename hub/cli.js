@@ -339,7 +339,7 @@ function mountGateway(app, directory, send, options) {
   const prefix = '/v0/beads/';
   app.use(options.mount, async (req, res) => {
     const credential =
-      /^([a-f0-9]{64})(?:\.(codex|claude|grok|agy|shell)\.([a-f0-9]{64}))?$/.exec(
+      /^([a-f0-9]{64})(?:\.(codex|claude|grok|agy|pi|shell)\.([a-f0-9]{64}))?$/.exec(
         bearerToken(req) ?? ''
       );
     const identity = await authenticate(

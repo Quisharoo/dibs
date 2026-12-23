@@ -18,7 +18,11 @@ AGENT_ENV = {
     "codex": ("CODEX_THREAD_ID", "CODEX_SESSION_ID", "CODEX_CI"),
     "agy": ("AGY_SESSION_ID", "ANTIGRAVITY_SESSION_ID", "AGY_CLI", "ANTIGRAVITY_CLI"),
     "grok": ("GROK_SESSION_ID", "GROK_CLI_SESSION_ID", "GROK_CLI"),
+    "pi": ("PI_SESSION_ID",),
 }
+# Pi Roam runs each session in its own Node worker, under one shared server.
+ROAM_WORKER = re.compile(r"/pi-roam/dist/worker\.js$")
+ROAM_STORE = re.compile(r"/workers/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})/store\.sqlite$")
 REX_LABELS = ("REX_BLOCK_LABEL", "REX_PANE_LABEL", "REX_AGENT_LABEL",
               "REX_SESSION_LABEL", "REX_LABEL", "REX_SESSION_NAME")
 SHELLS = {"bash", "zsh", "sh", "fish", "dash", "ksh", "tcsh", "csh", "nu"}
@@ -54,18 +58,65 @@ def processes(*selection):
     return result
 
 
-def owner(parent, ancestors):
+def commands(pids):
+    """Full command lines by PID. The process table above has only names."""
+    output = subprocess.run(["ps", "-ww", "-p", ",".join(map(str, pids)), "-o", "pid=,args="],
+                            capture_output=True, text=True).stdout
+    rows = (line.split(None, 1) for line in output.splitlines())
+    return {int(row[0]): row[1].rstrip() for row in rows if len(row) == 2}
+
+
+def owner(parent, ancestors, commands=commands):
     first = ancestors.get(parent) if parent > 1 else None
-    shell = None
+    shell = agent = None
+    others = []
     while parent > 1 and parent in ancestors:
         process = ancestors[parent]
-        tool = process.executable
-        if tool in AGENT_ENV:
-            return process, tool
-        if shell is None and tool in SHELLS:
+        if process.executable in AGENT_ENV:
+            agent = process
+            break
+        if process.executable not in SHELLS:
+            others.append(process)
+        elif shell is None:
             shell = process
         parent = process.parent
+    # A Roam worker is named after its runtime, so only its command shows it.
+    # It is nearer than the agent found above, if any, so it wins.
+    lines = commands([process.pid for process in others]) if others else {}
+    for process in others:
+        if ROAM_WORKER.search(lines.get(process.pid, "")):
+            return process, "pi"
+    if agent:
+        return agent, agent.executable
     return shell or first, None
+
+
+def open_files(pid):
+    descriptors = Path(f"/proc/{pid}/fd")
+    if descriptors.is_dir():
+        for descriptor in descriptors.iterdir():
+            try:
+                yield os.readlink(descriptor)
+            except OSError:
+                pass  # Closed since it was listed.
+        return
+    listed = subprocess.run(["lsof", "-nPw", "-a", "-p", str(pid), "-d", "0-999", "-Fn"],
+                            capture_output=True, text=True, timeout=10).stdout
+    yield from (line[1:] for line in listed.splitlines() if line.startswith("n"))
+
+
+def roam_session(process, open_files=open_files):
+    """The Roam session a worker serves, from the store it holds open. Roam
+    stops idle workers, and the session's next worker opens the same store.
+    Without it, the worker itself is still one session's alone."""
+    try:
+        for path in open_files(process.pid):
+            found = ROAM_STORE.search(path)
+            if found:
+                return found[1]
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return f"{process.pid}/{process.started}"
 
 
 def digest(value):
@@ -73,6 +124,12 @@ def digest(value):
 
 
 def identity(machine, env, process, ancestor_tool):
+    if ancestor_tool == "pi" and process and process.executable != "pi":
+        # A Roam worker inherits the environment of whatever started the server.
+        # A session or pane named there would merge every Roam session into one
+        # holder, so keep only an explicit caller.
+        env = {"PI_SESSION_ID": roam_session(process),
+               **{key: env[key] for key in ("BEADS_CALLER", "BEADS_CALLER_SESSION") if env.get(key)}}
     explicit = env.get("BEADS_CALLER")
     caller = explicit or ancestor_tool or next(
         (name for name, keys in AGENT_ENV.items() if any(env.get(k) for k in keys)), "shell")
