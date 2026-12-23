@@ -8,12 +8,15 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { createAutomationApp } from './automation.js';
+import { registerSpaces } from './connector.js';
 import { assertInlineAllowed } from './csp-fixture.js';
 import { conventionsRoute, enrollment, listenPrivate } from './enroll.js';
 import { LOOPBACK, createGatewayApp, createGatewayServer } from './http.js';
 import { itemTools } from './item-tools.js';
+import { serveMcp } from './mcp.js';
 import { styleHash } from './page.js';
 import { createPublicApp } from './public.js';
+import { createGateway } from './tools.js';
 
 /**
  * @import { TestContext } from 'node:test'
@@ -1278,3 +1281,74 @@ for (const mode of ['project', 'read', 'parallel', 'reconnect']) {
     }
   );
 }
+
+test('work__list exposes deferred and sends status filters on every page', async (t) => {
+  const statuses = ['open', 'in_progress', 'blocked', 'closed', 'deferred'];
+  const rows = [...statuses, 'deferred'].map((status, i) => ({
+    id: 'hub-' + i,
+    status
+  }));
+  const core = createGatewayApp();
+  core.get('/v0/beads/issues', (req, res) => {
+    const query = new URL(req.url, ORIGIN).searchParams;
+    const selected = query.getAll('status');
+    const matches = rows.filter((row) => selected.includes(row.status));
+    const start = Number(query.get('cursor'));
+    const end = start + Number(query.get('limit') ?? 100);
+    res.json({
+      items: matches.slice(start, end),
+      next_cursor: end < matches.length ? String(end) : undefined
+    });
+  });
+  const { port } = await listen(t, core);
+  const dir = await mkdtemp(join(tmpdir(), 'work-list-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const token = join(dir, 'token');
+  await writeFile(token, 'internal');
+  const work = {
+    name: 'work',
+    tools: ['list'],
+    gateway: createGateway(token, 'workspace', port)
+  };
+  const app = createGatewayApp();
+  app.post('/mcp', (req, res) =>
+    serveMcp(req, res, (server) =>
+      registerSpaces(server, [work], 'reader', { work: work.tools })
+    )
+  );
+  const { base } = await listen(t, app);
+  const rpc = async (/** @type {string} */ method, params = {}) => {
+    const reply = await fetch(base + '/mcp', {
+      method: 'POST',
+      headers: HEADERS,
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params })
+    });
+    return (await reply.json()).result;
+  };
+  const name = 'work__list';
+  const tool = (await rpc('tools/list')).tools.find(
+    (/** @type {{name:string}} */ entry) => entry.name === name
+  );
+  const [single, multiple] = tool.inputSchema.properties.status.anyOf;
+  assert.deepEqual(single.enum, statuses);
+  assert.deepEqual(multiple.items.enum, statuses);
+  assert.equal(multiple.maxItems, statuses.length);
+  const list = async (/** @type {object} */ args) => {
+    const result = await rpc('tools/call', { name, arguments: args });
+    assert.ok(!result.isError, result.content[0].text);
+    return JSON.parse(result.content[0].text);
+  };
+  const filter = { status: 'deferred', limit: 1 };
+  const first = await list(filter);
+  assert.deepEqual(first.items, [rows[4]]);
+  assert.ok(first.next_cursor);
+  assert.deepEqual(await list({ ...filter, cursor: first.next_cursor }), {
+    items: [rows[5]]
+  });
+  assert.deepEqual((await list({ status: ['blocked', 'deferred'] })).items, [
+    rows[2],
+    rows[4],
+    rows[5]
+  ]);
+  assert.deepEqual((await list({ status: statuses })).items, rows);
+});
