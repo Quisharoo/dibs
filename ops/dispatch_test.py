@@ -143,6 +143,8 @@ class Lifecycle(unittest.TestCase):
         # Flow tests fake git and gh; never let them reach a real npm ci.
         self.enterContext(patch.object(d, "install_dependencies"))
         self.enterContext(patch.object(d, "discard"))
+        temp = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.object(d, "LOG", Path(temp)))
 
     def test_hub_rename_preserves_open_tasks(self):
         row = dict(task(), labels=["repo:beads-hub"])
@@ -350,23 +352,48 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
                 d.work(task(), "org/app", root, "abc")
             self.assertFalse((root / d.TASK_DATA).exists())
 
-    def test_blocked_gets_one_retry_then_stops_with_the_reason(self):
-        hub = Hub()
+    def test_stuck_comments_and_blocks_without_a_gate(self):
+        row = claimed(task())
+        hub = Hub([row])
         with hub.dispatch(d):
-            d.finish(task(), "org/app", Path("."), "abc",
+            d.finish(row, "org/app", Path("."), "abc",
                      dict(result="stuck", summary="Cannot read the runner log"))
-            retry = hub.calls[-1]
-            self.assertIn("blocked_retry=1", retry)
-            self.assertFalse([a for a in retry if a.startswith("needs:")])
-            self.assertEqual(hub.matching("bdh", "gate"), [])
-            self.assertTrue(d.eligible(dict(task(), metadata=dict(blocked_retry="1"))))
-            self.assertTrue(d.task_data(task(blocked_retry="1"))["earlier_run_blocked"])
-            d.finish(claimed(task(blocked_retry="1")), "org/app", Path("."), "abc",
-                     dict(result="stuck", summary="Cannot read the runner log"))
-            self.assertEqual(hub.matching("bdh", "gate"), [])
-            self.assertIn("Cannot read the runner log", str(hub.calls[-1]))
-            self.assertIn("blocked_retry", hub.calls[-1])
-            self.assertIn("blocked", hub.calls[-1])
+        self.assertEqual(row["comments"], ["Worker stuck: Cannot read the runner log"])
+        self.assertEqual(row["status"], "blocked")
+        self.assertFalse(row["assignee"])
+        self.assertEqual(hub.matching("bdh", "gate"), [])
+
+    def test_failed_stuck_delivery_retries_without_another_worker(self):
+        for failure in ("show", "comments", "update"):
+            row = task(dispatch_attempts=1 if failure == "comments" else 0)
+            hub = Hub([row])
+            answer = hub.answer
+            report = dict(result="stuck", summary="Fix ready. Need a device.")
+
+            def refuse_once(args):
+                if worker.called and args[:2] == ("bdh", failure) and not refused:
+                    refused.append(args)
+                    if failure == "comments":
+                        raise subprocess.TimeoutExpired(args, 90)
+                    raise subprocess.CalledProcessError(1, args)
+                return answer(args)
+
+            refused = []
+            with (
+                self.subTest(failure=failure),
+                hub.dispatch(d),
+                patch.object(d, "checkout", return_value=(d.LOG, "abc")),
+                patch.object(d, "work", return_value=report) as worker,
+            ):
+                with patch.object(hub, "answer", refuse_once), self.assertRaises(subprocess.SubprocessError):
+                    d.dispatch(task(), "org/app")
+                self.assertTrue(d.eligible(row))
+                d.dispatch(task(), "org/app")
+                worker.assert_called_once()
+                self.assertEqual(row.get("comments"), ["Worker stuck: Fix ready. Need a device."])
+                self.assertEqual(row["status"], "blocked")
+                self.assertFalse(d.eligible(row))
+                self.assertFalse(d.pending_stuck(row["id"]).exists())
 
     def test_recovery_blocks_the_bead_without_a_gate(self):
         for reason, meta in (("Dispatch exhausted 2 attempts.", dict(dispatch_attempts=2)),
@@ -421,7 +448,7 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
     def test_needs_host_without_dispatchs_own_failure_stays(self):
         ref = "github:org/app:pr:7"
         base = dict(task(), labels=["dispatch", "github-pr", "repo:app"], external_ref=ref)
-        for reason, kwargs in (("Worker blocked twice: needs a device", dict(ours=False)),
+        for reason, kwargs in (("Worker stuck: needs a device", dict(ours=False)),
                                ("Dispatch exhausted 6 total cycles.", dict(ours=False))):
             row = claimed(dict(base, metadata={d.PARKED_BY: "000000000000"}))
             hub = Hub([row])
@@ -439,7 +466,7 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
             d.release_stale([intake, held, task_bead])
         self.assertEqual(hub.writes, [])
 
-    def test_worker_blocked_twice_is_not_dispatchs_failure(self):
+    def test_worker_stuck_is_not_dispatchs_failure(self):
         row = dict(claimed(task(blocked_retry="1")), labels=["dispatch", "github-pr", "repo:app"],
                    external_ref="github:org/app:pr:7")
         hub = Hub([row])
