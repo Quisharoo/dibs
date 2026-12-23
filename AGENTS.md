@@ -25,7 +25,8 @@ Start a separate trial only on request.
 
 ## Development
 
-- Use `git worktree add <path> origin/main`. Shared checkouts can be stale.
+- Use `git worktree add <path> origin/main`. Shared checkouts can be stale. Once
+  your PR is open, remove it with `dibs worktree --done`.
 - Run `npm run setup && npm run all` with Node.js 22.16+ before handoff. See
   [local dev hub](docs/core-setup.md#dev-hub-for-contributors) and
   [service runbook](docs/beads-hub.md).

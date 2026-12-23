@@ -1127,6 +1127,34 @@ def task_worktree(binary, bead):
     print(root)
 
 
+def finish_worktree(folder):
+    """Remove a linked worktree once GitHub has its work. Nothing local may be lost."""
+    def git(*args):
+        return subprocess.check_output(["git", "-C", folder, *args], text=True).rstrip("\n")
+
+    root = git("rev-parse", "--show-toplevel")
+    gitdir, common = git("rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir").split("\n")
+    if gitdir == common:
+        raise ValueError(f"{root} is the main checkout, not a worktree.")
+    if git("status", "--porcelain", "--untracked-files=all"):
+        raise ValueError(f"{root} has uncommitted changes. Commit and push them first.")
+    # git worktree remove deletes ignored files without asking.
+    for name in git("ls-files", "-z", "-o", "-i", "--exclude-standard").split("\0"):
+        if Path(name).name.startswith(".env") and not (Path(root) / name).is_symlink():
+            raise ValueError(f"{name} is ignored by Git and would be lost. Move it first.")
+    head = git("rev-parse", "HEAD")
+    # GitHub only knows a pushed commit, so an answer also proves the push.
+    found = subprocess.run(["gh", "api", f"repos/{{owner}}/{{repo}}/commits/{head}/pulls"], cwd=root,
+                           capture_output=True, text=True, timeout=30)
+    pulls = json.loads(found.stdout) if found.returncode == 0 else []
+    if not any(pr["state"] == "open" or pr.get("merged_at") for pr in pulls):
+        raise ValueError(f"No open or merged PR on GitHub has commit {head[:9]}. Push it and open the PR first.")
+    main = git("worktree", "list", "--porcelain", "-z").split("\0")[0].removeprefix("worktree ")
+    os.chdir(main)
+    subprocess.run(["git", "worktree", "remove", root], check=True)  # Never --force.
+    print(f"Removed {root}. The branch stays. Continue from {main}")
+
+
 HELD_CLOSE = re.compile(r'cannot close (\S+): assignee is "([^"]+)", '
                         r'(?:actor is "[^"]+"|and the server did not accept this caller as the assignee); reclaim or use --force to override')
 
@@ -1291,9 +1319,17 @@ def main(machine, binary, args):
         return groom(binary, args[1:])
     touch_named_claims(args[1:])
     if args[:1] == ["worktree"]:
-        if len(args) != 2 or args[1] in ("--help", "-h"):
-            print("Usage: dibs worktree <id> (after claiming a repo task with this CLI)", file=sys.stderr)
+        done = args[1:2] == ["--done"] and len(args) <= 3
+        if not done and (len(args) != 2 or args[1].startswith("-")):
+            print("Usage: dibs worktree <id> (after claiming a repo task with this CLI)\n"
+                  "       dibs worktree --done [path] (once its PR is open: remove the worktree)", file=sys.stderr)
             return 0 if args[1:] in (["--help"], ["-h"]) else 2
+        if done:
+            try:
+                return finish_worktree(args[2] if len(args) == 3 else ".")
+            except (ValueError, KeyError, OSError, subprocess.SubprocessError) as error:
+                print(f"Worktree kept: {error}", file=sys.stderr)
+                return 1
         try:
             return task_worktree(binary, args[1])
         except (ValueError, KeyError, OSError, subprocess.SubprocessError) as error:

@@ -61,6 +61,8 @@ what counts as the public interface.
 
 ### Added
 
+- `dibs worktree --done [path]` removes a worktree once its PR is open. It
+  refuses if work is uncommitted or not in an open or merged PR (hub-s6ypu).
 - MCP and HTTP `update` can correct `acceptance_criteria` under the same
   revision and claim checks as other edits. Omit the field to keep it.
 - Filter `dibs activity` with `--label` (all) and `--label-any` (any). Repeat a
