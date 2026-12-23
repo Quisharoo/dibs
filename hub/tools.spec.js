@@ -7,9 +7,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createAutomationApp, mountTasks } from './automation.js';
-import { spaceInstructions } from './connector.js';
-import { LOOPBACK, createGatewayServer } from './http.js';
+import { registerSpaces, spaceInstructions } from './connector.js';
+import { LOOPBACK, createGatewayApp, createGatewayServer } from './http.js';
 import { parseGate } from './human-gate.js';
+import { serveMcp } from './mcp.js';
 import { projectLabelRule, refusal } from './policy.js';
 import {
   ToolError,
@@ -770,5 +771,81 @@ test('list passes closure windows and brief through with the paging cursor', asy
     'list',
     'reader',
     args
+  );
+});
+
+test('work__ready opts into brief rows without changing truncation or show', async (t) => {
+  const rows = Array.from({ length: 5 }, (_, i) => ({
+    id: 'hub-test' + i,
+    title: 'Task ' + i,
+    priority: i,
+    labels: ['repo:dibs', 'queue']
+  }));
+  const detail = { description: 'd'.repeat(2500), notes: 'n'.repeat(1000) };
+  const full = rows.map((row) => ({ ...row, ...detail }));
+  const tools = ['ready', 'show'];
+  /** @type {import('./tools.js').Gateway} */
+  const gateway = async (name, actor, { path, params }) => {
+    if (path === '/issues/hub-test0') return full[0];
+    assert.equal(path, '/ready');
+    assert.deepEqual(params?.label, ['repo:dibs']);
+    assert.equal(params?.limit, 5);
+    return {
+      items: params?.brief === 'true' ? rows : full,
+      has_more: !params?.label_any
+    };
+  };
+  const app = createGatewayApp();
+  app.post('/mcp', (req, res) =>
+    serveMcp(req, res, (server) =>
+      registerSpaces(server, [{ name: 'work', tools, gateway }], 'reader', {
+        work: tools
+      })
+    )
+  );
+  const server = createGatewayServer(app).listen(0, LOOPBACK);
+  t.after(() => {
+    server.close();
+  });
+  await once(server, 'listening');
+  const addr = server.address();
+  assert(addr && typeof addr === 'object');
+  /** @param {string} name
+   * @param {object} args */
+  const call = async (name, args) => {
+    const reply = await fetch('http://127.0.0.1:' + addr.port + '/mcp', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream'
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name, arguments: args }
+      })
+    });
+    const { result } = await reply.json();
+    assert.ok(!result.isError, result.content[0].text);
+    return result.content[0].text;
+  };
+  const args = { label: ['repo:dibs'], limit: 5 };
+  const original = await call('work__ready', args);
+  assert.deepEqual(JSON.parse(original), { items: full, has_more: true });
+  assert.equal(await call('work__ready', { ...args, brief: false }), original);
+  const brief = await call('work__ready', { ...args, brief: true });
+  assert.deepEqual(JSON.parse(brief), { items: rows, has_more: true });
+  assert.ok(brief.length < original.length / 10);
+  // An exact fit is a full page too. Only core knows whether another row exists.
+  const exact = await call('work__ready', {
+    ...args,
+    label_any: ['queue'],
+    brief: true
+  });
+  assert.deepEqual(JSON.parse(exact), { items: rows, has_more: false });
+  assert.deepEqual(
+    JSON.parse(await call('work__show', { id: rows[0].id })),
+    full[0]
   );
 });
