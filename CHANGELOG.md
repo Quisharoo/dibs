@@ -33,6 +33,10 @@ what counts as the public interface.
 
 ### Added
 
+- MCP `activity` accepts `label` and `label_any` just like `list` and `ready`.
+  Filters apply before each section’s page limit. Human gates match their own
+  labels. Omit both filters for the whole Space.
+
 - Agent guidance says how to open the session behind a past task, with any
   session tool or none (hub-zqs9n, hub-inuph).
 
