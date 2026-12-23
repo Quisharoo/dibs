@@ -21,8 +21,13 @@ async function seen(directory) {
   }
 }
 
+/** @type {Promise<void>} */
+let queue = Promise.resolve();
+
 /**
- * Record the client release a machine reported with its identity check.
+ * Record the client release a machine reported with its identity check. One
+ * process serves every listener, so reports queue here: each rewrites the
+ * whole file, and two at once would drop one.
  *
  * @param {string} directory
  * @param {string} actor
@@ -36,6 +41,19 @@ export async function recordClient(
   now = Date.now()
 ) {
   if (typeof release !== 'string' || !RELEASE.test(release)) return;
+  const run = queue.then(() => record(directory, actor, release, now));
+  // A failed write must not fail the reports behind it.
+  queue = run.catch(() => {});
+  return run;
+}
+
+/**
+ * @param {string} directory
+ * @param {string} actor
+ * @param {string} release
+ * @param {number} now
+ */
+async function record(directory, actor, release, now) {
   const all = await seen(directory);
   const last = all[actor];
   if (last?.release === release && now - Date.parse(last.seen) < REFRESH_MS)
