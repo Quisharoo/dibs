@@ -885,7 +885,11 @@ def review_status(repo, apply):
             verdict = ("success", f"{author}: Codex does not review this author")
         else:
             generated = generated_hook(repo, pr)
-            required = not generated and needs_review(repo, pr.get("baseRefOid"), sha, scopes)
+            # An open finding keeps Codex in charge even after the diff leaves the
+            # review paths: only its clean re-review of the head resolves the thread
+            # (decision 0001), and without one onemore#3450 sat red for a day.
+            required = not generated and (needs_review(repo, pr.get("baseRefOid"), sha, scopes)
+                                          or bool(thread_blockers(repo, pr["number"])))
             if required:
                 blockers, carried = review_blockers(repo, pr["number"], sha, base, apply)
                 clear = (f"Identical PR diff to Codex-reviewed {carried}" if carried

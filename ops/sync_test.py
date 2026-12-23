@@ -573,7 +573,7 @@ class AutoMerge(unittest.TestCase):
                 return {"commits": commits, "total_commits": len(commits),
                         "merge_base_commit": {"sha": ancestor}}
             if "/compare/" in path:
-                self.assertEqual(path, "repos/o/r/compare/base-sha...abc")
+                self.assertRegex(path, r"^repos/o/r/compare/base-sha\.\.\.[0-9a-f]+$")
                 if files is None:
                     raise RuntimeError("gh api exited 1")
                 return {"files": [{"filename": f} if isinstance(f, str) else f for f in files]}
@@ -947,11 +947,35 @@ class AutoMerge(unittest.TestCase):
 
     def test_out_of_scope_changes_cannot_clear_an_open_finding(self):
         pr = {"number": 7, "headRefOid": "abc", "baseRefOid": "base-sha"}
-        for resolved, expected in [(False, "failure"), (True, "success")]:
+        for resolved, expected in [(False, "pending"), (True, "success")]:
             _, writes, _, _ = self.gh([pr], review=None, threads=[(sync.CODEX, resolved)],
                                       scope='{"paths": ["shared/*"]}', files=["README.md"])
             sync.review_status("o/r", True)
             self.assertEqual(writes[0]["state"], expected)
+
+    def test_a_finding_open_after_the_diff_leaves_scope_goes_back_to_codex(self):
+        # onemore#3450: the fix moved the diff out of review scope, so Codex was never
+        # asked again and the thread it raised on the earlier commit blocked for a day.
+        head = "abcdef1234"
+        pr = {"number": 7, "headRefOid": head, "baseRefOid": "base-sha", "author": {"login": sync.AUTO_MERGE_AUTHOR}}
+        old = (sync.CODEX, False, "0ld0ld0ld0")
+        out = dict(scope='{"paths": ["shared/*"]}', files=["README.md"], threads=[old])
+        _, writes, _, _ = self.gh([pr], reviewed="0ld0ld0ld0", **out)
+        sync.review_status("o/r", True)
+        self.assertEqual([w["state"] for w in writes if "state" in w], ["pending"])
+        asks = [w["body"] for w in writes if "body" in w]
+        self.assertEqual(len(asks), 1)
+        self.assertIn(sync.REVIEW_REQUEST.format(sha=head), asks[0])
+        self.assertFalse([w for w in writes if "resolved" in w])
+        _, writes, _, _ = self.gh([pr], reviewed="0ld0ld0ld0", receipts=[head], **out)
+        sync.review_status("o/r", True)
+        self.assertEqual([w["resolved"] for w in writes if "resolved" in w], ["T0"])
+        self.assertEqual([w["state"] for w in writes if "state" in w], ["success"])
+        raised_on_head = dict(out, threads=[(sync.CODEX, False, head)])
+        _, writes, _, _ = self.gh([pr], reviewed=head, receipts=[head], **raised_on_head)
+        sync.review_status("o/r", True)
+        self.assertEqual([w["state"] for w in writes if "state" in w], ["failure"])
+        self.assertFalse([w for w in writes if "resolved" in w])
 
     def test_rebase_and_branch_update_carry_only_the_same_net_diff(self):
         old, new = "a" * 40, "b" * 40
