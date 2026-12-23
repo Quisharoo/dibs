@@ -371,6 +371,9 @@ activity_matches_ready() {
 }
 check 'activity uses the same actionable page as dibs ready' activity_matches_ready
 
+node "$here/parity.mjs" "$client_bin"
+node "$here/shared-work.mjs" "$work" "$project" "$core_port"
+
 if ((failures)); then
   echo "$failures contract check(s) failed. Logs:" >&2
   tail -n 15 "$work/gateway.log" "$work/core.log" >&2

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { z } from 'zod';
-import { activity } from './activity.js';
+import { activity, readyFilters } from './activity.js';
 import { readTokenFile } from './cache.js';
 import { ClaimConflict, guardClaim } from './claim-guard.js';
 import {
@@ -396,12 +396,16 @@ const TOOLS = Object.freeze({
     })
   ),
   ready: tool(
-    'List unblocked issues ready for work. Set brief to omit long text. If has_more is true, narrow the filters or raise limit (max 100). There is no cursor.',
+    'List actionable issues as in dibs ready. Excludes epics and parked work unless the parked label is requested (epics stay excluded). Set brief to omit long text. If has_more is true, narrow the filters or raise limit (max 100). There is no cursor.',
     { ...labelFilters, brief: z.boolean().optional(), limit: LIMIT },
     (params) => ({
       method: 'GET',
       path: '/ready',
-      params: { ...params, brief: params.brief ? 'true' : undefined }
+      params: {
+        ...readyFilters(params),
+        ...params,
+        brief: params.brief ? 'true' : undefined
+      }
     })
   ),
   create: tool(
