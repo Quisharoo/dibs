@@ -150,6 +150,28 @@ test('gate refuses an incomplete reason with parseGate’s message', async (t) =
   assert.equal(requests.length, 0);
 });
 
+test('a review-only connector dispatches with the owner-review mark', async (t) => {
+  const { gateway, requests } = await core(
+    t,
+    '{"dispatch_labels":["dispatch"],"dispatch_actors":["pro"],"dispatch_review_actors":["claude-app"]}'
+  );
+  await invokeTool(gateway, 'label', 'claude-app', {
+    id: 'hub-x',
+    add: ['dispatch']
+  });
+  assert.deepEqual(requests[0].body.patch, {
+    add_labels: ['dispatch', 'external-input']
+  });
+  await assert.rejects(
+    invokeTool(gateway, 'label', 'claude-app', {
+      id: 'hub-x',
+      remove: ['external-input']
+    }),
+    /may not remove external-input/
+  );
+  assert.equal(requests.length, 1);
+});
+
 test('label adds and removes labels, and keeps dispatch labels to dispatch machines', async (t) => {
   const { gateway, requests } = await core(
     t,

@@ -291,6 +291,29 @@ refused 'dispatch guard: update add_labels cannot add a dispatch label' 'may not
   abuse -X PATCH --data '{"patch":{"add_labels":["ci-review"]}}' "$g/issues/$target"
 refused 'dispatch guard: batchApply update cannot add a dispatch label' 'may not add dispatch' \
   abuse --data '{"items":[{"kind":"update","update":{"target":{"id":"'"$target"'"},"patch":{"labels":["dispatch"]}}}]}' "$g/issues:batchApply"
+# Core must not turn a spelling the guard ignores into the label itself.
+for spelling in 'dispatch ' 'Dispatch'; do
+  abuse -X PATCH --data "$(jq -nc --arg l "$spelling" '{patch:{add_labels:[$l]}}')" "$g/issues/$target" > /dev/null 2>&1 || true
+done
+check 'dispatch guard: a near spelling never becomes the label' jq -e \
+  '.[0].labels | index("dispatch") == null' <<< "$(bd show "$target" --json)"
+# A review-only machine may dispatch, but the bead keeps the mark that holds
+# its PR for the owner.
+jq '.dispatch_labels=["dispatch","ci-review"] | .dispatch_actors=["someone-else"] | .dispatch_review_actors=["ct"]' \
+  "$work/config/policy.save" > "$work/config/policy.json"
+reviewed=$(bd create 'review-only dispatch' -d probe --acceptance 'marked' -l dispatch,repo:contract --json | jq -er .id)
+marked() {
+  bd show "$reviewed" --json | jq -e '.[0].labels | index("dispatch") != null and index("external-input") != null'
+}
+check 'review-only create is marked for the owner' marked
+refused 'review-only machine cannot remove the mark' 'may not remove external-input' \
+  bd update "$reviewed" --remove-label external-input
+refused 'review-only machine cannot replace the labels without the mark' 'may not remove external-input' \
+  bd update "$reviewed" --set-labels dispatch,repo:contract
+abuse -X PATCH --data '{"patch":{"Remove_Labels":["external-input"]}}' "$g/issues/$reviewed" > /dev/null 2>&1 || true
+abuse -X PATCH --data '{"patch":{"remove_labels":["external-input "]}}' "$g/issues/$reviewed" > /dev/null 2>&1 || true
+check 'the mark survives other spellings' marked
+bd close "$reviewed" --reason 'contract probe done' > /dev/null
 mv -f "$work/config/policy.save" "$work/config/policy.json"
 
 # Query core through the gateway without the wrapper's parked-label exclusion.

@@ -4,7 +4,8 @@
 // parent's other labels itself and leaves `dispatch` to an explicit request.
 import { createdIssues } from './policy.js';
 
-/** Labels a child gets only when its creator names them. */
+/** Labels a child gets only when its creator names them, beside the policy's
+ * dispatch_labels: a copied one would skip the policy check on who adds them. */
 export const NOT_INHERITED = ['dispatch'];
 
 /** @param {Record<string, unknown>} item */
@@ -22,13 +23,20 @@ function parentOf(item) {
 
 /**
  * Replace core's label inheritance with an explicit list that leaves out
- * NOT_INHERITED, in place. A label the caller passed is always kept.
+ * NOT_INHERITED and `dispatchLabels`, in place. A label the caller passed is always kept.
  *
  * @param {string} operation
  * @param {Record<string, unknown>} input
  * @param {(id: string) => Promise<unknown>} read - Core's view of an issue.
+ * @param {string[]} [dispatchLabels]
  */
-export async function inheritLabels(operation, input, read) {
+export async function inheritLabels(
+  operation,
+  input,
+  read,
+  dispatchLabels = []
+) {
+  const explicit = [...NOT_INHERITED, ...dispatchLabels];
   for (const item of createdIssues(operation, input)) {
     if (item.inherit_labels_from_parent !== true) continue;
     const parent = parentOf(item);
@@ -36,7 +44,7 @@ export async function inheritLabels(operation, input, read) {
     if (!parent) continue;
     const shown = /** @type {{labels?: unknown} | null} */ (await read(parent));
     const copied = (Array.isArray(shown?.labels) ? shown.labels : []).filter(
-      (label) => typeof label === 'string' && !NOT_INHERITED.includes(label)
+      (label) => typeof label === 'string' && !explicit.includes(label)
     );
     const own = Array.isArray(item.labels) ? item.labels : [];
     item.labels = [...new Set([...own, ...copied])];

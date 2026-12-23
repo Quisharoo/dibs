@@ -47,6 +47,26 @@ const external = {
   metadata: { inbox_follow_up: 'external' }
 };
 
+test("an answer queues a review-only machine's own task with its mark", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'dibs-inbox-review-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await writeFile(join(directory, 'gateway-token'), 'secret\n');
+  await writeFile(
+    join(directory, 'policy.json'),
+    '{"dispatch_labels":["dispatch"],"dispatch_review_actors":["bot"]}'
+  );
+  const { writes, send } = core({
+    'hub-g': { id: 'hub-g', ...blocks('hub-bot', 'hub-pro') },
+    'hub-bot': { id: 'hub-bot', created_by: 'bot/shell/1' },
+    'hub-pro': { id: 'hub-pro', created_by: 'pro/claude/1' }
+  });
+  await resolveWithCore({ directory, send }, 'hub-g', 'Go');
+  assert.deepEqual(
+    writes.slice(0, 2).map((write) => write.body.patch.add_labels),
+    [['dispatch', 'external-input'], ['dispatch']]
+  );
+});
+
 test('an answer reaches the waiting work before the gate closes', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'dibs-inbox-core-'));
   t.after(() => rm(directory, { recursive: true, force: true }));

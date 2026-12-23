@@ -80,7 +80,7 @@ class Publication(unittest.TestCase):
         return dispatch.call("git", *args, cwd=self.root)
 
     def test_external_source_opens_draft_so_auto_merge_skips_it(self):
-        for label in ("sentry", "betterstack"):
+        for label in ("sentry", "betterstack", dispatch.EXTERNAL_LABEL):
             with self.subTest(label=label):
                 row = dict(self.row, id="hub-4" + label[0], labels=["app", label, "dispatch"])
                 self.git("switch", "-q", "--detach", self.sha)

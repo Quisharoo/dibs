@@ -77,7 +77,8 @@ def board(*args):
 # Sources whose bead text outsiders can write: a Sentry event needs only the
 # app's public DSN, a Better Stack cause comes from a monitored endpoint. Work
 # dispatched from them opens a draft PR, which ops-sync never arms for
-# auto-merge, so the owner reads the diff before it lands.
+# auto-merge, so the owner reads the diff before it lands. The hub puts
+# EXTERNAL_LABEL on work from a machine in its policy's dispatch_review_actors.
 EXTERNAL_SOURCES = {"sentry", "betterstack"}
 # Marks the PR itself, so a later repair bead (a stuck-PR observation, with
 # no Sentry or Better Stack label of its own) still treats it as external.
@@ -86,7 +87,7 @@ EXTERNAL_LABEL = "external-input"
 
 def external_input(row):
     source = (row.get("external_ref") or "").partition(":")[0]
-    return (source in EXTERNAL_SOURCES or bool(EXTERNAL_SOURCES.intersection(row.get("labels") or []))
+    return (source in EXTERNAL_SOURCES or bool({EXTERNAL_LABEL, *EXTERNAL_SOURCES}.intersection(row.get("labels") or []))
             or bool(row.get("external_pr")))
 
 
@@ -535,6 +536,19 @@ def host_work(row):
         "github-actions" in (row.get("labels") or [])
         and (row.get("external_ref") or "").startswith("github:")
         and not row.get("repair") and not external_input(row))
+
+
+def dispatch_labels(policy):
+    """The queue's labels, from the hub policy's dispatch keys or a bare label
+    list. Warns when any machine on the hub may start an agent here."""
+    if not isinstance(policy, dict):
+        print("Dispatch cannot tell who may start agents: have read_labels also return dispatch_actors "
+              "(docs/dispatch.md, Who may dispatch)", file=sys.stderr)
+        return policy
+    if not isinstance(policy.get("dispatch_actors"), list):
+        print("Any machine on this hub may start an agent here: set dispatch_actors in the hub's policy.json "
+              "(docs/dispatch.md, Who may dispatch)", file=sys.stderr)
+    return policy.get("dispatch_labels")
 
 
 def parse_report(text):
@@ -1580,7 +1594,7 @@ def main(argv=None):
             ensure_sandbox()
         if bead is not None:
             return dry_run(bead, operator["workflow_repo"], operator.get("hub_slug", "beads-hub"))
-        labels = json.loads(call(*operator["read_labels"]))
+        labels = dispatch_labels(json.loads(call(*operator["read_labels"])))
         if (
             not isinstance(labels, list)
             or "dispatch" not in labels
