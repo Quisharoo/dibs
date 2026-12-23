@@ -17,6 +17,10 @@ const POLICY = z.strictObject({
   // to an agent that holds the operator's keys.
   dispatch_labels: z.array(z.string().min(1)).optional(),
   dispatch_actors: z.array(z.string().min(1)).optional(),
+  // Machines, such as chat bots, that may add those labels only for work the
+  // owner approves. The gateway adds REVIEW_LABEL to the same write, and
+  // ops-dispatch then opens a draft PR, which never merges itself.
+  dispatch_review_actors: z.array(z.string().min(1)).optional(),
   // Machines that may write memories, which every session's prime reads verbatim.
   memory_actors: z.array(z.string().min(1)).optional(),
   // The human-gate format (Principle 5). Absent keeps the built-in decision
@@ -96,6 +100,74 @@ function addedLabels(value, inLabels = false) {
 }
 
 /** @typedef {z.output<typeof POLICY>} Policy */
+
+/** Marks work whose PR waits for the owner: EXTERNAL_LABEL in ops/dispatch.py. */
+export const REVIEW_LABEL = 'external-input';
+
+/**
+ * Whether a machine's dispatched work waits for the owner. The stricter list
+ * wins when a machine is on both.
+ *
+ * @param {Policy | undefined} policy
+ * @param {string} [machine]
+ */
+export function needsReview(policy, machine) {
+  return policy?.dispatch_review_actors?.includes(machine ?? '') ?? false;
+}
+
+/**
+ * Add REVIEW_LABEL, in place, to every list that adds a dispatch label.
+ *
+ * @param {Policy} policy
+ * @param {unknown} value
+ * @param {string} [machine]
+ * @param {boolean} [inLabels]
+ */
+export function markForReview(policy, value, machine, inLabels = false) {
+  if (!needsReview(policy, machine)) return;
+  if (Array.isArray(value)) {
+    if (
+      inLabels &&
+      value.some((label) => policy.dispatch_labels?.includes(label)) &&
+      !value.includes(REVIEW_LABEL)
+    )
+      value.push(REVIEW_LABEL);
+    for (const item of value) markForReview(policy, item, machine, inLabels);
+    return;
+  }
+  for (const [key, item] of Object.entries(record(value) ?? {}))
+    if (!REMOVING.has(key.toLowerCase()) && key !== 'metadata')
+      markForReview(policy, item, machine, inLabels || /label/i.test(key));
+}
+
+/**
+ * Whether an update could take REVIEW_LABEL off an issue: by name, by prefix,
+ * or by replacing the whole label list with one that lacks it. Core reads keys
+ * in any letter case, so this does too.
+ *
+ * @param {unknown} value
+ * @param {string} [key]
+ * @param {boolean} [inLabels]
+ * @returns {boolean}
+ */
+function dropsReview(value, key = '', inLabels = false) {
+  if (Array.isArray(value)) {
+    const labels = value.filter((item) => typeof item === 'string');
+    if (labels.length < value.length)
+      return value.some((item) => dropsReview(item, key, inLabels));
+    if (!inLabels || key === 'add' || key === 'add_labels') return false;
+    if (key === 'remove_prefixes')
+      return labels.some((prefix) => REVIEW_LABEL.startsWith(prefix.trim()));
+    const named = labels.some((label) => label.trim() === REVIEW_LABEL);
+    return REMOVING.has(key) ? named : !named;
+  }
+  return Object.entries(record(value) ?? {}).some(([name, item]) => {
+    const lower = name.toLowerCase();
+    // A new issue has no mark to lose, and user metadata adds no label.
+    if (lower === 'create' || lower === 'metadata') return false;
+    return dropsReview(item, lower, inLabels || lower.includes('label'));
+  });
+}
 
 /** @param {string} directory
  * @param {string} space */
@@ -190,9 +262,21 @@ export function refusal(policy, operation, body, machine) {
         return `Label ${label} is retired. Use ${policy.retired_labels[label]} instead.`;
     }
   }
+  const review = needsReview(policy, machine);
+  const listed = policy.dispatch_actors?.includes(machine ?? '') ?? true;
   if (
-    policy.dispatch_actors &&
-    !policy.dispatch_actors.includes(machine ?? '') &&
+    policy.dispatch_review_actors &&
+    (review || !listed) &&
+    (operation === 'issues.update' || operation === 'issues.batchApply') &&
+    dropsReview(body)
+  )
+    return (
+      `Machine ${machine} may not remove ${REVIEW_LABEL} or replace a label list without it: it keeps dispatched work waiting for the owner. ` +
+      'Use --add-label and --remove-label for other labels.'
+    );
+  if (
+    !listed &&
+    !review &&
     addedLabels(body).some((label) => policy.dispatch_labels?.includes(label))
   )
     return (

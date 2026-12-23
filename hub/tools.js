@@ -12,7 +12,13 @@ import {
   unlinkedReference
 } from './human-gate.js';
 import { FORGED_ANSWER, forgesAnswer } from './inbox.js';
-import { createRules, invalidPolicy, loadPolicy, refusal } from './policy.js';
+import {
+  createRules,
+  invalidPolicy,
+  loadPolicy,
+  markForReview,
+  refusal
+} from './policy.js';
 
 /** @import { CallToolResult } from '@modelcontextprotocol/server' */
 /** @import { McpServer } from '@modelcontextprotocol/server' */
@@ -124,6 +130,8 @@ export function createGateway(tokenFile, project_id, port, policyFile) {
     if (rules && operation) {
       const reason = refusal(rules, operation, body, actor);
       if (reason) throw new ToolError(reason, 400);
+      body = structuredClone(body);
+      markForReview(rules, body, actor);
     }
     if (
       body &&

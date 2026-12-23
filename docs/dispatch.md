@@ -2,14 +2,22 @@
 
 The hub owns the queue. The operator supplies a local
 `~/.config/beads-hub/dispatch.json` with a default repository and an argument
-array that reads just the gateway policy's dispatch labels. For example:
+array that reads just the gateway policy's dispatch keys. For example:
 
 ```json
 {
   "workflow_repo": "example-owner/app",
-  "read_labels": ["jq", "-c", ".dispatch_labels", "/path/to/policy.json"]
+  "read_labels": [
+    "jq",
+    "-c",
+    "{dispatch_labels, dispatch_actors}",
+    "/path/to/policy.json"
+  ]
 }
 ```
+
+Before the first run, decide [who may dispatch](#who-may-dispatch). By default
+any machine on the hub can start an agent here.
 
 Install `ops/run-latest.sh` as `~/.local/bin/beads-run-latest` and run
 `ops/install-dispatch.sh` in the permanent checkout. Switch launchd only when
@@ -27,6 +35,44 @@ line to its [`conventions.md`](beads-hub.md#conventions):
 ```markdown
 - Unattended work: label it `dispatch`. It runs headlessly and exits when done.
 ```
+
+## Who may dispatch
+
+A dispatch label starts an agent on this machine, and its PR can merge without
+you. Limit who can add one in the hub's
+[`policy.json`](beads-hub.md#write-policy):
+
+```json
+{
+  "dispatch_labels": ["dispatch", "ci-review", "github-actions"],
+  "dispatch_actors": ["owner-machine", "hub-machine"],
+  "dispatch_review_actors": ["chat-bot"]
+}
+```
+
+- `dispatch_labels`: the labels dispatch picks work up by. Without it the other
+  two keys do nothing.
+- `dispatch_actors`: machines that may add them. The hub refuses the label from
+  any other machine, which can still create the bead. Include the machine that
+  runs ops-sync. **Without this key, any machine may dispatch**, and each
+  dispatch run says so in its log.
+- `dispatch_review_actors`: machines that may add them only for work you
+  approve. The hub adds the `external-input` label in the same write, and
+  dispatch opens the PR as a draft. Drafts never merge themselves: read the
+  diff, then mark the PR ready or close it. Only a machine in `dispatch_actors`
+  can remove the label. A machine on both lists is treated as review-only.
+
+Use machine names as the hub's owner page shows them. Edits need no restart.
+
+If `read_labels` returns only the list of labels, dispatch still runs, but logs
+that it can't tell who may dispatch. Use the command above instead.
+
+A machine without the label can still edit the text of open beads, including
+ones already queued. The draft rule covers work a listed machine queues, and its
+own beads that your answer to a question queues. It doesn't cover its edits to
+beads queued by others. Workers also read whatever logins you gave them, before
+any PR exists. Run them under a separate account (`worker_user` in
+[Dispatch lifecycle](#dispatch-lifecycle)) with only what they need.
 
 ## Launchd heartbeats
 
@@ -185,10 +231,12 @@ One run starts at most 12 beads. Optional `dispatch.json` settings:
   `git apply` on the patch.
 - Work from a `sentry` or `betterstack` bead opens a draft PR: outsiders can
   write that text (a Sentry event needs only the app's public DSN), so it never
-  merges itself. Dispatch checks both the source label and the external
-  reference. Before pushing a repair to a ready PR, dispatch returns it to draft
-  and confirms the same head is still open as a draft. Review the new diff, then
-  mark the draft ready or close it.
+  merges itself. So does work queued by a machine in
+  [`dispatch_review_actors`](#who-may-dispatch). Dispatch checks the source
+  label, the `external-input` label and the external reference. Before pushing a
+  repair to a ready PR, dispatch returns it to draft and confirms the same head
+  is still open as a draft. Review the new diff, then mark the draft ready or
+  close it.
 
 - Dispatch records the Codex session that did the work in
   metadata.worker_session. `claimed_via.session` is the supervisor's own run.

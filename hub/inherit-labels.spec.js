@@ -33,6 +33,14 @@ test('an explicit dispatch label is kept with the copied ones', async () => {
   assert.deepEqual(input.labels, ['dispatch', 'repo:dibs', 'ops']);
 });
 
+test('a child copies none of the policy dispatch labels', async () => {
+  /** @type {Body} */
+  const input = { parent: 'p', inherit_labels_from_parent: true };
+  const parent = async () => ({ labels: ['ci-review', 'dispatch', 'ops'] });
+  await inheritLabels('issues.create', input, parent, ['ci-review']);
+  assert.deepEqual(input.labels, ['ops']);
+});
+
 test('batch creates get the same treatment; other writes pass untouched', async () => {
   /** @type {{items: Body[]}} */
   const batch = {

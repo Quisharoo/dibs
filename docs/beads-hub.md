@@ -629,6 +629,11 @@ writes. `dibs prime` shows the machine that last wrote each memory through the
 gateway. Entries stored before attribution display an unknown author until an
 authorized machine updates them.
 
+If you run dispatch, set `dispatch_labels` and `dispatch_actors` too. Without
+them any machine on the hub can start an agent. `dispatch_review_actors` lets a
+chat bot start one whose PR waits for you. See
+[Who may dispatch](dispatch.md#who-may-dispatch).
+
 Revisit if: acceptance criteria turn into filler ("done when done"), or refusals
 in the gateway log mostly hit quick notes rather than real work. Then narrow the
 rule (for example to bugs and P1/P2) instead of adding exceptions.

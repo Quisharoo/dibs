@@ -1,3 +1,4 @@
+import contextlib
 import io
 import os
 import select
@@ -730,6 +731,18 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
                 with d.lock(home):
                     self.assertEqual(d.main([]), 1)
                 self.assertEqual([x.args[0]["id"] for x in start.call_args_list], ["urgent", "hub-43", "new"])
+
+    def test_dispatch_labels_warn_when_any_machine_may_dispatch(self):
+        for policy, warning in (
+            (dict(dispatch_labels=["dispatch"], dispatch_actors=["pro"]), ""),
+            (dict(dispatch_labels=["dispatch"], dispatch_actors=[]), ""),
+            (dict(dispatch_labels=["dispatch"], dispatch_actors=None), "Any machine on this hub may start"),
+            (["dispatch"], "cannot tell who may start"),
+        ):
+            with self.subTest(policy=policy), contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(d.dispatch_labels(policy), ["dispatch"])
+                self.assertIn(warning, err.getvalue())
+                self.assertEqual(bool(warning), bool(err.getvalue()))
 
     def test_main_uses_current_revision(self):
         row = task(pr=6, repo="org/app")

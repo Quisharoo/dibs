@@ -13,6 +13,14 @@ what counts as the public interface.
 
 ### Security
 
+- `dispatch_review_actors` in `policy.json` lets named machines, such as chat
+  bots, dispatch work whose PR stays a draft until the owner approves it.
+  Dispatch now warns when `dispatch_actors` is unset, which lets any machine on
+  the hub start an agent. To let it check, have `read_labels` return
+  `{dispatch_labels, dispatch_actors}`; a bare label list still works
+  (hub-7zw3x).
+- A child bead no longer copies any label in `dispatch_labels` from its parent,
+  not just `dispatch` (hub-7zw3x).
 - With `worker_user` set, `host_worker` runs as that account instead of the
   operator, and dispatch then takes `needs:host` beads. Dispatch drops any
   `.git` the worker wrote before it runs git itself. Without `worker_user`

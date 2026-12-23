@@ -14,6 +14,7 @@ import { liftAcceptance } from './lift-acceptance.js';
 import {
   invalidPolicy,
   loadPolicy,
+  markForReview,
   optionalPolicy,
   policyPath,
   refusal
@@ -470,6 +471,7 @@ function mountGateway(app, directory, send, options) {
         liftAcceptance(operation, input);
         const reason = policy && refusal(policy, operation, input, actor);
         if (reason) return refuse(res, 400, 'invalid_argument', reason);
+        if (policy) markForReview(policy, input, actor);
         if (operation === 'issues.addComment') input.author = holder;
         else if (operation !== 'memories.remember') input.actor = holder;
         /** @param {string} id */
@@ -487,11 +489,16 @@ function mountGateway(app, directory, send, options) {
           });
         };
         try {
-          await inheritLabels(operation, input, async (id) => {
-            const shown = await readIssue(id);
-            if (!shown.ok) throw new Error();
-            return shown.json();
-          });
+          await inheritLabels(
+            operation,
+            input,
+            async (id) => {
+              const shown = await readIssue(id);
+              if (!shown.ok) throw new Error();
+              return shown.json();
+            },
+            policy?.dispatch_labels
+          );
         } catch {
           return refuse(
             res,
