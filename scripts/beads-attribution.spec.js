@@ -419,44 +419,85 @@ assert actor(10)[1]["session"] == "job-42"
 `);
 });
 
-test('a Pi Roam worker holds the claim across separate terminal calls', (t) => {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'bdh-roam-')));
+test('an agent holds its claim across separate terminal calls', (t) => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'bdh-agent-')));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const session = '01a2a1e8-9e13-759b-9808-4baa1aa4288f';
   const store = join(dir, 'workers', session, 'store.sqlite');
-  const worker = join(dir, 'pi-roam', 'dist', 'worker.js');
+  const roam = join(dir, 'pi-roam', 'dist', 'worker.js');
+  const unknown = join(dir, 'unknown-agent.js');
   const probe = join(dir, 'probe.py');
   mkdirSync(dirname(store), { recursive: true });
-  mkdirSync(dirname(worker), { recursive: true });
+  mkdirSync(dirname(roam), { recursive: true });
   writeFileSync(store, '');
   writeFileSync(
     probe,
     `import json, os, runpy, sys
 m = runpy.run_path(sys.argv[1])
-process, tool = m["owner"](os.getppid(), m["processes"]("-ax"))
+process, tool = m["owner"](os.getppid(), m["processes"]("-ax"), caller=os.environ.get("BEADS_CALLER"))
 actor, metadata = m["identity"]("desk", os.environ, process, tool)
-print(json.dumps([process.pid, actor, metadata["session"]]))
+print(json.dumps([process.pid, actor, metadata.get("session")]))
 `
   );
   // The trailing command keeps each shell alive as the probe's parent.
-  writeFileSync(
-    worker,
-    `const { execFileSync } = require('node:child_process');
+  const agent = `const { execFileSync } = require('node:child_process');
 require('node:fs').openSync(${JSON.stringify(store)}, 'r');
 const run = () => JSON.parse(execFileSync('bash', ['-c', 'python3 "$0" "$1"; true', ${JSON.stringify(probe)}, ${JSON.stringify(script)}]));
 console.log(JSON.stringify([process.pid, run(), run()]));
-`
-  );
-  const [pid, first, second] = JSON.parse(
-    execFileSync(process.execPath, [worker], {
-      encoding: 'utf8',
-      env: { PATH: process.env.PATH, REX_LABEL: 'shared' }
-    })
-  );
-  assert.deepEqual(first, second);
-  assert.equal(first[0], pid);
-  assert.match(first[1], /^desk\/pi\/[a-f0-9]{12}$/);
-  assert.equal(first[2], session);
+`;
+  writeFileSync(roam, agent);
+  writeFileSync(unknown, agent);
+  /** @param {string} file @param {Record<string, string>} env */
+  const holder = (file, env) => {
+    const [pid, first, second] = JSON.parse(
+      execFileSync(process.execPath, [file], {
+        encoding: 'utf8',
+        env: { PATH: process.env.PATH, ...env }
+      })
+    );
+    assert.deepEqual(first, second);
+    assert.equal(first[0], pid);
+    return first.slice(1);
+  };
+  const [actor, found] = holder(roam, { REX_LABEL: 'shared' });
+  assert.match(actor, /^desk\/pi\/[a-f0-9]{12}$/);
+  assert.equal(found, session);
+  const named = () => holder(unknown, { BEADS_CALLER: 'new-agent' })[0];
+  const one = named();
+  assert.match(one, /^desk\/new-agent\/[a-f0-9]{12}$/);
+  assert.notEqual(one, named());
+});
+
+test('ties a claim to what launched a one-off shell, and warns when it must guess', () => {
+  python(`
+owner, warning, P = m["owner"], m["claim_warning"], m["Process"]
+def held(*chain):
+    tree = {100 - n: P(100 - n, 99 - n, "start", "S", name) for n, (name, _) in enumerate(chain)}
+    lines = {100 - n: line for n, (_, line) in enumerate(chain)}
+    process, tool = owner(100, tree, lambda pids: lines)
+    return process.executable, process.pid, warning(process, tool, {}, lambda pids: lines) or ""
+once, node, terminal = ("bash", "/bin/bash -c dibs ready; true"), ("node", "node agent.js"), ("zsh", "-zsh")
+assert held(once, node, terminal)[:2] == ("node", 99)
+assert "node" in held(once, node, terminal)[2]
+assert held(("sh", "sh --norc -lc x"), once, node)[:2] == ("node", 98)
+assert held(("python3", "python3 tool.py"), once, node)[:2] == ("node", 98)
+# A terminal, and a script with its own shell, hold their claims as before.
+assert held(terminal, ("login", "login"), ("Terminal", "Terminal")) == ("zsh", 100, "")
+assert held(once, terminal) == ("zsh", 99, "")
+assert held(("bash", "bash job.sh -c"), node) == ("bash", 100, "")
+# An agent that names itself is not its outer agent, unless that ran the command.
+inner = {100: P(100, 99, "s", "S", "bash"), 99: P(99, 98, "s", "S", "node"), 98: P(98, 97, "s", "S", "claude")}
+lines = lambda pids: {100: once[1], 99: node[1], 98: "claude"}
+assert owner(100, inner, lines)[1] == "claude"
+assert owner(100, inner, lines, "claude")[1] == "claude"
+assert owner(100, inner, lines, "new-agent") == (inner[99], None)
+direct = {100: P(100, 98, "s", "S", "bash"), 98: inner[98]}
+assert owner(100, direct, lines, "new-agent") == (inner[98], None)
+name, pid, text = held(once)
+assert (name, pid) == ("bash", 100) and "no lasting process" in text
+assert "no lasting process" in warning(None, None, {})
+assert warning(P(9, 1, "start", "S", "node"), None, {"session": "one"}, lambda pids: {}) is None
+`);
 });
 
 test('rewrites implicit and self-assigned in-progress updates as leased claims', () => {
@@ -896,7 +937,7 @@ with TemporaryDirectory() as directory:
 `);
 });
 
-test('explicit caller metadata wins over nested agents without expanding lease tools', () => {
+test('explicit caller metadata wins over nested agents and names the holder', () => {
   python(`
 env = {"BEADS_CALLER":"grok","BEADS_CALLER_SESSION":"job-42","CODEX_THREAD_ID":"outer","REX_LABEL":"shared"}
 actor, metadata = m["identity"]("desk",env,None,"codex")
@@ -904,7 +945,10 @@ assert actor.startswith("desk/grok/")
 assert metadata == {"machine":"desk","caller":"grok","session":"job-42"}
 env["BEADS_CALLER"] = "custom-service"
 actor, metadata = m["identity"]("desk",env,None,"codex")
-assert actor.startswith("desk/shell/") and metadata["caller"] == "custom-service"
+assert actor.startswith("desk/custom-service/") and metadata["caller"] == "custom-service"
+for name, shown in (("Grok Bot", "grok-bot"), ("a/b.c", "a-b-c"), ("x" * 40, "x" * 32), ("2fast", "shell"), ("../", "shell")):
+    actor, metadata = m["identity"]("desk",{**env, "BEADS_CALLER": name},None,"codex")
+    assert actor.split("/")[1] == shown and actor.count("/") == 2 and metadata["caller"] == name, actor
 del env["BEADS_CALLER_SESSION"]
 assert "session" not in m["identity"]("desk",env,None,"codex")[1]
 `);

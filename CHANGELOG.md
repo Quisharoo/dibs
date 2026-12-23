@@ -18,6 +18,14 @@ what counts as the public interface.
 
 ### Added
 
+- Any CLI agent can use `dibs` under its own name. Set `BEADS_CALLER` and the
+  holder shows it, for example `pro/my-agent/…` instead of `pro/shell/…`. A
+  claim made from a one-off command shell is now held by the program that
+  launched the shell, so it lasts across terminal calls. `dibs` warns when it
+  cannot find one, or when several sessions might share it. A job that holds a
+  claim under a custom name while its client updates cannot close it; the claim
+  lapses when the job ends. Deploy the hub first (hub-3ajz3).
+
 - `dibs` recognises Pi and Pi Roam. Their claims show as `pi` with the Pi
   session, and each Pi Roam session has its own holder that lasts across
   terminal calls and worker restarts. Clients update from the hub, so deploy the
