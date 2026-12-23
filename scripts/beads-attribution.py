@@ -26,6 +26,8 @@ ROAM_STORE = re.compile(r"/workers/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})
 REX_LABELS = ("REX_BLOCK_LABEL", "REX_PANE_LABEL", "REX_AGENT_LABEL",
               "REX_SESSION_LABEL", "REX_LABEL", "REX_SESSION_NAME")
 SHELLS = {"bash", "zsh", "sh", "fish", "dash", "ksh", "tcsh", "csh", "nu"}
+# A shell started to run one command, as agents do for each terminal call.
+ONE_OFF = re.compile(r"\S+(?:\s+-[-\w]+)*?\s+-\w*c(?:\s|$)")
 HEARTBEAT_SECONDS = 60
 LIVENESS_SECONDS = 3
 # A claim also lapses when its holder has not named the bead in a bdh command
@@ -66,29 +68,53 @@ def commands(pids):
     return {int(row[0]): row[1].rstrip() for row in rows if len(row) == 2}
 
 
-def owner(parent, ancestors, commands=commands):
-    first = ancestors.get(parent) if parent > 1 else None
-    shell = agent = None
-    others = []
+def owner(parent, ancestors, commands=commands, caller=None):
+    # An agent that names itself may run inside a known one. That outer agent
+    # is then only another process, not the holder.
+    named = bool(caller) and caller not in AGENT_ENV
+    agent = None
+    chain = []
     while parent > 1 and parent in ancestors:
         process = ancestors[parent]
-        if process.executable in AGENT_ENV:
+        if not named and process.executable in AGENT_ENV:
             agent = process
             break
-        if process.executable not in SHELLS:
-            others.append(process)
-        elif shell is None:
-            shell = process
+        chain.append(process)
         parent = process.parent
+    shell = next((n for n, process in enumerate(chain) if process.executable in SHELLS), None)
+    # Known agents usually have only shells below them, which need no lookup.
+    lines = {}
+    if chain and (not agent or any(process.executable not in SHELLS for process in chain)):
+        lines = commands([process.pid for process in chain])
+    # A one-off shell ends with its command. Whatever launched it is the agent.
+    below = chain[shell or 0:]
+    holder = next((process for process in below if not one_off(process, lines)), below[0] if below else None)
     # A Roam worker is named after its runtime, so only its command shows it.
     # It is nearer than the agent found above, if any, so it wins.
-    lines = commands([process.pid for process in others]) if others else {}
-    for process in others:
+    for process in ([holder] if named and holder else chain):
         if ROAM_WORKER.search(lines.get(process.pid, "")):
             return process, "pi"
     if agent:
         return agent, agent.executable
-    return shell or first, None
+    return holder, None
+
+
+def one_off(process, lines):
+    return process.executable in SHELLS and bool(ONE_OFF.match(lines.get(process.pid, "")))
+
+
+def claim_warning(process, tool, metadata, commands=commands):
+    """What to tell an agent whose claim rests on a guess about its process."""
+    fix = "Set BEADS_CALLER=<your name> and BEADS_CALLER_SESSION=<one id for this job> in every command"
+    if tool:
+        return None
+    if not process or one_off(process, commands([process.pid])):
+        return (f"Warning: found no lasting process to hold this claim, so it lapses within minutes. {fix}, "
+                "and run dibs heartbeat <id> once a minute.")
+    if process.executable not in SHELLS and not metadata.get("session"):
+        return (f"Note: this claim is held by {process.executable} (process {process.pid}). If that process runs "
+                f"several agent sessions, they share it. {fix} to keep them apart.")
+    return None
 
 
 def open_files(pid):
@@ -133,8 +159,10 @@ def identity(machine, env, process, ancestor_tool):
     explicit = env.get("BEADS_CALLER")
     caller = explicit or ancestor_tool or next(
         (name for name, keys in AGENT_ENV.items() if any(env.get(k) for k in keys)), "shell")
-    # Custom service names belong in metadata, never in the bearer suffix.
-    tool = caller if caller in AGENT_ENV else "shell"
+    # The hub accepts any name of this shape. Metadata keeps the original.
+    tool = re.sub(r"[^a-z0-9_-]+", "-", caller.lower()).strip("-_")[:32]
+    if not re.match("[a-z]", tool):
+        tool = "shell"
     session = env.get("BEADS_CALLER_SESSION")
     if not session and not explicit:
         session = next((env[k] for k in AGENT_ENV.get(tool, ())[:2] if env.get(k)), None)
@@ -1247,7 +1275,7 @@ def main(machine, binary, args):
     if args[:1] == ["activity"]:
         return show_activity(args[1:])
     try:
-        process, ancestor_tool = owner(os.getppid(), processes("-ax"))
+        process, ancestor_tool = owner(os.getppid(), processes("-ax"), caller=os.environ.get("BEADS_CALLER"))
     except (OSError, ValueError, subprocess.SubprocessError):
         process, ancestor_tool = None, None
     actor, metadata = identity(machine, os.environ, process, ancestor_tool)
@@ -1322,7 +1350,11 @@ def main(machine, binary, args):
             end = args.index("--") if "--" in args else len(args)
             claims = [arg for arg in args[:end] if arg.split("=")[0] == "--claim"]
             if claims and claims[-1] in ("--claim", "--claim=true"):
-                return claim(binary, args, metadata, process)
+                status = claim(binary, args, metadata, process)
+                warning = claim_warning(process, ancestor_tool, metadata) if status == 0 else None
+                if warning:
+                    print(warning, file=sys.stderr)
+                return status
     if args and args[0] in ("close", "done") and os.environ.get("BEADS_DIR"):
         return close_claims(binary, args)
     flags = args[:args.index("--")] if "--" in args else args

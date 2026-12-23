@@ -362,8 +362,12 @@ explicitly when launching one agent inside another. Existing issues claimed with
 `dibs update ID --claim` record `metadata.claimed_via`; machine lease ownership
 is unchanged. Read attribution with `dibs show ID --json`. A leased claim starts
 one detached heartbeat per bead and actor; the worker refreshes the lease once a
-minute while the nearest agent ancestor is alive and active. Shell claims follow
-the parent shell. Renewals stop when the process tree uses less than 5 CPU
+minute while the nearest agent ancestor is alive and active. Without a known
+agent, a claim follows the terminal's shell, or the program that launched a
+one-off `sh -c` command. `BEADS_CALLER` also names the holder: lowercase
+letters, digits, `-` and `_`, up to 32 characters, and other characters become
+`-`. If one program runs several sessions, give each its own
+`BEADS_CALLER_SESSION`. Renewals stop when the process tree uses less than 5 CPU
 seconds in two hours, or when no `bdh` command from the claiming session has
 named the bead for 12 hours. Any command naming it counts: `bdh show`, a note, a
 comment, a close or `bdh heartbeat <id>`. Set `BEADS_HUB_IDLE_SECONDS`,

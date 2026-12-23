@@ -338,8 +338,9 @@ function mountGateway(app, directory, send, options) {
   const base = options.mount.slice(0, -'/v0/beads'.length);
   const prefix = '/v0/beads/';
   app.use(options.mount, async (req, res) => {
+    // The agent name is a label chosen by the client. It grants nothing.
     const credential =
-      /^([a-f0-9]{64})(?:\.(codex|claude|grok|agy|pi|shell)\.([a-f0-9]{64}))?$/.exec(
+      /^([a-f0-9]{64})(?:\.([a-z][a-z0-9_-]{0,31})\.([a-f0-9]{64}))?$/.exec(
         bearerToken(req) ?? ''
       );
     const identity = await authenticate(
