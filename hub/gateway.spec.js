@@ -16,7 +16,7 @@ import { itemTools } from './item-tools.js';
 import { serveMcp } from './mcp.js';
 import { styleHash } from './page.js';
 import { createPublicApp } from './public.js';
-import { createGateway } from './tools.js';
+import { createGateway, workTools } from './tools.js';
 
 /**
  * @import { TestContext } from 'node:test'
@@ -1282,6 +1282,113 @@ for (const mode of ['project', 'read', 'parallel', 'reconnect']) {
   );
 }
 
+/**
+ * @param {TestContext} t
+ * @param {Express} core
+ * @param {string[]} tools
+ */
+async function workRpc(t, core, tools) {
+  const { port } = await listen(t, core);
+  const dir = await mkdtemp(join(tmpdir(), 'work-read-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const token = join(dir, 'token');
+  await writeFile(token, 'internal');
+  const work = {
+    name: 'work',
+    tools,
+    gateway: createGateway(token, 'workspace', port)
+  };
+  const app = createGatewayApp();
+  app.post('/mcp', (req, res) =>
+    serveMcp(req, res, (server) =>
+      registerSpaces(server, [work], 'reader', { work: work.tools })
+    )
+  );
+  const { base } = await listen(t, app);
+  const rpc = async (/** @type {string} */ method, params = {}) => {
+    const reply = await fetch(base + '/mcp', {
+      method: 'POST',
+      headers: HEADERS,
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params })
+    });
+    return (await reply.json()).result;
+  };
+  return rpc;
+}
+
+test('work__activity filters each core page before counting and truncating', async (t) => {
+  const core = createGatewayApp();
+  let readyReads = 0;
+  core.get(['/v0/beads/issues', '/v0/beads/ready'], (req, res) => {
+    const query = new URL(req.url, ORIGIN).searchParams;
+    const ready = req.path.endsWith('/ready');
+    if (ready) readyReads++;
+    const gate = query.get('type') === 'gate';
+    const all = query.getAll('label');
+    const any = query.getAll('label_any');
+    const limit = Number(query.get('limit'));
+    // A full page of unrelated work precedes both names of the project.
+    const rows = Array.from({ length: ready ? 201 : 102 }, (_, i) => ({
+      id: 'row-' + i,
+      labels: [
+        'team',
+        i < 100 ? 'repo:other' : i === 100 ? 'repo:old' : 'repo:new'
+      ],
+      status: ready || gate ? 'open' : i === 100 ? 'in_progress' : 'blocked',
+      ...(gate ? { await_type: 'human', title: 'Question' } : {}),
+      assignee: 'agent',
+      lease_expires_at: '2099-01-01T00:00:00Z'
+    })).filter(
+      ({ labels }) =>
+        all.every((x) => labels.includes(x)) &&
+        (!any.length || any.some((x) => labels.includes(x)))
+    );
+    res.json({ items: rows.slice(0, limit), has_more: rows.length > limit });
+  });
+  const grants = ['list', 'ready'];
+  const rpc = await workRpc(t, core, grants);
+  const call = async (args = {}) => {
+    const result = await rpc('tools/call', {
+      name: 'work__activity',
+      arguments: args
+    });
+    assert.ok(!result.isError, result.content[0].text);
+    return JSON.parse(result.content[0].text);
+  };
+  const whole = await call();
+  assert.equal(whole.work.counts.blocked, 100);
+  assert.equal(whole.inbox.count, 100);
+  assert.equal(whole.ready.items[0].id, 'row-0');
+  assert.ok(
+    whole.work.truncated && whole.inbox.truncated && whole.ready.truncated
+  );
+  const filters = { label: ['team'], label_any: ['repo:new', 'repo:old'] };
+  const { work, inbox, ready } = await call(filters);
+  assert.deepEqual(work.counts, {
+    current: 1,
+    holders: 1,
+    blocked: 1,
+    expired: 0,
+    unleased: 0
+  });
+  assert.deepEqual(work.holders, { agent: ['row-100'] });
+  assert.equal(work.blocked[0].id, 'row-101');
+  assert.equal(work.truncated, false);
+  assert.equal(inbox.count, 2);
+  assert.equal(inbox.items[0].id, 'row-100');
+  assert.equal(inbox.truncated, false);
+  assert.equal(ready.count, 100);
+  assert.equal(ready.items[0].id, 'row-100');
+  assert.equal(ready.truncated, true);
+  const empty = await call({ ...filters, label: ['team', 'absent'] });
+  assert.equal(empty.work.counts.current, 0);
+  assert.equal(empty.inbox.count, 0);
+  assert.equal(empty.ready.count, 0);
+  grants.pop();
+  assert.deepEqual((await call(filters)).ready, { unavailable: 'not_granted' });
+  assert.equal(readyReads, 3);
+});
+
 test('work__list exposes deferred and sends status filters on every page', async (t) => {
   const statuses = ['open', 'in_progress', 'blocked', 'closed', 'deferred'];
   const rows = [...statuses, 'deferred'].map((status, i) => ({
@@ -1300,31 +1407,7 @@ test('work__list exposes deferred and sends status filters on every page', async
       next_cursor: end < matches.length ? String(end) : undefined
     });
   });
-  const { port } = await listen(t, core);
-  const dir = await mkdtemp(join(tmpdir(), 'work-list-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const token = join(dir, 'token');
-  await writeFile(token, 'internal');
-  const work = {
-    name: 'work',
-    tools: ['list'],
-    gateway: createGateway(token, 'workspace', port)
-  };
-  const app = createGatewayApp();
-  app.post('/mcp', (req, res) =>
-    serveMcp(req, res, (server) =>
-      registerSpaces(server, [work], 'reader', { work: work.tools })
-    )
-  );
-  const { base } = await listen(t, app);
-  const rpc = async (/** @type {string} */ method, params = {}) => {
-    const reply = await fetch(base + '/mcp', {
-      method: 'POST',
-      headers: HEADERS,
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params })
-    });
-    return (await reply.json()).result;
-  };
+  const rpc = await workRpc(t, core, ['list']);
   const name = 'work__list';
   const tool = (await rpc('tools/list')).tools.find(
     (/** @type {{name:string}} */ entry) => entry.name === name
@@ -1351,4 +1434,97 @@ test('work__list exposes deferred and sends status filters on every page', async
     rows[5]
   ]);
   assert.deepEqual((await list({ status: statuses })).items, rows);
+});
+
+test('list_spaces distinguishes cached definitions from missing grants', async (t) => {
+  let require_acceptance = false;
+  const local = Object.assign(
+    async () => assert.fail('discovery read task data'),
+    {
+      createPolicy: async () => ({ require_acceptance })
+    }
+  );
+  const spaces = [
+    { name: 'work', tools: workTools, gateway: local },
+    { name: 'home', tools: itemTools, gateway: local },
+    { name: 'private', tools: workTools, gateway: local }
+  ];
+  const grants = {
+    work: ['ready', 'list', 'claim', 'create', 'show', 'dep_add'],
+    home: ['list_items']
+  };
+  const app = createGatewayApp();
+  app.post('/mcp', (req, res) =>
+    serveMcp(req, res, (server) =>
+      registerSpaces(server, spaces, 'reader', grants, {
+        start: () => assert.fail(),
+        holder: () => assert.fail()
+      })
+    )
+  );
+  const { base } = await listen(t, app);
+  const rpc = async (/** @type {string} */ method, params = {}) => {
+    const reply = await fetch(base + '/mcp', {
+      method: 'POST',
+      headers: HEADERS,
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params })
+    });
+    return (await reply.json()).result;
+  };
+  const discover = async () => {
+    const result = await rpc('tools/call', {
+      name: 'list_spaces',
+      arguments: {}
+    });
+    const text = result.content[0].text;
+    assert.ok(Buffer.byteLength(text) < 2048);
+    const info = JSON.parse(text);
+    assert.deepEqual(info.spaces, ['work', 'home']);
+    assert.ok('commit' in info && Number.isFinite(Date.parse(info.now)));
+    assert.doesNotMatch(text, /private|home__add_items/);
+    return info.contract;
+  };
+  // Cached client predates brief and deferred, and lacks a heartbeat grant.
+  const current = await discover();
+  const cachedReady = ['label', 'label_any', 'limit'];
+  const cachedStatuses = ['open', 'in_progress', 'blocked', 'closed'];
+  assert.deepEqual(
+    current.tools.work__ready.filter(
+      (/** @type {string} */ key) => !cachedReady.includes(key)
+    ),
+    ['brief']
+  );
+  assert.deepEqual(
+    current.choices['work__list.status'].filter(
+      (/** @type {string} */ status) => !cachedStatuses.includes(status)
+    ),
+    ['deferred']
+  );
+  assert.match(current.guidance, /refresh tools/);
+  assert.ok(!('work__heartbeat' in current.tools));
+  assert.match(current.guidance, /absent here.*Saved access/);
+  assert.ok(current.tools.work__claim.includes('session_id'));
+  assert.ok(current.tools.work__activity);
+  assert.deepEqual(current.tools.work__start_session, []);
+  assert.ok(current.tools.work__create_batch);
+  const { tools } = await rpc('tools/list');
+  assert.deepEqual(
+    Object.keys(current.tools),
+    tools.map((/** @type {{name:string}} */ tool) => tool.name).sort()
+  );
+  for (const tool of tools)
+    assert.deepEqual(
+      current.tools[tool.name],
+      Object.keys(tool.inputSchema.properties)
+    );
+  assert.deepEqual(await discover(), current);
+  // A required field changes the schema even when the parameter names agree.
+  require_acceptance = true;
+  const stricter = await discover();
+  assert.deepEqual(stricter.tools, current.tools);
+  assert.notEqual(stricter.revision, current.revision);
+  grants.work.push('heartbeat');
+  const expanded = await discover();
+  assert.ok(expanded.tools.work__heartbeat);
+  assert.notEqual(expanded.revision, stricter.revision);
 });

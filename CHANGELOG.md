@@ -18,6 +18,10 @@ what counts as the public interface.
 
 ### Changed
 
+- MCP and HTTP `ready` now match `dibs ready`. They exclude epics and parked
+  tasks before pagination. Request the `parked` label explicitly to include
+  parked tasks, or use `list` to see epics (hub-bq22v).
+
 - The client moves to Beads 1.4.2; the hub core stays at 1.4.0. Clients update
   themselves within the hour. `dibs duplicate`, `dibs supersede` and
   `dibs unclaim --reason` now work instead of failing with "not supported by the
@@ -33,11 +37,19 @@ what counts as the public interface.
 
 ### Added
 
+- MCP `activity` accepts `label` and `label_any` just like `list` and `ready`.
+  Filters apply before each section’s page limit. Human gates match their own
+  labels. Omit both filters for the whole Space.
+
 - Agent guidance says how to open the session behind a past task, with any
   session tool or none (hub-zqs9n, hub-inuph).
 
 - Dispatch saves the Codex session that did the work as `worker_session` in the
   bead's metadata (hub-3dnfe).
+
+- MCP `list_spaces` includes the current connection’s tool names, parameters,
+  top-level enum choices and input schema revision so agents can spot stale
+  client definitions.
 
 - MCP `ready` now accepts `brief: true` to omit long text, like `list`. Use
   `show` for details. The default response is unchanged.

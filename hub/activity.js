@@ -5,7 +5,7 @@ import { askOf } from './inbox.js';
 
 // One bounded page per section. Counts describe only the rows returned.
 const limit = 100;
-const readyFilters = z
+const defaults = z
   .strictObject({
     exclude_type: z.string().min(1),
     exclude_label: z.string().min(1)
@@ -18,6 +18,17 @@ const readyFilters = z
       )
     )
   );
+
+// An explicit request for parked work opts back in, as in dibs ready.
+/** @param {{label?: string[], label_any?: string[]}} [filters] */
+export function readyFilters(filters = {}) {
+  const { exclude_type, exclude_label } = defaults;
+  return filters.label?.includes(exclude_label) ||
+    filters.label_any?.includes(exclude_label)
+    ? { exclude_type }
+    : defaults;
+}
+
 const row = z.object({
   id: z.string().min(1).max(255),
   title: z.string().nullish(),
@@ -99,7 +110,7 @@ export async function activity(read, readyAllowed, clock = Date.now) {
     readyAllowed
       ? section('/ready', {
           sort: 'priority',
-          ...readyFilters,
+          ...readyFilters(),
           brief: 'true'
         })
       : null

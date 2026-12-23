@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { z } from 'zod';
-import { activity } from './activity.js';
+import { activity, readyFilters } from './activity.js';
 import { readTokenFile } from './cache.js';
 import { ClaimConflict, guardClaim } from './claim-guard.js';
 import {
@@ -405,12 +405,16 @@ const TOOLS = Object.freeze({
     })
   ),
   ready: tool(
-    'List unblocked issues ready for work. Set brief to omit long text. If has_more is true, narrow the filters or raise limit (max 100). There is no cursor.',
+    'List actionable issues as in dibs ready. Excludes epics and parked work unless the parked label is requested (epics stay excluded). Set brief to omit long text. If has_more is true, narrow the filters or raise limit (max 100). There is no cursor.',
     { ...labelFilters, brief: z.boolean().optional(), limit: LIMIT },
     (params) => ({
       method: 'GET',
       path: '/ready',
-      params: { ...params, brief: params.brief ? 'true' : undefined }
+      params: {
+        ...readyFilters(params),
+        ...params,
+        brief: params.brief ? 'true' : undefined
+      }
     })
   ),
   create: tool(
@@ -830,7 +834,7 @@ export function invokeTool(gateway, name, actor, input) {
 }
 
 /**
- * @param {McpServer} server
+ * @param {Pick<McpServer, 'registerTool'>} server
  * @param {Gateway} gateway
  * @param {string} actor
  * @param {string[]} [allowed]
@@ -893,17 +897,17 @@ export async function registerTools(
       prefix + 'activity',
       {
         description:
-          'Read current holders, expired and unleased tasks, blocked work, ready IDs and human gate headlines in this Space. Counts cover one page per section. Check truncated and unavailable before reporting totals.',
-        inputSchema: z.strictObject({}),
+          'Read current holders, expired and unleased tasks, blocked work, ready IDs and human gate headlines in this Space. Filter by labels before pagination, using each gate’s own labels. Counts cover one page per section. Check truncated and unavailable before reporting totals.',
+        inputSchema: z.strictObject(labelFilters),
         annotations: { readOnlyHint: true }
       },
-      async () => {
+      async (filters) => {
         const result = await activity(
           (path, params) =>
             gateway(path === '/ready' ? 'ready' : 'list', actor, {
               method: 'GET',
               path,
-              params
+              params: { ...params, ...filters }
             }),
           allowed.includes('ready')
         );
