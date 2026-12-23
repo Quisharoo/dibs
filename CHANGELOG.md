@@ -24,6 +24,10 @@ what counts as the public interface.
 
 ### Added
 
+- MCP `list_spaces` includes the current connection’s tool names, parameters,
+  top-level enum choices and input schema revision so agents can spot stale
+  client definitions.
+
 - Agent guidance says how to open the session behind a past task with
   [Decant](https://github.com/dosu-ai/decant), where it is installed
   (hub-zqs9n).

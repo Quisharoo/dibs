@@ -689,7 +689,7 @@ function failure(error) {
   );
 }
 /**
- * @param {import('@modelcontextprotocol/server').McpServer} server
+ * @param {Pick<import('@modelcontextprotocol/server').McpServer, 'registerTool'>} server
  * @param {Gateway & {itemLock?:string,itemPrefix?:string}} gateway
  * @param {string} actor
  * @param {string[]} [allowed]
