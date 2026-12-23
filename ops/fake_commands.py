@@ -67,10 +67,15 @@ class Hub:
             bead = self.beads.get(args[2])
             if bead and args[1] == "unclaim":
                 bead.update(status="open", assignee="")
-            if args[1] == "update" and "--assignee" in args and args[args.index("--assignee") + 1] == "":
-                parks = ("--status" in args and args[args.index("--status") + 1] == "blocked"
+            if args[1] == "update":
+                clears = "--assignee" in args and args[args.index("--assignee") + 1] == ""
+                parks = (clears and "--status" in args and args[args.index("--status") + 1] == "blocked"
                          and "--if-status" in args and "--if-assignee" in args)
-                if not parks:
+                if "--if-assignee" in args and not parks:
+                    raise AssertionError(
+                        "The hub refuses --if-assignee unless the update parks the bead (hub/cli.js "
+                        f"parking). It already checks the holder on every update: {args}")
+                if clears and not parks:
                     # Mirrors hub/cli.js `parking`: the gateway answers 400 to anything else.
                     raise AssertionError(
                         "The hub refuses an update that clears the assignee unless it parks the bead "
