@@ -34,7 +34,7 @@ test('installed doctor diagnoses failures without updates or disclosing credenti
     `#!/bin/bash
 case $1 in
   connect) echo '{"url":"https://hub.example.test","expect_project_id":"work"}' > "$BEADS_DIR/http_target.json" ;;
-  --version) echo 'bd version 1.4.0' ;;
+  --version) echo 'bd version 1.4.2' ;;
   metrics) echo 'Anonymous usage metrics: OFF' ;;
   *) exit 1 ;;
 esac
