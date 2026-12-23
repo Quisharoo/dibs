@@ -1358,8 +1358,11 @@ def record_waiting(row, limit, operator):
         alert = next((item for item in board("list", "--all", "--label", target, "--limit", "0")
                       if item.get("external_ref") == ref), None)
         if not alert:
+            labels = target
+            if target != "personal" and not target.startswith("repo:"):
+                labels += ",repo:" + operator.get("hub_slug", "beads-hub")
             alert = board("create", f"Investigate {ident} waiting for dispatch", "--type", "task",
-                          "--priority", "2", "--external-ref", ref, "--labels", target,
+                          "--priority", "2", "--external-ref", ref, "--labels", labels,
                           "-d", f"{ident} has no dispatch attempt after {seconds}s. "
                           + (reason or "Still in the ready queue."),
                           "--acceptance", f"{ident} gets an attempt or is routed to its operator.")
