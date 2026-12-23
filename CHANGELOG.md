@@ -24,6 +24,9 @@ what counts as the public interface.
 
 ### Added
 
+- MCP `ready` now accepts `brief: true` to omit long text, like `list`. Use
+  `show` for details. The default response is unchanged.
+
 - `dibs setup` installs a Stop hook for Claude Code and Codex. When a turn ends,
   the agent's last message is noted on each in-progress bead this session
   claimed, so the next agent sees where work stopped without reading the chat. A

@@ -394,12 +394,12 @@ const TOOLS = Object.freeze({
     })
   ),
   ready: tool(
-    'List unblocked issues ready for work.',
-    { ...labelFilters, limit: LIMIT },
+    'List unblocked issues ready for work. Set brief to omit long text. If has_more is true, narrow the filters or raise limit (max 100). There is no cursor.',
+    { ...labelFilters, brief: z.boolean().optional(), limit: LIMIT },
     (params) => ({
       method: 'GET',
       path: '/ready',
-      params
+      params: { ...params, brief: params.brief ? 'true' : undefined }
     })
   ),
   create: tool(
@@ -790,6 +790,8 @@ function describeTool(name, base, guidance, allowed, prefix = '') {
       ` Repeating claim does not renew. Keep the same identity. ${renewal}${verify} Stop on failure or lapse.`
     );
   }
+  if ((name === 'ready' || name === 'list') && allowed.includes('show'))
+    return base + ` Use ${prefix}show for details.`;
   if (name === 'gate' && guidance.gate) return guidance.gate;
   return base + (guidance[name] ?? '');
 }
