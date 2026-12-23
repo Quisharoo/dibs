@@ -223,7 +223,8 @@ class Lifecycle(unittest.TestCase):
                 if state == "MERGED" and result == "SUCCESS":
                     close, = hub.matching("bdh", "close")
                     self.assertIn("Linked PRs merged: 42 (org/app)", close)
-                    self.assertEqual(hub.writes, [close[:3]])
+                    self.assertEqual(hub.writes, [close[:3], ("bdh", "update", row["id"])])
+                    self.assertNotIn("parked", row["labels"])
                 else:
                     self.assertFalse(hub.writes)
                 self.assertEqual(d.board("ready"), [])

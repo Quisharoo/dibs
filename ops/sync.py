@@ -1453,6 +1453,11 @@ def resume_wait(row, repos, apply):
         if apply:
             command("bdh", "close", "--if-revision", str(row["revision"]),
                     "--reason", reason, "--", ident, parse=False)
+            if PARKED in (row.get("labels") or []):
+                # close has no label flags. The status guard needs a field update,
+                # so merge no metadata rather than rewriting status and losing the close reason.
+                command("bdh", "update", ident, "--if-status", "closed", "--metadata", "{}",
+                        "--remove-label", PARKED, parse=False)
         return
     if state == "OPEN" and meta.get("dispatch_owner") == "supervisor":
         reasons = stuck_reasons(pr, required_checks(repo), datetime.now(timezone.utc))
