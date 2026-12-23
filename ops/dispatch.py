@@ -18,7 +18,6 @@ import subprocess
 import sys
 import tempfile
 import threading
-import time
 import uuid
 
 HOME = Path.home()
@@ -1372,39 +1371,6 @@ def dispatch(row, default, hub_slug="beads-hub"):
 STARTS = 12
 
 
-def idle_cpu():
-    """Percent of CPU idle over one second, or None when it cannot be read.
-    Not the load average: macOS counts waiting threads in it, so an iOS test run
-    put it at 112 on a 15-core Pro that was 55% idle (2026-12-23)."""
-    try:
-        if Path("/proc/stat").is_file():
-            def sample():
-                fields = [int(x) for x in Path("/proc/stat").read_text().split("\n", 1)[0].split()[1:]]
-                return fields[3] + fields[4], sum(fields)  # idle + iowait, total
-            idle, total = sample()
-            time.sleep(1)
-            idle2, total2 = sample()
-            return 100 * (idle2 - idle) / (total2 - total) if total2 > total else None
-        # The first of top's samples covers time since boot; the last covers the second asked for.
-        out = subprocess.run(["top", "-l", "2", "-n", "0", "-s", "1"], capture_output=True,
-                             text=True, timeout=30, check=True).stdout
-        found = re.findall(r"CPU usage:.*?([0-9.]+)% idle", out)
-        return float(found[-1]) if len(found) == 2 else None
-    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
-        return None
-
-
-def over_load(min_idle):
-    if min_idle is None:
-        return False
-    idle = idle_cpu()
-    if idle is not None and idle >= min_idle:
-        return False
-    shown = "unreadable" if idle is None else f"{idle:.0f}%"
-    print(f"Idle CPU {shown} below min_idle_cpu {min_idle}%; starting no more workers", file=sys.stderr)
-    return True
-
-
 def report_error(ident, error):
     print(ident, type(error).__name__, file=sys.stderr)
     if isinstance(error, subprocess.CalledProcessError):
@@ -1485,18 +1451,14 @@ def record_waiting(row, limit, operator):
         call("bdh", "update", ident, "--if-revision", str(current["revision"]), *updates)
 
 
-def ready_candidates(labels, seen, operator, min_idle):
+def ready_candidates(labels, seen, operator):
     rows = board("ready", "--label-any", ",".join(labels), "--unassigned", "--limit", "0")
     if not isinstance(rows, list):
         raise Refusal("Invalid hub ready response")
     release_stale(rows)
     pending = [r for r in rows if r["id"] not in seen]
     candidates = [r for r in pending if eligible(r)]
-    limit = None
-    if len(seen) >= STARTS:
-        limit = "batch start limit"
-    elif candidates and over_load(min_idle):
-        limit = "min_idle_cpu"
+    limit = "batch start limit" if len(seen) >= STARTS else None
     failed = False
     for row in pending:
         try:
@@ -1507,7 +1469,7 @@ def ready_candidates(labels, seen, operator, min_idle):
     return ([] if limit else candidates), failed
 
 
-def dispatch_parallel(labels, default, operator, workers, min_idle):
+def dispatch_parallel(labels, default, operator, workers):
     """Up to `workers` beads at once, never two in one repository. Each still
     goes through dispatch(): the same claim, checks and unclaim as a serial run."""
     hub_slug = operator.get("hub_slug", "beads-hub")
@@ -1528,7 +1490,7 @@ def dispatch_parallel(labels, default, operator, workers, min_idle):
             if len(busy) >= workers:
                 settle()
                 continue
-            candidates, failed = ready_candidates(labels, seen, operator, min_idle)
+            candidates, failed = ready_candidates(labels, seen, operator)
             if failed:
                 status = 1
             if not candidates:
@@ -1594,12 +1556,11 @@ def main(argv=None):
             raise Refusal("Invalid log_archive")
         ARCHIVE = archive
         workers = positive(operator.get("max_workers"), "max_workers", int) or 1
-        if "max_load" in operator:
-            # Retired 2026-12-23: the load average overstated a busy Mac. Refuse rather than drop the gate.
-            raise ValueError("max_load is retired: set min_idle_cpu (percent of CPU idle) instead")
-        min_idle = positive(operator.get("min_idle_cpu"), "min_idle_cpu", (int, float))
-        if min_idle is not None and min_idle >= 100:
-            raise ValueError("Invalid min_idle_cpu")
+        for retired in ("max_load", "min_idle_cpu"):
+            # One sample caught short builds and starved the queue (hub-9gbes). Refuse, so no operator
+            # believes a limit still applies.
+            if retired in operator:
+                raise ValueError(f"{retired} is retired: remove it and set max_workers instead")
         global WORKER
         WORKER = worker_argv(operator.get("worker"), "worker")
         global HOST_WORKER
@@ -1628,11 +1589,11 @@ def main(argv=None):
             raise Refusal("Invalid notification_target")
         default = operator["workflow_repo"]
         if workers > 1:
-            return dispatch_parallel(labels, default, operator, workers, min_idle)
+            return dispatch_parallel(labels, default, operator, workers)
         seen = set()
         status = 0
         while True:
-            candidates, failed = ready_candidates(labels, seen, operator, min_idle)
+            candidates, failed = ready_candidates(labels, seen, operator)
             if failed:
                 status = 1
             if not candidates:

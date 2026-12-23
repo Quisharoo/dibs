@@ -143,12 +143,10 @@ One run starts at most 12 beads. Optional `dispatch.json` settings:
   label outside the dispatch queue, for example `triage`.
 - `max_workers` (default 1, serial as before): the one locked supervisor runs up
   to this many workers at once, never two in the same repository. Each bead is
-  still claimed before its worker starts and unclaimed after.
-- `min_idle_cpu`: starts no further worker unless at least this percent of CPU
-  was idle over one second (also when it cannot be read). Running workers
-  finish; the next scheduled run tries again. It replaced `max_load`, which is
-  refused: on macOS the load average counts waiting threads and stays high on a
-  Mac that is half idle.
+  still claimed before its worker starts and unclaimed after. This is the only
+  limit on load. Dispatch refuses the retired `max_load` and `min_idle_cpu`. A
+  project with heavy builds should queue them itself, as a machine-wide lock
+  does.
 - `worker`: the worker argv, replacing Codex. `{root}` is the checkout,
   `{report}` the report file; without `{report}` the worker's stdout is the
   report (a fenced JSON object is accepted). The brief comes on stdin. Codex's
