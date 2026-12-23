@@ -462,7 +462,7 @@ def open_findings(repo, number):
     # Any open Codex thread blocks: matching its severity badge would fail open.
     return [dict(first, thread=thread.get("id")) for thread in page["nodes"] if not thread["isResolved"]
             for first in thread["comments"]["nodes"][:1]
-            if (first.get("author") or {}).get("login", "").startswith(CODEX)]
+            if (first.get("author") or {}).get("login") in CODEX_LOGINS]
 
 
 def stuck_evidence(repo, pr, failed, required=()):
@@ -664,6 +664,9 @@ def merged_prs(repo):
 
 
 CODEX = "chatgpt-codex-connector"
+# GraphQL names the app without a suffix, REST with one. Anyone can register a
+# longer login that starts the same way, so match the whole name.
+CODEX_LOGINS = {CODEX, CODEX + "[bot]"}
 REVIEW_THREADS = """query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) { pullRequest(number: $number) {
     reviewThreads(first: 100) { pageInfo { hasNextPage } nodes { id isResolved
@@ -732,7 +735,7 @@ def review_blockers(repo, number, head, base="main", apply=False):
     review, receipt = {}, None
     for page in comments:
         for comment in page:
-            if not (comment.get("user") or {}).get("login", "").startswith(CODEX):
+            if (comment.get("user") or {}).get("login") not in CODEX_LOGINS:
                 continue
             body = comment.get("body") or ""
             for state in re.findall(r"codex-review-state:v1 (\{.*?\}) -->", body):
