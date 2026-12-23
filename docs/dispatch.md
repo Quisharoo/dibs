@@ -112,8 +112,10 @@ rest:
 - `done` with changes in the checkout: commits them, opens or updates the PR.
 - `done` with none: closes the bead with the evidence. A monitored CI job or PR
   waits for ops-sync to confirm it.
-- `stuck`: one more run with the reason in the notes, then the bead stops as
-  `blocked`. Dispatch never files a human gate.
+- `stuck`: dispatch comments with the summary and blocks the bead. Monitored CI
+  and PR beads stay open under `needs:host`. If delivery fails, dispatch keeps
+  the summary locally and retries delivery before starting another worker for
+  that bead. Dispatch never files a human gate.
 
 `ops/dispatch.py` selects the inline dispatch profile for each Codex run. It
 ignores user configuration, disables apps, plugins and automatic MCP

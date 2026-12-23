@@ -45,7 +45,8 @@ class Routing(unittest.TestCase):
 
     def test_failed_preflight_cannot_loop_forever(self):
         held = dict(task(dispatch_attempts=1), status="in_progress", assignee="worker")
-        with patch.object(d, "LOG"), patch.object(d, "board", return_value=[held]), patch.object(d, "call") as call, \
+        with tempfile.TemporaryDirectory() as temp, patch.object(d, "LOG", Path(temp)), \
+                patch.object(d, "board", return_value=[held]), patch.object(d, "call") as call, \
                 patch.object(d, "repair_target", side_effect=ValueError("not safe")), \
                 self.assertRaises(ValueError):
             d.dispatch(task(), "org/app")

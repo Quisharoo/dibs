@@ -52,6 +52,9 @@ class Hub:
             if key[:size] in self.responses:
                 return self.responses[key[:size]]
 
+        if args[:3] == ("bdh", "comments", "add"):
+            self.beads[args[3]].setdefault("comments", []).append(args[4])
+            return {}
         if args[:2] == ("bdh", "ready"):
             return [row for row in self.beads.values() if row["status"] == "open"]
         if args[:2] == ("bdh", "show"):

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pro dispatch supervisor. All state across agents lives on the bead."""
+"""Pro dispatch supervisor. Undelivered stuck reports survive locally until recorded on the bead."""
 
 import argparse
 import concurrent.futures
@@ -1006,14 +1006,25 @@ def recover(row, reason, *, ours=True):
                 "--unset-metadata", "blocked_retry", "--append-notes", note, state=("--status", "blocked"))
 
 
-def blocked(row, note):
-    """A blocked verdict gets one more run, its reason already in the bead's
-    notes for the worker to read; a second one stops it."""
+def pending_stuck(ident):
+    return LOG / (ident + ".stuck.json")
+
+
+def save_stuck(ident, note, *, commented=False):
+    path = pending_stuck(ident)
+    with tempfile.NamedTemporaryFile(mode="w", dir=LOG, delete=False) as temp:
+        json.dump(dict(summary=note, commented=commented), temp)
+    os.replace(temp.name, path)
+
+
+def blocked(row, note, *, commented=False):
     ident = row["id"]
-    if (row.get("metadata") or {}).get("blocked_retry"):
-        return recover(row, f"Worker blocked twice: {note}", ours=False)
-    return call("bdh", "update", ident, "--set-metadata", "blocked_retry=1", "--append-notes",
-                f"Blocked, retrying once: {note} See {log_ref(ident)}.")
+    reason = f"Worker stuck: {note}"
+    if not commented:
+        call("bdh", "comments", "add", ident, reason)
+        save_stuck(ident, note, commented=True)
+    recover(row, reason, ours=False)
+    pending_stuck(ident).unlink()
 
 
 # The dispatch that parked a bead under needs:host after failing itself. run-latest
@@ -1262,6 +1273,12 @@ def dispatch(row, default, hub_slug="beads-hub"):
         ):
             return
         row = dict(current, holder=holder)
+        # Deliver an earlier verdict under a fresh claim before spending any
+        # more attempts, even if the worker used the last one.
+        pending = pending_stuck(ident)
+        if pending.exists():
+            saved = json.loads(pending.read_text())
+            return blocked(row, saved["summary"], commented=saved["commented"])
         metadata = row.get("metadata") or {}
         attempts = int(metadata.get("dispatch_attempts", 0))
         cycles = int(metadata.get("dispatch_cycles", attempts))
@@ -1320,6 +1337,9 @@ def dispatch(row, default, hub_slug="beads-hub"):
             try:
                 try:
                     report = work(row, repo, root, sha)
+                    # Even the next claim check can fail while the hub is down.
+                    if report.get("result") == "stuck" and (note := report["summary"].strip()):
+                        save_stuck(ident, note)
                 finally:
                     record_worker_session(ident, start)
             except subprocess.TimeoutExpired:
