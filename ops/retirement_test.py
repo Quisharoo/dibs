@@ -119,7 +119,9 @@ class Retirement(unittest.TestCase):
                    status="blocked", labels=["parked"])
         self.resume(row)
         self.resume(dict(row, status="closed"))
-        view, close = self.command.call_args_list
+        view, close, cleanup = self.command.call_args_list
+        self.assertEqual(cleanup.args, ("bdh", "update", "hub-1", "--if-status", "closed",
+                                        "--metadata", "{}", "--remove-label", "parked"))
         self.assertEqual(view.args[-2:], ("--", "7"))
         self.assertEqual(close.args, ("bdh", "close", "--if-revision", "123", "--reason",
                                       "Linked PRs merged: 7 (org/lib)", "--", "hub-1"))

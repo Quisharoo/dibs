@@ -1527,6 +1527,20 @@ class Heartbeat(unittest.TestCase):
 
 
 class ParkLabel(unittest.TestCase):
+    def test_merged_wait_drops_only_parked_after_close(self):
+        row = dict(id="hub-1", revision=17, status="blocked", labels=["parked", "dispatch"],
+                   metadata=dict(repo="org/app", pr="7"))
+        hub = Hub([row], views={"7": pr(state="MERGED")})
+        reason = "Linked PRs merged: 7 (org/app)"
+        hub.reply("bdh", "close", "--if-revision", "17", "--reason", reason,
+                  value=lambda: row.update(status="closed", close_reason=reason))
+        with patch.object(sync, "command", hub):
+            sync.resume_wait(row, ["org/app"], True)
+        self.assertEqual(row["labels"], ["dispatch"])
+        self.assertEqual(row["status"], "closed")
+        self.assertEqual(row["close_reason"], reason)
+        self.assertEqual(row["metadata"], dict(repo="org/app", pr="7"))
+
     def test_pending_merge_routes_checks_to_source_or_host(self):
         for ref in ("betterstack:7", "github:org/app:nightly:job", "sentry:7", ""):
             meta = dict(repo="org/app", pr="7", dispatch_owner="supervisor",
