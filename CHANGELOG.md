@@ -16,6 +16,12 @@ what counts as the public interface.
 - The hub refuses a client write whose close reason contains `(answered by `.
   Only the owner page signs an answer, so a job can rely on it (hub-flm87).
 
+### Changed
+
+- A dispatched fix commits under the worker's own conventional subject with a
+  `Bead:` trailer, not `chore: dispatch <bead>`, and comments on a repaired PR
+  naming its holder, bead and finding before it pushes (hub-62lq7).
+
 ### Added
 
 - `dibs setup` installs a Stop hook for Claude Code and Codex. When a turn ends,

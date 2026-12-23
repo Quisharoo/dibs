@@ -100,7 +100,7 @@ class Hub:
             return self.views[args[-1] if "--" in args else args[3]]
         if args[:3] == ("gh", "pr", "create"):
             return f"https://github.com/{args[args.index('-R') + 1]}/pull/42"
-        if args[:3] == ("gh", "label", "create"):
+        if args[:3] in (("gh", "label", "create"), ("gh", "pr", "comment")):
             return ""
         if args[:2] == ("gh", "api"):
             if any(part in path for part in ("/pulls?", "/git/matching-refs/", "/rules/", "/annotations?")):
