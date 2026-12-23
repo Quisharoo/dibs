@@ -131,7 +131,7 @@ async function readJson(file) {
 /**
  * @param {object} options
  * @param {string} options.directory - Hub configuration directory.
- * @param {string} options.stateFile - Bead id to when it was last sent.
+ * @param {string} options.stateFile - `label:id` to when it was last sent.
  * @param {string} [options.core]
  * @param {typeof fetch} [options.send]
  * @param {() => number} [options.now]
@@ -163,8 +163,11 @@ export async function handoffWake({
   /** @type {Record<string, number>} */
   const next = {};
   let sent = 0;
+  // Read every list before the first POST, so a core failure cannot lose the
+  // record of a wake already sent.
+  const waits = [];
   for (const target of targets) {
-    const { label, url, bearer } = target;
+    const { label } = target;
     const result = await send(
       core +
         '/v0/beads/issues?status=open&limit=1000&label=' +
@@ -180,23 +183,35 @@ export async function handoffWake({
     const list = issues.parse(await result.json());
     if (list.has_more) throw new Error('Over 1000 open ' + label + ' beads');
     const open = list.items.filter((i) => i.status === 'open' && !i.assignee);
-    const waiting = open.map((i) => i.id);
-    const due = waiting.filter(
-      (id) => !(id in previous) || now() - previous[id] >= RESEND_MS
-    );
-    for (const id of waiting) if (!due.includes(id)) next[id] = previous[id];
-    if (!due.length) continue;
-    const failure = await deliver({ url, bearer }, label, due);
-    if (failure) {
-      // Leave them unsent so the next run tries again.
-      console.error('%s wake failed: %s', label, failure);
-      for (const id of due) if (id in previous) next[id] = previous[id];
-      continue;
-    }
-    for (const id of due) next[id] = now();
-    sent += due.length;
-    console.info('woke %s ids=%s', label, due.join(','));
+    waits.push({ target, waiting: open.map((i) => i.id) });
   }
+  // Together, so webhooks that hang cannot add up to the unit's time limit.
+  await Promise.all(
+    waits.map(async ({ target, waiting }) => {
+      const { label } = target;
+      // One bead can wait for several agents, so remember each wake by label.
+      // State written before that is keyed by the bare id.
+      const key = (/** @type {string} */ id) => label + ':' + id;
+      const last = (/** @type {string} */ id) =>
+        previous[key(id)] ?? previous[id];
+      const due = waiting.filter(
+        (id) => last(id) === undefined || now() - last(id) >= RESEND_MS
+      );
+      for (const id of waiting) if (!due.includes(id)) next[key(id)] = last(id);
+      if (!due.length) return;
+      const failure = await deliver(target, label, due);
+      if (failure) {
+        // Leave them unsent so the next run tries again.
+        console.error('%s wake failed: %s', label, failure);
+        for (const id of due)
+          if (last(id) !== undefined) next[key(id)] = last(id);
+        return;
+      }
+      for (const id of due) next[key(id)] = now();
+      sent += due.length;
+      console.info('woke %s ids=%s', label, due.join(','));
+    })
+  );
   await reportClosed();
   await mkdir(dirname(stateFile), { recursive: true, mode: 0o700 });
   await writeFile(stateFile + '.tmp', JSON.stringify(next) + '\n', {
@@ -233,7 +248,8 @@ export async function handoffWake({
       const seen = new Set(list.items.map(closedKey));
       for (const key in next)
         if (key.startsWith('closed:') && !seen.has(key)) delete next[key];
-      for (const { label, url, bearer, filed_by } of asking) {
+      const report = async (/** @type {typeof targets[number]} */ target) => {
+        const { label, filed_by } = target;
         const due = list.items.filter(
           (i) =>
             machineOf(i.created_by) === filed_by &&
@@ -241,17 +257,18 @@ export async function handoffWake({
             i.labels?.some((name) => name.startsWith('handoff-')) &&
             !(closedKey(i) in next)
         );
-        if (!due.length) continue;
+        if (!due.length) return;
         const ids = due.map((i) => i.id);
-        const failure = await deliver({ url, bearer }, label, ids, 'closed');
+        const failure = await deliver(target, label, ids, 'closed');
         if (failure) {
           console.error('%s closed wake failed: %s', label, failure);
-          continue;
+          return;
         }
         for (const i of due) next[closedKey(i)] = now();
         sent += due.length;
         console.info('told %s closed ids=%s', label, ids.join(','));
-      }
+      };
+      await Promise.all(asking.map(report));
     } catch (error) {
       console.error('Closed handoffs not checked: %s', error);
     }
@@ -275,14 +292,23 @@ export async function handoffWake({
     /** @type {Record<string,string>} */
     const headers = { 'Content-Type': 'application/json' };
     if (bearer) headers.Authorization = 'Bearer ' + bearer;
-    const hook = await send(url, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ label, ids, event }),
-      redirect: 'error',
-      signal: AbortSignal.timeout(10000)
-    });
-    return hook.ok ? null : `webhook answered ${hook.status}`;
+    try {
+      const hook = await send(url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ label, ids, event }),
+        redirect: 'error',
+        signal: AbortSignal.timeout(10000)
+      });
+      return hook.ok ? null : `webhook answered ${hook.status}`;
+    } catch (error) {
+      // One unreachable webhook must not stop the others or lose the state.
+      // The URL and key are secret, so log only the kind of failure.
+      const { name, cause } = /** @type {Error & {cause?: {code?: string}}} */ (
+        error
+      );
+      return 'webhook unreachable: ' + (cause?.code ?? name);
+    }
   }
 }
 

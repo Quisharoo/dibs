@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { RESEND_MS, handoffWake } from './handoff-wake.js';
 
@@ -78,9 +78,11 @@ test('wakes once per unclaimed handoff, resends after an hour, retries a failed 
 
   items = items.filter((i) => i.id !== 'a');
   const state = JSON.parse(await readFile(stateFile, 'utf8'));
-  assert.ok('a' in state);
+  assert.ok('handoff-grokbot:a' in state);
   await run();
-  assert.ok(!('a' in JSON.parse(await readFile(stateFile, 'utf8'))));
+  assert.ok(
+    !('handoff-grokbot:a' in JSON.parse(await readFile(stateFile, 'utf8')))
+  );
 });
 
 test('sends the bearer key when a target has one', async (t) => {
@@ -214,4 +216,98 @@ test('tells the filer once when another machine closes its handoff', async (t) =
   closed = [{ ...done, closed_at: '2026-01-02T01:00:00Z' }];
   assert.equal(await run(), 1, 'closed again after a reopen');
   assert.equal(posts.length, 3);
+});
+
+/**
+ * Three agents, one webhook each, and the beads waiting for them.
+ *
+ * @param {import('node:test').TestContext} t
+ * @param {Record<string, string[]>} waiting - Agent to bead ids.
+ */
+async function agents(t, waiting) {
+  const { directory, stateFile } = await setup(t);
+  await writeFile(
+    join(directory, 'handoff-wake.json'),
+    JSON.stringify({
+      targets: Object.keys(waiting).map((name) => ({
+        label: 'handoff-' + name,
+        url: `https://${name}.test/wake`
+      }))
+    })
+  );
+  /** @type {Record<string, () => Promise<Response>>} */
+  const hooks = {};
+  /** @type {string[]} */
+  let woke = [];
+  /** @type {typeof fetch} */
+  const send = async (url, init) => {
+    const u = new URL(String(url));
+    if (u.hostname === '127.0.0.1') {
+      const name = (u.searchParams.get('label') ?? '').slice(8);
+      return Response.json({
+        has_more: false,
+        items: waiting[name].map((id) => ({ id, status: 'open' }))
+      });
+    }
+    const name = u.hostname.split('.')[0];
+    const reply = await (hooks[name]?.() ?? new Response(null));
+    if (reply.ok)
+      for (const id of JSON.parse(String(init?.body)).ids)
+        woke.push(name + ':' + id);
+    return reply;
+  };
+  return {
+    hooks,
+    stateFile,
+    /** One timer run, a minute after the last. */
+    async run(clock = 0) {
+      woke = [];
+      await handoffWake({ directory, stateFile, send, now: () => clock });
+      return woke.sort();
+    }
+  };
+}
+
+test('an unreachable webhook neither blocks nor repeats the other wakes', async (t) => {
+  const { hooks, run } = await agents(t, { a: ['1'], b: ['2'], c: ['3'] });
+  hooks.b = () => Promise.reject(new TypeError('fetch failed'));
+  assert.deepEqual(await run(), ['a:1', 'c:3']);
+  assert.deepEqual(await run(60_000), [], 'woken agents are not woken again');
+  delete hooks.b;
+  assert.deepEqual(await run(120_000), ['b:2'], 'retried once reachable');
+});
+
+test('webhooks are called together, so slow ones cannot add up', async (t) => {
+  const { hooks, run } = await agents(t, { a: ['1'], b: ['2'] });
+  // The first answers only after the second is called.
+  /** @type {(value?: unknown) => void} */
+  let release = () => {};
+  const called = new Promise((resolve) => {
+    release = resolve;
+  });
+  hooks.a = async () => {
+    await called;
+    return new Response(null);
+  };
+  hooks.b = async () => {
+    release();
+    return new Response(null);
+  };
+  assert.deepEqual(await run(), ['a:1', 'b:2']);
+});
+
+test('a bead for two agents is retried for the one that missed it', async (t) => {
+  const { hooks, run } = await agents(t, { a: ['1'], b: ['1'] });
+  hooks.a = async () => new Response(null, { status: 503 });
+  assert.deepEqual(await run(), ['b:1']);
+  delete hooks.a;
+  assert.deepEqual(await run(60_000), ['a:1']);
+});
+
+test('state from before wakes were kept by label is not sent again', async (t) => {
+  const { run, stateFile } = await agents(t, { a: ['1'] });
+  await mkdir(dirname(stateFile), { recursive: true });
+  await writeFile(stateFile, JSON.stringify({ 1: 0 }));
+  assert.deepEqual(await run(60_000), []);
+  assert.deepEqual(await run(RESEND_MS), ['a:1'], 'the hour still counts');
 });
