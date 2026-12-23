@@ -24,6 +24,10 @@ what counts as the public interface.
 
 ### Added
 
+- Agent guidance says how to open the session behind a past task with
+  [Decant](https://github.com/dosu-ai/decant), where it is installed
+  (hub-zqs9n).
+
 - MCP `ready` now accepts `brief: true` to omit long text, like `list`. Use
   `show` for details. The default response is unchanged.
 
