@@ -173,3 +173,6 @@ requirements, not guarantees of the current automation.
   again, after beads-hub#137 and #139 sat red with their P1s fixed.
 - 2026-12-19: restricted automatic re-review requests to the owner's PRs.
   Previously, updates to any reviewed PR could trigger a request.
+- 2026-12-23: a PR with an open Codex finding needs Codex's re-review even when
+  its diff no longer touches the review paths. onemore#3450's fix moved it out
+  of scope, so Codex was never asked again and its thread blocked for a day.
