@@ -284,12 +284,27 @@ target_ready() {
     'type == "array" and (any(.[]; .id == $id) == $expected)'
 }
 check 'target is ready before dispatch' target_ready true
+# Exercise the supervisor's actual held update and release through the gateway.
+observed=$(bd create 'exhausted CI' -d probe --acceptance 'awaits host' -l github-actions,repo:contract \
+  --external-ref github:org/contract:nightly:job --metadata '{"dispatch_cycles":6,"dispatch_owner":"supervisor"}' --json | jq -er .id)
+check 'dispatch recovers exhausted observation' env PATH="$work/client:$PATH" python3 -IB - "$here/../../ops" "$observed" <<'PYTHON'
+import sys
+sys.path.insert(0, sys.argv[1])
+import dispatch
+dispatch.dispatch(dispatch.board("show", sys.argv[2])[0], "org/contract")
+PYTHON
+check 'exhausted observation awaits host unclaimed' jq -e \
+  '.[0] | .status == "open" and (.assignee // "") == "" and .metadata.dispatch_owner == null and (.labels | index("needs:host") != null) and (.notes | contains("Dispatch exhausted"))' \
+  <<< "$(bd show "$observed" --json)"
 check 'claim before parking' bdh_session holder update "$target" --claim
 refused 'batch edits cannot alter another claim' 'Claim changed' \
   abuse --data '{"items":[{"kind":"update","update":{"target":{"id":"'"$target"'"},"patch":{"priority":1}}}]}' "$g/issues:batchApply"
 refused 'metadata CAS cannot alter another claim' 'Claim changed' \
   abuse --data '{"key":"mark","value":"stale"}' "$g/issues/$target:casMetadata"
 claimant=$(bd show "$target" --json | jq -er '.[0].assignee')
+refused 'holder cannot reopen and clear the claim in one update' 'Invalid arguments or identity fields' \
+  bdh_session holder update "$target" --if-status in_progress --if-assignee "$claimant" \
+  --status open --assignee "" --add-label needs:host --unset-metadata dispatch_owner --append-notes exhausted
 check 'holder atomically parks a wait through the gateway' bdh_session holder update "$target" \
   --if-status in_progress --if-assignee "$claimant" --status blocked --add-label parked \
   --assignee "" --metadata '{"verify_pr":"7"}' --append-notes 'waiting for PR'
