@@ -146,19 +146,20 @@ def stale(binary, args):
     return 0
 
 
-# The area labels `dibs conventions` asks for, in the order the report lists them.
-# Work without one ("") may be a product fix, so it comes before upkeep.
-AREAS = ("app", "coach", "growth", "", "ci", "ops")
+def area_labels(conventions):
+    """The hub's own areas, in its order, from the `One area:` line of conventions.md."""
+    line = re.search(r"^[-*\s]*One area:(.*)$", conventions, re.M)
+    return re.findall(r"`([^`]+)`", line[1]) if line else []
 
 
 def shipped(row):
     reason = row.get("close_reason") or ""
     return bool(re.search(r"\b(?:merged|deployed|fixed (?:in|by))\b", reason, re.I) and
-                re.search(r"(?:#|/pull/|\bPRs?\s+(?:merged:\s*)?)\d+", reason, re.I))
+                re.search(r"(?:#|/pull/|/merge_requests/|\b[PM]Rs?\s+(?:merged:\s*)?!?)\d+", reason, re.I))
 
 
 def is_alert(row):
-    # ops-sync and the weekly signals key the tasks they raise. Clearing one is upkeep.
+    # ops-sync and the weekly signals key the CI and PR tasks they raise. Clearing one is upkeep.
     return (row.get("external_ref") or "").startswith(("github:", "signal:"))
 
 
@@ -167,16 +168,16 @@ def short_title(row):
     return title[:77] + "..." if len(title) > 80 else title
 
 
-def shipped_lines(rows):
+def named_lines(heading, rows, areas):
     groups = {}
     for row in rows:
         labels = row.get("labels") or []
-        area = next((i for i, name in enumerate(AREAS) if name in labels), AREAS.index(""))
+        area = next((i for i, name in enumerate(areas) if name in labels), len(areas))
         repo = min((name[5:] for name in labels if name.startswith("repo:")), default="")
         groups.setdefault((area, repo), []).append(row)
-    lines = ["Shipped"] if groups else []
+    lines = [heading] if groups else []
     for (area, repo), group in sorted(groups.items()):
-        name = " ".join(filter(None, (repo, AREAS[area])))
+        name = " ".join(filter(None, (repo, areas[area] if area < len(areas) else "")))
         lines.append(f"  {name or 'other'} ({len(group)})")
         named = [row for row in group if row.get("priority", 2) <= 2]
         for row in sorted(named, key=lambda row: row.get("priority", 2)):
@@ -188,7 +189,7 @@ def shipped_lines(rows):
     return lines
 
 
-def movement(rows, gates, page, since, now, brief):
+def movement(rows, gates, page, since, now, brief, areas=()):
     closed, blocked = [], []
     claims = {"Current": [], "Expired": [], "No lease": []}
     # A task can move between parallel status reads. Keep its newest observation.
@@ -213,12 +214,13 @@ def movement(rows, gates, page, since, now, brief):
             blocked.append(row)
     closed.sort(key=lambda r: timestamp(r["closed_at"]), reverse=True)
     alerts = [r for r in closed if is_alert(r)]
-    landed = [r for r in closed if not is_alert(r) and shipped(r)]
+    work = [r for r in closed if not is_alert(r)]
+    landed = [r for r in work if shipped(r)]
     waiting = sum(g["status"] == "open" and g.get("await_type") == "human" for g in gates)
     holders = {r["assignee"] for r in claims["Current"] if r.get("assignee")}
     if page:
         parts = [f"Dibs moved since {since.isoformat(timespec='seconds').replace('+00:00', 'Z')}",
-                 f"{len(closed)} closed ({len(landed)} shipped)"]
+                 f"{len(closed)} closed" + (f" ({len(landed)} shipped)" if landed else "")]
     else:
         parts = [f"Dibs claims at {now.isoformat(timespec='seconds').replace('+00:00', 'Z')}"]
     unit = "holder" if len(holders) == 1 else "holders"
@@ -230,8 +232,9 @@ def movement(rows, gates, page, since, now, brief):
         parts.extend([f"{len(blocked)} blocked", f"{waiting} waiting on you"])
     lines = []
     if not brief:
-        lines.extend(shipped_lines(landed))
-        rest = len(closed) - len(landed) - len(alerts)
+        # Errands, writing and repos without PRs still deserve names.
+        lines.extend(named_lines("Shipped", landed, areas) if landed else named_lines("Done", work, areas))
+        rest = len(work) - len(landed) if landed else 0
         upkeep = [text for count, text in ((len(alerts), f"{len(alerts)} alert{'s' * (len(alerts) != 1)} cleared"),
                                            (rest, f"{rest} closed without citing a landed PR")) if count]
         if upkeep:
@@ -262,8 +265,10 @@ def moved(binary, args):
     parser = argparse.ArgumentParser(prog="dibs moved", description=(
         "Closed counts non-gate beads closed since the last successful report on this machine "
         "(first run: 24h). Shipped counts those whose close reason gives a PR number and says merged, "
-        "deployed or fixed, and names each P0-P2 one by repo and area. (dispatch) marks work "
-        "dispatch claimed. Alerts are tasks ops-sync or the weekly signals raised. "
+        "deployed or fixed. Each P0-P2 one is named under its repo: label and area, or every closure "
+        "is when none cites a PR. Areas are the `names` on the `One area:` line of the hub's "
+        "conventions, in that order. (dispatch) marks work dispatch claimed. Alerts are CI and PR "
+        "tasks ops-sync or the weekly signals raised. "
         "Current counts unexpired leases and distinct named holders. Expired, unleased and "
         "blocked tasks are separate. Waiting counts open human gates. "
         "In-progress and blocked groups show up to three titles."))
@@ -321,22 +326,30 @@ def moved(binary, args):
             # Older HTTP clients cannot express every list filter.
             return issues("list", "--status=closed")
 
+    def areas():
+        # Older hubs and hubs without the line still get a report, grouped by repo.
+        try:
+            return area_labels(read(Path(binary).with_name("bdh"), "conventions"))
+        except (OSError, subprocess.SubprocessError):
+            return []
+
     try:
         if options.claims:
             rows = issues("list", "--status=in_progress")
             print(movement(rows, [], None, since, datetime.now(timezone.utc), options.one_line))
             return 0
-        with ThreadPoolExecutor(max_workers=5) as pool:
+        with ThreadPoolExecutor(max_workers=6) as pool:
             owner = pool.submit(read, Path(binary).with_name("bdh"), "open", "--print-only")
             gates = pool.submit(issues, "gate", "list")
             closed = pool.submit(closures)
             parked = pool.submit(issues, "list", "--status=blocked")
+            order = None if options.one_line else pool.submit(areas)
             active = issues("list", "--status=in_progress")
             page = owner.result()
             if not page.startswith("https://"):
                 raise ValueError()
             report = movement(parked.result() + active + closed.result(), gates.result(), page, since, now,
-                              options.one_line)
+                              options.one_line, order.result() if order else ())
     except subprocess.TimeoutExpired:
         print(f"hub did not answer within {budget:g}s")
         return 0

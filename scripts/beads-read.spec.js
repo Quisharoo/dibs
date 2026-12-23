@@ -180,8 +180,11 @@ test('moved reports work since the last successful manual read', (t) => {
   writeFileSync(
     owner,
     `#!/bin/sh
-[ "$*" = "open --print-only" ] || exit 1
-echo https://hub.example/owner
+case "$*" in
+  "open --print-only") echo https://hub.example/owner ;;
+  conventions) echo '- One area: \`web\`, \`ops\`.' ;;
+  *) exit 1 ;;
+esac
 `,
     { mode: 0o700 }
   );
@@ -191,7 +194,7 @@ echo https://hub.example/owner
 case "$*" in
   "gate list --limit=0 --json") echo '[{"status":"open","await_type":"human"},{"status":"closed","await_type":"human"},{"status":"open","await_type":"timer"}]' ;;
   "list --status=closed --closed-after "*) echo '[
-    {"id":"a","title":"First","status":"closed","closed_at":"2025-01-02T00:00:00Z","close_reason":"Merged org/project#42 (Bead: a)"},
+    {"id":"a","title":"First","status":"closed","closed_at":"2025-01-02T00:00:00Z","labels":["web"],"close_reason":"Merged org/project#42 (Bead: a)"},
     {"id":"b","title":"Second","status":"closed","closed_at":"2025-01-03T00:00:00Z","close_reason":"PR #3 opened"},
     {"id":"c","title":"Outside","status":"closed","closed_at":"2025-01-01T00:00:00Z"}]' ;;
   "list --status=in_progress --limit=0 --json") echo '[
@@ -231,12 +234,12 @@ Waiting on you: 1 · https://hub.example/owner
   assert.equal(
     report(),
     summary +
-      '\nShipped\n  other (1)\n    a First\nAlso closed: 1 closed without citing a landed PR\n' +
+      '\nShipped\n  web (1)\n    a First\nAlso closed: 1 closed without citing a landed PR\n' +
       work
   );
   assert.equal(
     report('--since', '2025-01-04'),
-    'Dibs moved since 2025-01-04T00:00:00Z · 0 closed (0 shipped) · 0 current (0 holders) · 1 expired · 1 without lease · 1 blocked · 1 waiting on you\n' +
+    'Dibs moved since 2025-01-04T00:00:00Z · 0 closed · 0 current (0 holders) · 1 expired · 1 without lease · 1 blocked · 1 waiting on you\n' +
       work
   );
   const saved = readFileSync(cursor, 'utf8');
@@ -279,7 +282,8 @@ test('moved names shipped work by project and keeps cleared alerts apart', () =>
       `
 import runpy, sys
 from datetime import datetime, timezone, timedelta
-report = runpy.run_path(sys.argv[1])["movement"]
+client = runpy.run_path(sys.argv[1])
+report, areas = client["movement"], client["area_labels"]
 now = datetime(2026, 12, 23, tzinfo=timezone.utc)
 def task(id, priority, labels, reason, **extra):
     return dict(id=id, title="Task " + id, status="closed", closed_at=now.isoformat(),
@@ -295,7 +299,11 @@ rows = [
     task("t7", 2, ["repo:site"], "Deployed #7"),
     task("t6", 2, ["ci", "repo:site"], "PR site#6 closed unmerged."),
 ]
-print(report(rows, [], "https://hub.example/owner", now - timedelta(days=1), now, False))
+def show(rows, conventions):
+    print(report(rows, [], "https://hub.example/owner", now - timedelta(days=1), now, False, areas(conventions)))
+show(rows, "# Labels\\n- One area: \`coach\`, \`ops\`.\\n")
+# No PRs, projects or areas: the work is still named.
+show([task("e1", 2, [], "Bought"), task("e2", 3, ["shopping"], "")], "No conventions")
 `,
       script
     ],
@@ -310,11 +318,17 @@ Shipped
     t3 Task t3
     t2 Task t2 (dispatch)
     + 1 smaller
-  site (1)
-    t7 Task t7
   tool ops (1)
     t1 Task t1
+  site (1)
+    t7 Task t7
 Also closed: 1 alert cleared · 1 closed without citing a landed PR
+Waiting on you: 0 · https://hub.example/owner
+Dibs moved since 2026-12-22T00:00:00Z · 2 closed · 0 current (0 holders) · 0 expired · 0 blocked · 0 waiting on you
+Done
+  other (2)
+    e1 Task e1
+    + 1 smaller
 Waiting on you: 0 · https://hub.example/owner
 `
   );
