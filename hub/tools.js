@@ -79,7 +79,7 @@ const labelFilters = {
       'Require at least one of these labels. Include current and previous repo: names together for renamed projects.'
     )
 };
-const STATUS = z.enum(['open', 'in_progress', 'blocked', 'closed']);
+const STATUS = z.enum(['open', 'in_progress', 'blocked', 'closed', 'deferred']);
 const ISSUE_TYPE = z.enum(['task', 'bug', 'feature', 'epic', 'chore']);
 // A gate reason as JSON text or the object itself. parseGate checks the shape,
 // so the assistant gets its message rather than a generic schema error.
@@ -361,7 +361,9 @@ const TOOLS = Object.freeze({
   list: tool(
     'Filter issues before pagination. For recent closures use status closed with closed_after. Set brief to omit long text. Keep filters unchanged when passing next_cursor as cursor.',
     {
-      status: STATUS.or(z.array(STATUS).min(1).max(4)).optional(),
+      status: STATUS.or(
+        z.array(STATUS).min(1).max(STATUS.options.length)
+      ).optional(),
       ...labelFilters,
       q: z
         .string()
