@@ -105,11 +105,21 @@ assert.deepEqual(
 );
 cli('dep', 'remove', b, a);
 await checkRows('open');
-cli('update', a, '--title', 'Updated', '--priority', '1');
+cli(
+  'update',
+  a,
+  '--title',
+  'Updated',
+  '--priority',
+  '1',
+  '--acceptance',
+  'Rechecked'
+);
 const before = await mcp('show', { id: b });
 await mcp('update', {
   id: b,
   title: 'Updated',
+  acceptance_criteria: 'Rechecked',
   priority: 1,
   expected_version: before.revision
 });
@@ -117,6 +127,7 @@ for (const row of [await mcp('show', { id: a }), cli('show', b)[0]]) {
   for (const [key, value] of Object.entries({
     ...task,
     title: 'Updated',
+    acceptance_criteria: 'Rechecked',
     priority: 1
   }))
     assert.deepEqual(row[key], value, key);

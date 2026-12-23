@@ -47,6 +47,9 @@ what counts as the public interface.
 
 ### Added
 
+- MCP and HTTP `update` can correct `acceptance_criteria` under the same
+  revision and claim checks as other edits. Omit the field to keep it.
+
 - MCP `activity` accepts `label` and `label_any` just like `list` and `ready`.
   Filters apply before each section’s page limit. Human gates match their own
   labels. Omit both filters for the whole Space.
