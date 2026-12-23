@@ -6,6 +6,7 @@ import concurrent.futures
 import contextlib
 import datetime
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -860,16 +861,20 @@ def park(row, *updates, state=PARK):
     return call("bdh", "update", row["id"], *guard, *state, "--assignee", "", *updates)
 
 
-def recover(row, reason):
+def recover(row, reason, *, ours=True):
     """Stop here: `dibs moved` counts a blocked bead as stuck, and reopening it buys a
     fresh run. An observed one stays open under needs:host instead, so ops-sync closes
-    it on recovery and returns it only for a new failure, never a repeat."""
+    it on recovery and returns it only for a new failure, never a repeat.
+
+    `ours` means dispatch itself failed, not the worker's verdict: the bead records
+    which dispatch gave up, so a changed dispatch retries it (release_stale)."""
     note = f"{reason} Check {log_ref(row['id'])}."
     if observed(row):
+        mark = ("--set-metadata", f"{PARKED_BY}={VERSION}") if ours else ("--unset-metadata", PARKED_BY)
         # The gateway releases a claim inside an update only when it parks the bead
         # blocked, so mark it while still held, then unclaim: that reopens it unassigned.
         call("bdh", "update", row["id"], "--add-label", "needs:host", "--unset-metadata",
-             "dispatch_owner", "--append-notes", note)
+             "dispatch_owner", *mark, "--append-notes", note)
         return call("bdh", "unclaim", row["id"])
     return park(row, "--set-metadata", "dispatch_attempts=0", "--set-metadata", "dispatch_cycles=0",
                 "--unset-metadata", "blocked_retry", "--append-notes", note, state=("--status", "blocked"))
@@ -880,9 +885,40 @@ def blocked(row, note):
     notes for the worker to read; a second one stops it."""
     ident = row["id"]
     if (row.get("metadata") or {}).get("blocked_retry"):
-        return recover(row, f"Worker blocked twice: {note}")
+        return recover(row, f"Worker blocked twice: {note}", ours=False)
     return call("bdh", "update", ident, "--set-metadata", "blocked_retry=1", "--append-notes",
                 f"Blocked, retrying once: {note} See {log_ref(ident)}.")
+
+
+# The dispatch that parked a bead under needs:host after failing itself. run-latest
+# runs main's copy of this file each time, so its content names the release.
+PARKED_BY = "host_parked_by"
+VERSION = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:12]
+
+
+def release_stale(rows):
+    """Return a bead to dispatch once when the dispatch that gave up on it has changed:
+    onemore#3460 sat a day under needs:host after dibs#473 fixed the publish failure
+    that parked it, because the PR's failure, and so ops-sync's evidence, stayed the same.
+    Labels set at intake or by a worker's verdict carry no mark and stay."""
+    def stale(row):
+        parked = str((row.get("metadata") or {}).get(PARKED_BY) or "")
+        return (parked and parked != VERSION and "needs:host" in (row.get("labels") or [])
+                and row.get("status") == "open" and not row.get("assignee") and observed(row))
+
+    for row in rows:
+        if not stale(row):
+            continue
+        # `ready` rows carry no revision: re-read, so a bead that moved since is left alone.
+        current = board("show", row["id"])[0]
+        if not stale(current):
+            continue
+        parked = current["metadata"][PARKED_BY]
+        call("bdh", "update", row["id"], "--if-revision", str(current["revision"]),
+             "--remove-label", "needs:host", "--unset-metadata", PARKED_BY,
+             "--set-metadata", "dispatch_attempts=0", "--append-notes",
+             f"Dispatch changed since {parked} parked this ({VERSION} now): retrying.")
+        row["labels"] = [label for label in row["labels"] if label != "needs:host"]
 
 
 def observed(row):
@@ -1078,7 +1114,7 @@ def dispatch(row, default, hub_slug="beads-hub"):
         attempts = int(metadata.get("dispatch_attempts", 0))
         cycles = int(metadata.get("dispatch_cycles", attempts))
         if cycles >= CYCLE_LIMIT:
-            return recover(row, f"Dispatch exhausted {cycles} total cycles.")
+            return recover(row, f"Dispatch exhausted {cycles} total cycles.", ours=False)
         counters = ("--set-metadata", f"dispatch_attempts={attempts + 1}",
                     "--set-metadata", f"dispatch_cycles={cycles + 1}",
                     *(("--set-metadata", "dispatch_transient=0") if "dispatch_transient" in metadata else ()))
@@ -1238,6 +1274,7 @@ def dispatch_parallel(labels, default, operator, workers, min_idle):
             rows = board("ready", "--label-any", ",".join(labels), "--unassigned", "--limit", "0")
             if not isinstance(rows, list):
                 raise Refusal("Invalid hub ready response")
+            release_stale(rows)
             candidates = [r for r in rows if r["id"] not in seen and eligible(r)]
             if not candidates:
                 break
@@ -1342,6 +1379,7 @@ def main(argv=None):
             rows = board("ready", "--label-any", ",".join(labels), "--unassigned", "--limit", "0")
             if not isinstance(rows, list):
                 raise Refusal("Invalid hub ready response")
+            release_stale(rows)
             candidates = [r for r in rows if r["id"] not in seen and eligible(r)]
             if not candidates:
                 break
