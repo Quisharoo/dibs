@@ -639,7 +639,7 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
             task(),
         ]
 
-        hub = Hub(rows)
+        hub = self.hub = Hub(rows)
         hub.reply("labels", value=["dispatch"])
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -940,7 +940,7 @@ class Parallel(unittest.TestCase):
 
     def run_main(self, rows, fake, expected=0, **config):
         done = set()
-        hub = Hub(rows)
+        hub = self.hub = Hub(rows)
         hub.reply("labels", value=["dispatch"])
         hub.reply("bdh", "ready", value=lambda: [r for r in rows if r["id"] not in done])
 
@@ -967,6 +967,58 @@ class Parallel(unittest.TestCase):
     @staticmethod
     def bead(ident, repo):
         return dict(task(), id=ident, labels=["dispatch", "repo:" + repo])
+
+    def test_skipped_dispatch_records_rule_and_alerts_once_across_runs(self):
+        for workers in (1, 2):
+            row = self.bead("hub-old", "app")
+            row["labels"].append("needs:media")
+            now = d.datetime.datetime.now(d.datetime.timezone.utc)
+            row["updated_at"] = (now - d.datetime.timedelta(minutes=61)).isoformat()
+            config = dict(max_workers=workers, notification_target="triage")
+            self.run_main([row], self.fail, **config)
+            update, = self.hub.matching("bdh", "update")
+            self.assertIn("needs:media", update[update.index("--append-notes") + 1])
+            alert, = self.hub.matching("bdh", "create")
+            self.assertIn("hub-old", alert[2])
+            self.assertEqual(alert[alert.index("--labels") + 1], "triage")
+            self.run_main([row], self.fail, **config)
+            self.assertEqual(self.hub.writes, [])
+
+    def test_batch_limit_records_why_remaining_work_did_not_start(self):
+        for workers in (1, 2):
+            rows = [self.bead(name, name) for name in ("first", "second")]
+            with patch.object(d, "STARTS", 1):
+                self.assertEqual(self.run_main(rows, lambda row: None, max_workers=workers), ["first"])
+            self.assertEqual(rows[1]["metadata"]["dispatch_skip"], "batch start limit")
+
+    def test_alert_survives_failed_source_update(self):
+        row = task()
+        hub = Hub([row])
+        hub.reply("bdh", "update", value=ValueError("revision changed"))
+        with hub.dispatch(d), self.assertRaises(ValueError):
+            d.record_waiting(row, None, {})
+        create, = hub.matching("bdh", "create")
+        hub = Hub([row])
+        hub.reply("bdh", "list", value=[dict(id="hub-alert", external_ref=create[create.index("--external-ref") + 1])])
+        with hub.dispatch(d):
+            d.record_waiting(row, None, {})
+        self.assertFalse(hub.matching("bdh", "create"))
+        self.assertEqual(row["metadata"]["dispatch_alert"], "hub-alert")
+
+    def test_idle_limit_notes_and_alerts_only_untouched_overdue_work(self):
+        now = d.datetime.datetime.now(d.datetime.timezone.utc)
+        rows = [self.bead(name, "app") for name in ("old", "recent", "attempted")]
+        rows[1]["created_at"] = (now - d.datetime.timedelta(minutes=30)).isoformat()
+        rows[2]["metadata"]["dispatch_attempts"] = 1
+        with patch.object(d, "idle_cpu", return_value=0):
+            self.run_main(rows, self.fail, min_idle_cpu=25)
+            alert, = self.hub.matching("bdh", "create")
+            self.assertIn("old", alert[2])
+            update, = self.hub.matching("bdh", "update", "recent")
+            self.assertIn("min_idle_cpu", update[update.index("--append-notes") + 1])
+            self.run_main(rows, self.fail, min_idle_cpu=25, untouched_seconds=600)
+            alert, = self.hub.matching("bdh", "create")
+            self.assertIn("recent", alert[2])
 
     def test_beads_in_different_repos_run_at_the_same_time(self):
         both = __import__("threading").Barrier(2, timeout=5)
@@ -1058,7 +1110,8 @@ class Parallel(unittest.TestCase):
         self.assertEqual(threads, [threading.main_thread()] * 2)
 
     def test_invalid_settings_fail_closed(self):
-        for bad in (dict(max_workers=0), dict(max_workers=True), dict(max_workers="2"),
+        for bad in (dict(untouched_seconds=0), dict(notification_target="dispatch"),
+                    dict(notification_target="ops,dispatch"), dict(max_workers=0), dict(max_workers=True), dict(max_workers="2"),
                     dict(min_idle_cpu=-1), dict(min_idle_cpu=100), dict(min_idle_cpu="25"),
                     dict(max_load=15), dict(worker=[]), dict(worker=["{root}"]), dict(worker="codex")):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
