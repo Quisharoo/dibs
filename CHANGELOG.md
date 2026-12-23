@@ -183,10 +183,9 @@ what counts as the public interface.
 
 ### Changed
 
-- Dispatch's `dispatch.json` setting `max_load` is replaced by `min_idle_cpu`,
-  the percent of CPU that must be idle before another worker starts. Dispatch
-  refuses a file that still sets `max_load`: replace it, for example with
-  `"min_idle_cpu": 25` (hub-fg0zc).
+- Dispatch no longer checks CPU or load before starting a worker. It refuses a
+  `dispatch.json` that sets `max_load` or `min_idle_cpu`: remove them and use
+  `max_workers` (hub-9gbes).
 - A `dibs create` whose description has an `## Acceptance Criteria` section now
   meets the acceptance policy without `--acceptance`. The hub copies the section
   into the field, so following the bug template no longer ends in a refusal.

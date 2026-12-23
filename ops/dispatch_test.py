@@ -1096,21 +1096,21 @@ class Parallel(unittest.TestCase):
         self.assertFalse(hub.matching("bdh", "create"))
         self.assertEqual(row["metadata"]["dispatch_alert"], "hub-alert")
 
-    def test_idle_limit_notes_and_alerts_only_untouched_overdue_work(self):
+    def test_start_limit_notes_and_alerts_only_untouched_overdue_work(self):
         now = d.datetime.datetime.now(d.datetime.timezone.utc)
         rows = [self.bead(name, "app") for name in ("old", "recent", "attempted")]
         rows[1]["created_at"] = (now - d.datetime.timedelta(minutes=30)).isoformat()
         rows[2]["metadata"]["dispatch_attempts"] = 1
-        with patch.object(d, "idle_cpu", return_value=0):
-            self.run_main(rows, self.fail, min_idle_cpu=25)
+        with patch.object(d, "STARTS", 0):
+            self.run_main(rows, self.fail)
             alert, = self.hub.matching("bdh", "create")
             self.assertIn("old", alert[2])
             self.assertEqual(alert[alert.index("--external-ref") + 1], "dispatch:untouched:old")
             self.assertCountEqual(alert[alert.index("--labels") + 1].split(","), ["ops", "repo:beads-hub"])
             self.assertTrue(rows[0]["metadata"]["dispatch_alert"])
             update, = self.hub.matching("bdh", "update", "recent")
-            self.assertIn("min_idle_cpu", update[update.index("--append-notes") + 1])
-            self.run_main(rows, self.fail, min_idle_cpu=25, untouched_seconds=600)
+            self.assertIn("batch start limit", update[update.index("--append-notes") + 1])
+            self.run_main(rows, self.fail, untouched_seconds=600)
             alert, = self.hub.matching("bdh", "create")
             self.assertIn("recent", alert[2])
 
@@ -1136,43 +1136,6 @@ class Parallel(unittest.TestCase):
                     ran = self.run_main(rows, fake, expected=1, max_workers=workers)
                     self.assertEqual(sorted(ran), ["a", "b", "c"])
 
-    def test_idle_cpu_floor_stops_a_third_worker(self):
-        idles = iter([80.0, 40.0])
-        both = __import__("threading").Barrier(2, timeout=5)
-        with patch.object(d, "idle_cpu", side_effect=lambda: next(idles, 10.0)):
-            ran = self.run_main([self.bead(x, x) for x in ("a", "b", "c")],
-                                lambda row: both.wait(), max_workers=3, min_idle_cpu=25)
-        self.assertEqual(sorted(ran), ["a", "b"])
-
-    def test_unreadable_idle_cpu_starts_no_worker(self):
-        with patch.object(d, "idle_cpu", return_value=None):
-            ran = self.run_main([self.bead("a", "app")], lambda row: None, expected=0, min_idle_cpu=25)
-        self.assertEqual(ran, [])
-
-    def test_idle_cpu_reads_tops_second_sample_not_the_load_average(self):
-        # 2026-12-23: load average 112 on a 15-core Pro that top showed 55% idle.
-        out = ("Load Avg: 112.51, 54.35, 40.39\nCPU usage: 9.0% user, 6.0% sys, 85.0% idle\n"
-               "Load Avg: 112.51, 54.35, 40.39\nCPU usage: 21.91% user, 23.34% sys, 54.74% idle\n")
-        done = subprocess.CompletedProcess([], 0, stdout=out)
-        with (patch.object(d.Path, "is_file", return_value=False),
-              patch.object(d.subprocess, "run", return_value=done) as top):
-            self.assertEqual(d.idle_cpu(), 54.74)
-        self.assertEqual(top.call_args.args[0][:3], ["top", "-l", "2"])
-        for broken in ("", out.split("\n", 2)[2], "CPU usage: n/a"):
-            with (self.subTest(broken=broken), patch.object(d.Path, "is_file", return_value=False),
-                  patch.object(d.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout=broken))):
-                self.assertIsNone(d.idle_cpu())
-        with (patch.object(d.Path, "is_file", return_value=False),
-              patch.object(d.subprocess, "run", side_effect=subprocess.TimeoutExpired("top", 30))):
-            self.assertIsNone(d.idle_cpu())
-
-    def test_idle_cpu_on_linux_counts_idle_and_iowait(self):
-        stats = iter(["cpu  100 0 100 700 100 0 0 0 0 0\n", "cpu  150 0 150 950 150 0 0 0 0 0\n"])
-        with (patch.object(d.Path, "is_file", return_value=True),
-              patch.object(d.Path, "read_text", side_effect=lambda: next(stats)),
-              patch.object(d.time, "sleep")):
-            self.assertEqual(d.idle_cpu(), 75.0)
-
     def test_beads_sharing_a_repo_never_overlap(self):
         threading = __import__("threading")
         guard, active, peak = threading.Lock(), {}, {}
@@ -1196,20 +1159,22 @@ class Parallel(unittest.TestCase):
     def test_unset_max_workers_stays_serial_on_the_main_thread(self):
         threading = __import__("threading")
         threads = []
-        with patch.object(d, "idle_cpu") as idle:
-            ran = self.run_main([self.bead("a", "app"), self.bead("b", "web")],
-                                lambda row: threads.append(threading.current_thread()))
-            idle.assert_not_called()
+        ran = self.run_main([self.bead("a", "app"), self.bead("b", "web")],
+                            lambda row: threads.append(threading.current_thread()))
         self.assertEqual(ran, ["a", "b"])
         self.assertEqual(threads, [threading.main_thread()] * 2)
 
     def test_invalid_settings_fail_closed(self):
         for bad in (dict(untouched_seconds=0), dict(notification_target="dispatch"),
                     dict(notification_target="ops,dispatch"), dict(max_workers=0), dict(max_workers=True), dict(max_workers="2"),
-                    dict(min_idle_cpu=-1), dict(min_idle_cpu=100), dict(min_idle_cpu="25"),
-                    dict(max_load=15), dict(worker=[]), dict(worker=["{root}"]), dict(worker="codex")):
+                    dict(worker=[]), dict(worker=["{root}"]), dict(worker="codex")):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 self.run_main([], lambda row: None, **bad)
+
+    def test_retired_load_gates_name_their_replacement(self):
+        for retired in ("max_load", "min_idle_cpu"):
+            with self.subTest(retired=retired), self.assertRaisesRegex(ValueError, retired + ".*max_workers"):
+                self.run_main([], self.fail, **{retired: 5})
 
     def test_worker_threads_keep_their_own_caller_session(self):
         threading = __import__("threading")
