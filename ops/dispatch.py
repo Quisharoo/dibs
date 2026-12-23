@@ -60,7 +60,12 @@ CALLER = threading.local()
 def call(*args, cwd=None):
     caller = getattr(CALLER, "env", None)
     env = dict(os.environ, **caller) if caller else None
-    return subprocess.check_output(args, cwd=cwd, text=True, timeout=90, env=env).strip()
+    stderr = subprocess.PIPE if args[0] == "bdh" else None
+    result = subprocess.run(args, cwd=cwd, text=True, timeout=90, env=env, stdout=subprocess.PIPE, stderr=stderr)
+    if result.stderr:
+        sys.stderr.write(result.stderr)
+    result.check_returncode()
+    return result.stdout.strip()
 
 
 def board(*args):
@@ -957,12 +962,18 @@ def log_ref(ident):
     return f"{ARCHIVE['host']}:{target}"
 
 
+IDENTITY_REFUSAL = "Invalid arguments or identity fields. The hub sets actor, owner and session itself."
+
+
 def failure_note(ident, cycle, error):
     # Command arguments and exception messages can contain private inputs.
     detail = type(error).__name__
     if isinstance(error, subprocess.CalledProcessError):
-        step = " ".join(error.cmd[:2]) + " " if error.cmd[0] in ("git", "gh") else ""
+        step = " ".join(error.cmd[:2]) + " " if error.cmd[0] in ("git", "gh", "bdh") else ""
         detail += f" ({step}exit {error.returncode})"
+        # Only copy known public gateway text. stderr can echo private arguments.
+        if error.cmd[0] == "bdh" and IDENTITY_REFUSAL in (error.stderr or ""):
+            detail += ": " + IDENTITY_REFUSAL.rstrip(".")
     elif isinstance(error, subprocess.TimeoutExpired):
         detail += f" after {error.timeout}s"
     elif isinstance(error, OSError) and error.errno:
@@ -1049,6 +1060,7 @@ def dispatch(row, default, hub_slug="beads-hub"):
     else:
         CALLER.env = caller  # Other workers share os.environ.
     # Native claim is already a CAS. It rejects --if-revision and --if-status.
+    cycles = None
     counted = False
     claimed = board("update", ident, "--claim")[0]
     try:
@@ -1130,7 +1142,9 @@ def dispatch(row, default, hub_slug="beads-hub"):
             event(ident, "end")
             discard(repo, ident, root, sha, save=not settled)
     except Exception as exc:
-        if counted:
+        # Recovery can fail before a new worker attempt is counted.
+        if counted or (cycles is not None and isinstance(exc, subprocess.CalledProcessError)
+                       and exc.cmd[0] == "bdh"):
             call("bdh", "update", ident, "--append-notes", failure_note(ident, cycles + 1, exc))
         raise
     finally:
