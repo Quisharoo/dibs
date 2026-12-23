@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import uuid
 
 HOME = Path.home()
@@ -1142,13 +1143,36 @@ def dispatch(row, default, hub_slug="beads-hub"):
 STARTS = 12
 
 
-def over_load(max_load):
-    if max_load is None:
+def idle_cpu():
+    """Percent of CPU idle over one second, or None when it cannot be read.
+    Not the load average: macOS counts waiting threads in it, so an iOS test run
+    put it at 112 on a 15-core Pro that was 55% idle (2026-12-23)."""
+    try:
+        if Path("/proc/stat").is_file():
+            def sample():
+                fields = [int(x) for x in Path("/proc/stat").read_text().split("\n", 1)[0].split()[1:]]
+                return fields[3] + fields[4], sum(fields)  # idle + iowait, total
+            idle, total = sample()
+            time.sleep(1)
+            idle2, total2 = sample()
+            return 100 * (idle2 - idle) / (total2 - total) if total2 > total else None
+        # The first of top's samples covers time since boot; the last covers the second asked for.
+        out = subprocess.run(["top", "-l", "2", "-n", "0", "-s", "1"], capture_output=True,
+                             text=True, timeout=30, check=True).stdout
+        found = re.findall(r"CPU usage:.*?([0-9.]+)% idle", out)
+        return float(found[-1]) if len(found) == 2 else None
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return None
+
+
+def over_load(min_idle):
+    if min_idle is None:
         return False
-    load = os.getloadavg()[0]
-    if load < max_load:
+    idle = idle_cpu()
+    if idle is not None and idle >= min_idle:
         return False
-    print(f"Load {load:.2f} reached max_load {max_load}; starting no more workers", file=sys.stderr)
+    shown = "unreadable" if idle is None else f"{idle:.0f}%"
+    print(f"Idle CPU {shown} below min_idle_cpu {min_idle}%; starting no more workers", file=sys.stderr)
     return True
 
 
@@ -1176,7 +1200,7 @@ def guarded(ident, *args):
         return False
 
 
-def dispatch_parallel(labels, default, operator, workers, max_load):
+def dispatch_parallel(labels, default, operator, workers, min_idle):
     """Up to `workers` beads at once, never two in one repository. Each still
     goes through dispatch(): the same claim, checks and unclaim as a serial run."""
     hub_slug = operator.get("hub_slug", "beads-hub")
@@ -1207,7 +1231,7 @@ def dispatch_parallel(labels, default, operator, workers, max_load):
             if not free:
                 settle()
                 continue
-            if over_load(max_load):
+            if over_load(min_idle):
                 break
             candidate = min(free, key=lambda r: (r["priority"], r["created_at"]))
             ident = candidate["id"]
@@ -1268,7 +1292,12 @@ def main(argv=None):
             raise Refusal("Invalid log_archive")
         ARCHIVE = archive
         workers = positive(operator.get("max_workers"), "max_workers", int) or 1
-        max_load = positive(operator.get("max_load"), "max_load", (int, float))
+        if "max_load" in operator:
+            # Retired 2026-12-23: the load average overstated a busy Mac. Refuse rather than drop the gate.
+            raise ValueError("max_load is retired: set min_idle_cpu (percent of CPU idle) instead")
+        min_idle = positive(operator.get("min_idle_cpu"), "min_idle_cpu", (int, float))
+        if min_idle is not None and min_idle >= 100:
+            raise ValueError("Invalid min_idle_cpu")
         global WORKER
         WORKER = worker_argv(operator.get("worker"), "worker")
         global HOST_WORKER
@@ -1292,7 +1321,7 @@ def main(argv=None):
             raise Refusal("Invalid dispatch labels")
         default = operator["workflow_repo"]
         if workers > 1:
-            return dispatch_parallel(labels, default, operator, workers, max_load)
+            return dispatch_parallel(labels, default, operator, workers, min_idle)
         seen = set()
         status = 0
         for _ in range(STARTS):
@@ -1302,7 +1331,7 @@ def main(argv=None):
             candidates = [r for r in rows if r["id"] not in seen and eligible(r)]
             if not candidates:
                 break
-            if over_load(max_load):
+            if over_load(min_idle):
                 break
             candidate = min(candidates, key=lambda r: (r["priority"], r["created_at"]))
             ident = candidate["id"]
