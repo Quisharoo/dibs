@@ -2,7 +2,7 @@
 // inputs. A bare field maps to the kebab-case flag. @ means positional.
 // Graph members are inside --graph, not individual switches.
 export const shared = [
-  ['activity', 'activity', '', ''],
+  ['activity', 'activity', '', 'label label_any'],
   [
     'list',
     'list',
@@ -23,6 +23,9 @@ export const shared = [
     'issues.update',
     'id=@ title description priority due_at=due expected_version=if-revision acceptance_criteria=acceptance'
   ],
+  ['defer', 'defer', 'issues.update', 'id=@ until reason'],
+  ['undefer', 'undefer', 'issues.update', 'id=@'],
+  ['unclaim', 'unclaim', 'issues.release', 'id=@'],
   ['claim', 'update', 'issues.claim', 'id=@', 'claim'],
   ['heartbeat', 'heartbeat', 'issues.heartbeat', 'id=@'],
   ['close', 'close', 'issues.close', 'id=@ reason'],
@@ -61,6 +64,9 @@ mcp:start_session
 mcp:create session_id
 mcp:update session_id
 mcp:claim session_id
+mcp:defer session_id
+mcp:undefer session_id
+mcp:unclaim session_id
 mcp:heartbeat session_id
 mcp:close session_id
 mcp:comment session_id
@@ -70,14 +76,10 @@ mcp:gate session_id
 mcp:label session_id
 mcp:create_batch session_id idempotency_key
 mcp:list cursor`,
-  'MCP activity has label filters missing from the CLI':
-    'mcp:activity label label_any',
-  'CLI can schedule, release and reopen work beyond current MCP grants': `
-defer until reason
-undefer
+  'Native overrides, separate reason comments and alternate status writes stay CLI-only': `
 unclaim force if-assignee reason
 reopen if-revision reason
-route issues.release issues.reopen issues.claimNext
+route issues.reopen issues.claimNext
 ready claim
 create defer
 update defer status`,
