@@ -1353,11 +1353,19 @@ class WorkerUser(unittest.TestCase):
             self.assertIn("HOME=/Users/_dibsworker", args)
             self.assertIn("USER=_dibsworker", args)
             self.assertNotIn("HOME=/Users/operator", args)
-            self.assertIn("PATH=" + d.WORKER_PATH, args)
+            self.assertIn("PATH=" + d.WORKER_PATH + ":/Users/_dibsworker/.local/bin", args)
             self.assertFalse(any(a.startswith("GH_TOKEN") for a in args))
             self.assertEqual(args[-2:], ["codex", "exec"])
             self.assertEqual(d.work_root(), Path("/Users/Shared/dibs-dispatch"))
             self.assertIn("--skip-git-repo-check", d.worker_args(Path("/r"), "/o"))
+
+    def test_only_a_separate_account_may_use_the_logins_set_up_for_it(self):
+        for user, own in ((USER, True), (None, False)):
+            with self.subTest(user=user), patch.object(d, "WORKER_USER", user), \
+                    patch.object(d, "HOST_WORKER", ["codex"]):
+                text = d.brief(task(), "org/app", "abc")
+                self.assertEqual("logins already set up for this account" in text, own)
+                self.assertEqual("or use credentials" in text, not own)
 
     def test_report_is_written_inside_the_checkout(self):
         seen = {}
