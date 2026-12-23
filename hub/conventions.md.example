@@ -6,7 +6,7 @@
   known. The hub refuses a new bead without a project when policy.json lists
   `projects`.
 - Type: start incidents as `task`; switch to `bug` once triage finds a defect.
-- Every create needs `--acceptance "<done when>"`.
+- When policy.json enables `require_acceptance`, every create needs `--acceptance "<done when>"`.
 
 <!-- doc-test -->
 

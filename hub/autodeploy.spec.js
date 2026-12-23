@@ -54,6 +54,7 @@ function signer(name) {
   );
   const fpr = /^fpr:+([0-9A-F]+):/m.exec(
     execFileSync('gpg', ['--list-keys', '--with-colons'], {
+      stdio: 'pipe',
       env,
       encoding: 'utf8'
     })

@@ -586,6 +586,7 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
             src = Path(tmp) / "source"
             clone = Path(tmp) / "clone"
             subprocess.run(["git", "init", "-q", "-b", "main", str(src)], check=True)
+            d.call("git", "config", "commit.gpgsign", "false", cwd=src)
             for value in ("old", "current"):
                 (src / "job.sh").write_text("#!/bin/sh\necho " + value + ' "$@"\n')
                 d.call("git", "add", "job.sh", cwd=src)

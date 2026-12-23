@@ -79,7 +79,7 @@ if [[ $mode == --prebuilt || $mode == --auto ]]; then
     cat >&2 << EOF
 No usable prebuilt core for $os-$arch: hub/core-$os-$arch.pin is $problem.
 Fix: update this checkout (git pull) to get the current reviewed pin and rerun.
-Or build the core from source: install Go 1.26.5+ with toolchain downloads
+Or build the core from source: install Go with downloads for the pinned go1.27.3 toolchain
 enabled and Git, then rerun with --auto instead of --prebuilt.
 Never edit the pin to match a download; checksum verification always runs.
 EOF

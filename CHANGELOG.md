@@ -119,9 +119,8 @@ what counts as the public interface.
 - Dispatch with `host_worker` and no `container` runs every task on the host,
   with a brief that says so (hub-jjg27).
 
-- Dispatch gates a bead with no `repo:` label to the owner instead of defaulting
-  to the workflow repository, and no longer spends an attempt on a transient
-  `gh` error.
+- Dispatch blocks a bead with no `repo:` label and records the reason in its
+  notes. A transient `gh` error no longer spends an attempt.
 
 ### Changed
 
@@ -192,10 +191,10 @@ what counts as the public interface.
   policy no longer tells agents to follow either. Nothing to do.
 
 - A deploy enables an optional timer only when its configuration exists:
-  `handoff-wake.json`, `activity-feed.json`, `ops.json` (ops-sync and weekly),
-  and commit signers in `deploy.env` for auto-deploy. A default install
-  schedules backup, reclaim and gate-alerts alone. Hubs that already use a job
-  keep it. To stop one, remove its file. See
+  `handoff-wake.json`, `ops.json` (ops-sync and weekly), and commit signers in
+  `deploy.env` for auto-deploy. A default install schedules only backup and
+  reclaim. Deploys leave an active auto-deploy timer running even if the signer
+  settings are removed. See
   [what a default deploy also starts](docs/core-setup.md#what-a-default-deploy-also-starts).
 
 - `dibs ready` piped to `head` stops quietly instead of printing a Python

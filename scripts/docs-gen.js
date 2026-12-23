@@ -114,15 +114,19 @@ async function timers(root) {
       : gap
         ? `${readableSpan(gap)} after the last run ends`
         : 'never repeats';
-    const needs = (keys.get('ConditionPathExists') ?? [])
-      .map((path) => `\`${path.split('/').at(-1)}\``)
-      .join(', ');
+    // deploy.sh starts this timer separately, without a systemd path condition.
+    const needs =
+      name === 'beads-hub-autodeploy.timer'
+        ? '`BEADS_DEPLOY_GNUPGHOME` or `BEADS_DEPLOY_ALLOWED_SIGNERS`'
+        : (keys.get('ConditionPathExists') ?? [])
+            .map((path) => `\`${path.split('/').at(-1)}\``)
+            .join(', ');
     rows.push(
       `| \`${name}\` | ${schedule} | ${one(keys, 'Description')} | ${needs || 'Always'} |`
     );
   }
   return [
-    '| Timer | Runs | Description | On when this exists |',
+    '| Timer | Runs | Description | Enabled by deploy when configured |',
     '| ----- | ---- | ----------- | ------------------- |',
     ...rows
   ].join('\n');

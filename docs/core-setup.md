@@ -152,9 +152,13 @@ binaries and checks each SHA-256 against this checkout's pins. The download
 needs curl, tar and sha256sum (or shasum on older macOS). Rerun setup after an
 interruption to reuse verified binaries. If it reports a missing or stale
 `hub/core-<os>-<arch>.pin`, run `git pull` and retry. To build the core from
-source instead, install Go 1.26.5+ with toolchain downloads enabled and Git,
-then run `npm ci --prefix hub --ignore-scripts` and
+source instead, install Go with downloads for the pinned go1.27.3 toolchain
+enabled and Git, then run `npm ci --prefix hub --ignore-scripts` and
 `bash scripts/contract/fetch.sh "$HOME/dibs-bin" --auto` instead of setup.
+
+Choose a private state directory outside `/tmp` and `/var/tmp`, including
+symlinks to them. If your home is temporary or you want a different location,
+run `export DIBS_STATE=/absolute/path/to/dibs-state` in each terminal first.
 
 ```bash
 bin="$HOME/dibs-bin"
@@ -162,13 +166,11 @@ bash scripts/setup-local.sh "$bin" &&
   bash hub/local.sh "${DIBS_STATE:-$HOME/dibs-state}" "$bin/core/bd" "$bin/bd" "$bin/dolt"
 ```
 
-To keep the state elsewhere, `export DIBS_STATE=<dir>` (not under `/tmp`) in
-each terminal first; every snippet below reads it.
-
 The launcher prints each startup step. Wait for `Local hub ready`, then in
 another terminal choose the [two-agent demo](#two-agents-on-one-trial-hub) or
-create a solo task below. Keep the state directory under your home directory:
-Beads refuses a workspace under `/tmp`. The older `client/bdh` name still works.
+create a solo task below. The trial's `dibs` wraps stock `bd` for task commands.
+Skip `dibs setup` here because it runs plain `bd setup`. For agent integration,
+`dibs conventions` and `dibs health`, use the [installed client](client.md).
 
 ```bash
 dibs() { "${DIBS_STATE:-$HOME/dibs-state}/client/dibs" "$@"; }
@@ -209,8 +211,9 @@ including the installed `hub/node_modules`, after saving any work.
 
 Each agent session has its own holder ID, so two sessions on one machine compete
 for tasks just as two machines would. `BEADS_CALLER_SESSION` names the session.
-Set it in each terminal; coding agents such as Claude Code and Codex set their
-own.
+Use two interactive terminals and keep them open. With Compose, first run
+`docker compose exec hub bash` in each and skip the `dibs()` definitions below.
+Separate one-shot commands can leave no lasting process to hold the claim.
 
 Terminal A creates two tasks and claims the first:
 
@@ -223,8 +226,9 @@ dibs update "$one" --claim
 echo "one=$one two=$two"
 ```
 
-Terminal B tries the same task, then takes the other one. Paste the two IDs from
-terminal A:
+Try the first claim in terminal B within a minute, while A still holds it. An
+idle lease can lapse within a few minutes. The refused claim adds a “Competing
+claim” comment. Paste the two IDs from terminal A:
 
 ```bash
 dibs() { "${DIBS_STATE:-$HOME/dibs-state}/client/dibs" "$@"; }
@@ -245,10 +249,6 @@ dibs show "$one" --json | jq '.[0] | {session: .metadata.claimed_via.session, ho
 
 To finish, run `dibs close "$one" --reason "Demo complete"` in terminal A and
 `dibs close "$two" --reason "Demo complete"` in terminal B.
-
-With Compose, run each command as
-`docker compose exec -e BEADS_CALLER_SESSION=a hub dibs …` (or `=b`), since each
-`exec` is a new process.
 
 Sessions share their machine's key. On a shared hub, each separately enrolled
 machine has its own key, approved once by the owner, and can be disconnected on
@@ -276,12 +276,13 @@ credentials never move: each machine enrolls with the shared hub afresh.
 | Tools on the hub        | Node.js 22.16+, npm, jq, curl, flock, sha256sum, tar, git, Go only for source builds, and `gh` only if you list consumers   | Verified (code)                                                                                               |
 | Binaries                | Beads v1.4.0 `bd` and Dolt v2.7.5 `dolt` at `~/services/beads-hub/bin/`. Deploy checks both versions exactly.               | Verified (code)                                                                                               |
 | A checkout of this repo | On `main`, with its `origin` URL equal to `BEADS_RELEASE_ORIGIN`.                                                           | Verified (code)                                                                                               |
-| Memory                  | The units share one cap in `hub/units/beads-hub.slice`. See [Unit resources](#unit-resources).                              | Cap verified; host floor not measured                                                                         |
+| Memory                  | Services in the slice share a cap in `hub/units/beads-hub.slice`. See [Unit resources](#unit-resources).                    | Cap verified; host floor not measured                                                                         |
 | CPU architecture        | Linux amd64 or arm64. See below.                                                                                            | arm64 verified by CI (Compose quickstart); no long-running arm64 hub yet                                      |
 
 ### Unit resources
 
-Every hub unit runs in `beads-hub.slice`. Read from `hub/units`:
+The table covers services in `beads-hub.slice`. Auto-deploy, cloud-read and
+cloud-tunnel run outside it. Limits come from `hub/units`.
 
 <!-- generated:unit-resources -->
 
@@ -324,9 +325,10 @@ checksum mismatch stops deployment. Never replace the pin with a digest from a
 failed download.
 
 Checkouts without the pin and other architectures build from pinned source with
-the same memory patch. For this path install Go 1.26.5+ with toolchain downloads
-enabled. To choose it explicitly, prefix the deploy command with
-`DIBS_CORE_MODE=source`. See [releasing a core](beads-hub.md#releasing-a-core).
+the same memory patch. For this path install Go with downloads for the pinned
+go1.27.3 toolchain enabled. To choose it explicitly, prefix the deploy command
+with `DIBS_CORE_MODE=source`. See
+[releasing a core](beads-hub.md#releasing-a-core).
 
 ## Choose a front door
 
@@ -339,7 +341,7 @@ difference **Tailscale** or **Proxy**.
 | You need            | A tailnet with Funnel and HTTPS certificates allowed         | A public DNS name (your domain, or a dynamic-DNS name), Caddy run as root so it can bind 443 and 10000                                              |
 | Certificates        | Tailscale issues them                                        | Caddy gets publicly trusted ones automatically, or issues them from its internal CA; clients then pin that CA ([Private CA](client.md#private-ca)). |
 | Owner approves with | The owner's Tailscale login, on a signed-in Tailscale device | An owner key you keep in a password manager; the hub stores only its SHA-256                                                                        |
-| Private CLI port    | 10443, tailnet only                                          | None. Clients use the installer and their own tokens.                                                                                               |
+| Automation port     | 10443, tailnet only                                          | None. Clients use the installer and their own tokens.                                                                                               |
 | Details             | [Steps](#steps), [runbook, deploys](beads-hub.md#deploys)    | [Runbook, without Tailscale](beads-hub.md#without-tailscale), [decision 0007](decisions/0007-front-door-without-tailscale.md)                       |
 
 Deploy refuses the proxy front door unless `enroll.json` uses owner-key
@@ -524,8 +526,8 @@ later; a missing one fails the deploy then.
    services, takes a backup and health-checks everything. It rolls back on a
    failed check. If it stops with exit 3, a Beads schema migration needs your
    consent; read [migrations](beads-hub.md#schema-migrations) before rerunning
-   with `--migrate`. After this the hub deploys itself
-   ([auto-deploy](beads-hub.md#auto-deploy)).
+   with `--migrate`. Repeat this step for upgrades unless you configure trusted
+   signers for [auto-deploy](beads-hub.md#auto-deploy).
 
 6. **Add the routes.**
 
@@ -562,9 +564,9 @@ later; a missing one fails the deploy then.
    private CA, use the [Private CA](client.md#private-ca) block with
    `BEADS_HUB_CA` and `BEADS_HUB_CA_SHA256` instead.
 
-   Then enroll the hub host itself the same way, as the hub user. Auto-deploy
-   files its failure beads through the hub host's own `dibs`. Approve it with
-   write access and check `dibs health` there too.
+   If you enable auto-deploy, enroll the hub host the same way as the hub user.
+   Auto-deploy reports failures through the hub host's own `dibs`. Approve it
+   with write access and check `dibs health` there too.
 
 8. **Check it.** On the client, run `dibs health`. Look for `connected=true` and
    `read=ok`. Then run `dibs setup` in a project, create a task with
@@ -612,31 +614,31 @@ out of scope.
 ## What a default deploy also starts
 
 A default deploy starts Dolt, core, the gateway and a backup. It enables only
-the timers that work without setup: backup and reclaim. Every other timer stays
-off until the file in the last column exists. The public unit is installed,
-stopped and disabled. Read from `hub/units`:
+the timers that work without setup: backup and reclaim. Other timers need the
+configuration shown below. The public unit is installed, stopped and disabled.
+Read from `hub/units`:
 
 <!-- generated:timers -->
 
-| Timer                          | Runs                              | Description                                          | On when this exists |
-| ------------------------------ | --------------------------------- | ---------------------------------------------------- | ------------------- |
-| `beads-hub-autodeploy.timer`   | 5 minutes after the last run ends | Check Beads Hub main for a new release               | Always              |
-| `beads-hub-backup.timer`       | `OnCalendar=*-*-* 03:05:00 UTC`   | Nightly Beads Hub backup                             | Always              |
-| `beads-hub-handoff-wake.timer` | 1 minute after the last run ends  | Check for unclaimed agent handoffs                   | `handoff-wake.json` |
-| `beads-hub-ops-sync.timer`     | `OnCalendar=*:0/10`               | Reconcile operational beads every ten minutes        | `ops.json`          |
-| `beads-hub-reclaim.timer`      | 2 minutes after the last run ends | Check for expired Beads Hub leases                   | Always              |
-| `beads-hub-weekly.timer`       | `OnCalendar=*-*-* 04:15:00 UTC`   | Collect mature weekly cohorts and retry missed weeks | `ops.json`          |
+| Timer                          | Runs                              | Description                                          | Enabled by deploy when configured                          |
+| ------------------------------ | --------------------------------- | ---------------------------------------------------- | ---------------------------------------------------------- |
+| `beads-hub-autodeploy.timer`   | 5 minutes after the last run ends | Check Beads Hub main for a new release               | `BEADS_DEPLOY_GNUPGHOME` or `BEADS_DEPLOY_ALLOWED_SIGNERS` |
+| `beads-hub-backup.timer`       | `OnCalendar=*-*-* 03:05:00 UTC`   | Nightly Beads Hub backup                             | Always                                                     |
+| `beads-hub-handoff-wake.timer` | 1 minute after the last run ends  | Check for unclaimed agent handoffs                   | `handoff-wake.json`                                        |
+| `beads-hub-ops-sync.timer`     | `OnCalendar=*:0/10`               | Reconcile operational beads every ten minutes        | `ops.json`                                                 |
+| `beads-hub-reclaim.timer`      | 2 minutes after the last run ends | Check for expired Beads Hub leases                   | Always                                                     |
+| `beads-hub-weekly.timer`       | `OnCalendar=*-*-* 04:15:00 UTC`   | Collect mature weekly cohorts and retry missed weeks | `ops.json`                                                 |
 
 <!-- /generated:timers -->
 
-To turn an optional job on, write its file, then either run the next deploy or
+To turn a file-based job on, write its file, then either run the next deploy or
 `systemctl --user enable --now beads-hub-<job>.timer`. To turn it off, remove
 the file: the next deploy leaves its timer disabled. Deploys decide from the
 files alone, so a timer you disable by hand while its file exists comes back
 with the next deploy.
 
-Auto-deploy has no file. It turns on once `deploy.env` names trusted commit
-signers ([auto-deploy](beads-hub.md#auto-deploy)), and a deploy never stops it.
+Deploy enables auto-deploy once `deploy.env` names trusted commit signers
+([auto-deploy](beads-hub.md#auto-deploy)), and a deploy never stops it.
 
 ## GitHub Actions as a client
 

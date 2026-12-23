@@ -447,7 +447,10 @@ console.log(JSON.stringify([process.pid, run(), run()]));
 `;
   writeFileSync(roam, agent);
   writeFileSync(unknown, agent);
-  /** @param {string} file @param {Record<string, string>} env */
+  /**
+   * @param {string} file
+   * @param {Record<string, string>} env
+   */
   const holder = (file, env) => {
     const [pid, first, second] = JSON.parse(
       execFileSync(process.execPath, [file], {

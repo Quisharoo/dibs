@@ -14,7 +14,7 @@ coordinator release removed 2026-12-22 (hub-5ocz8)
 - The heartbeat worker stops when the holder exits or its process tree uses less
   than `BEADS_HUB_IDLE_CPU_SECONDS` of CPU (default 5) over
   `BEADS_HUB_IDLE_SECONDS` (default two hours). The lease then expires and
-  `bdh reclaim` returns the bead to the queue.
+  `bd reclaim` returns the bead to the queue.
 - Every executable follows the same rule. At renewal and at the idle deadline
   the worker sums CPU used by PID and start time, excluding itself and its
   descendants. A child that started since the last sample counts its CPU; a

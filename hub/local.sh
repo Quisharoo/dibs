@@ -218,8 +218,7 @@ prepare_local() {
     echo 'For example: useradd -m dibs && su - dibs, then clone and run the launcher there.' >&2
     exit 1
   fi
-  mkdir -p "$1"
-  work=$(cd "$1" && pwd -P)
+  work=$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$1")
   # Beads also refuses a workspace under a temporary directory, but only once
   # Dolt and the workspace are up, so check before starting anything.
   # DIBS_LOCAL_TMP_OK=1 is for the launcher's own tests, which use fake tools.
@@ -227,11 +226,13 @@ prepare_local() {
     /tmp/* | /var/tmp/* | /private/tmp/* | /private/var/tmp/*)
       if [[ ${DIBS_LOCAL_TMP_OK:-} != 1 ]]; then
         echo "State directory $work is under a temporary directory, and Beads refuses a workspace there." >&2
-        echo 'Use one under your home directory instead, for example: bash hub/local.sh "$HOME/dibs-state" ...' >&2
+        echo 'Choose a private state directory outside temporary directories and set DIBS_STATE to its absolute path.' >&2
         exit 1
       fi
       ;;
   esac
+  mkdir -p "$work"
+  work=$(cd "$work" && pwd -P)
   [[ -O $work && $(stat -c %a "$work" 2>/dev/null || stat -f %Lp "$work") == 700 ]] ||
     { echo 'Use a dedicated private (0700) state directory' >&2; exit 1; }
   core_bin=$(realpath "$2")

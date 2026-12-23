@@ -11,13 +11,13 @@ public repository, starts at the README and reports back. A tester that can run
 things tries the path for real. The others read and judge. None of them connects
 to a real hub or uses credentials.
 
-| Persona | Situation and goal                                                                                                                             | Mode  |
-| ------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
-| Sam     | Solo developer on a Mac with Node and Homebrew, no Docker. Claude Code and Codex duplicate each other's work. Gives it 30 minutes.             | Runs  |
-| Priya   | Non-technical founder who works from an iPhone and uses chat apps. Wants a shared list for her agents, with decisions pushed to her phone.     | Reads |
-| Marcus  | Lead of a 4-person team on GitHub and Slack. Needs claims, two approvers, an audit trail, contractor access with removal, and a GitHub import. | Reads |
-| Lena    | Self-hoster on a VPS behind Caddy, no Tailscale. Cares about the trust model, key loss, backups, upgrades and a leaked token's reach.          | Reads |
-| Tom     | Personal life admin shared with a phone-only partner. Needs deadlines, reminders that reach them, and work kept apart.                         | Reads |
+| Persona | Situation and goal                                                                                                                                      | Mode  |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
+| Sam     | Solo developer on a Mac with Node and Homebrew, no Docker. Claude Code and Codex duplicate each other's work. Gives it 30 minutes.                      | Runs  |
+| Priya   | Non-technical founder who works from an iPhone and uses chat apps. Wants a shared list for her agents, with decisions she can answer on the owner page. | Reads |
+| Marcus  | Lead of a 4-person team on GitHub and Slack. Needs claims, owner approvals, an audit trail, contractor access with removal, and a GitHub import.        | Reads |
+| Lena    | Self-hoster on a VPS behind Caddy, no Tailscale. Cares about the trust model, key loss, backups, upgrades and a leaked token's reach.                   | Reads |
+| Tom     | Personal life admin shared with a phone-only partner. Needs a way to check pending decisions, and work kept apart.                                      | Reads |
 
 Each report gives a verdict, deal-breakers with the file or step where they
 happened, ranked gaps, and the one change that would help most. Merge shared

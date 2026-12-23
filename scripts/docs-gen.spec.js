@@ -171,3 +171,11 @@ test('an owner-key step that echoes the key is caught', async (t) => {
   const { run } = await runOwnerKeyStep(t, setup);
   assert.notEqual(run.stdout, '');
 });
+
+test('the timer reference distinguishes signer setup from unconditional jobs', async () => {
+  const doc = await readFile(join(repo, 'docs/core-setup.md'), 'utf8');
+  assert.match(
+    doc,
+    /beads-hub-autodeploy\.timer.*BEADS_DEPLOY_GNUPGHOME.*BEADS_DEPLOY_ALLOWED_SIGNERS/
+  );
+});

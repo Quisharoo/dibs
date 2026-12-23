@@ -261,7 +261,7 @@ test('a missing pin stops --prebuilt with the fix and without downloading', (t) 
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /core-linux-amd64\.pin is missing/);
   assert.match(result.stderr, /git pull/);
-  assert.match(result.stderr, /Go 1\.26\.5\+.*\n?.*--auto/);
+  assert.match(result.stderr, /go1\.27\.3.*\n?.*--auto/);
   assert.deepEqual(f.downloads(), []);
 });
 

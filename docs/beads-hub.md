@@ -6,24 +6,28 @@ Beads tracks shared agent tasks. The hub keeps its database outside the
 checkout. Why the hand-off loop works as it does:
 [decision records](decisions/README.md).
 
-| Loopback listener | Service            | Ingress                |
-| ----------------- | ------------------ | ---------------------- |
-| 18130             | Dolt SQL           | None; SSH forward      |
-| 18131             | Beads v1.4.0 HTTP  | None                   |
-| 18132             | MCP and OAuth      | Funnel HTTPS on 443    |
-| 18133             | CLI and automation | Tailnet HTTPS on 10443 |
-| 18136             | Legacy item API    | None                   |
-| serve.sock        | Private gateway    | Tailnet HTTPS on 10000 |
+| Loopback listener | Service                                      | Ingress                                         |
+| ----------------- | -------------------------------------------- | ----------------------------------------------- |
+| 18130             | Dolt SQL                                     | None; SSH forward                               |
+| 18131             | Beads v1.4.0 HTTP                            | None                                            |
+| 18132             | MCP and OAuth                                | Optional dedicated HTTPS origin                 |
+| 18133             | Gateway                                      | Tailscale automation on 10443 or proxy on 10000 |
+| 18135             | Installer, enrollment and CLI                | HTTPS on 443 (Funnel or proxy)                  |
+| 18136             | Legacy item API                              | None                                            |
+| 18137             | Cloud task reader                            | Optional HTTPS route for `POST /v1/task`        |
+| 18139             | Workflow webhook                             | Optional operator proxy                         |
+| serve.sock        | Private gateway and retained CLI connections | Tailnet HTTPS on 10000                          |
 
 Keep core credentials on the hub. Only the gateway and an optional local
-break-glass operator need one. Both HTTPS ports terminate at the gateway. The
-CLI and automation APIs have separate token registries and scopes. Dolt has no
-tailnet route. Anything that reaches the listener, an SSH forward included,
-arrives from loopback and matches `root@localhost`, so root has a password:
-deploy generates it once into `~/.config/beads-hub/dolt-credentials` (mode 0600)
-and sets it on root with `hub/dolt-root.sh ensure`. That file is its only copy.
-Beads reads it through `~/.config/beads/credentials`, a link the helper creates,
-and `hub/dolt-root.sh sql` runs SQL from stdin as root with it.
+break-glass operator need one. New CLI installs use 443. Existing clients can
+retain 10000. The CLI and automation APIs have separate token registries and
+scopes. Dolt has no tailnet route. Anything that reaches the listener, an SSH
+forward included, arrives from loopback and matches `root@localhost`, so root
+has a password: deploy generates it once into
+`~/.config/beads-hub/dolt-credentials` (mode 0600) and sets it on root with
+`hub/dolt-root.sh ensure`. That file is its only copy. Beads reads it through
+`~/.config/beads/credentials`, a link the helper creates, and
+`hub/dolt-root.sh sql` runs SQL from stdin as root with it.
 
 ## Release constraints
 
@@ -250,9 +254,10 @@ and probes the public listener on loopback.
 git show "$release_sha:hub/deploy.sh" | bash -s -- deploy "$release_sha" --enable-public
 ```
 
-After the OAuth readiness check passes, enable Funnel as a separate operator
-action. Ensure the tailnet policy grants Funnel capability and HTTPS certificate
-provisioning.
+After the OAuth readiness check passes, route the OAuth origin to 18132. Keep
+the installer on 18135. Use the following Funnel example only if 443 is
+dedicated to OAuth on that hostname, as it replaces an existing mapping. Ensure
+the tailnet policy grants Funnel capability and HTTPS certificate provisioning.
 
 ```bash
 tailscale funnel --bg --https=443 http://127.0.0.1:18132
@@ -325,10 +330,10 @@ have no gateway routes.
 
 ## Read-only graph access
 
-The v1.4.0-rc.4 HTTP client refuses the reads behind `bd graph --all`,
-`bd graph <epic>` children and `bd swarm status`. Viewers use stock `bd` in
-server mode against Dolt instead, as the SELECT-only user `beads_ro`. Writes
-stay on the HTTP client and fail here with Dolt error 1142.
+The HTTP client refuses the reads behind `bd graph --all`, `bd graph <epic>`
+children and `bd swarm status`. Viewers use stock `bd` in server mode against
+Dolt instead, as the SELECT-only user `beads_ro`. Writes stay on the HTTP client
+and fail here with Dolt error 1142.
 
 On the hub host, once:
 
@@ -349,7 +354,7 @@ port is never offered to the whole tailnet:
 it with `tailscale serve --tcp=13306`, turn that off with
 `sudo tailscale serve --tcp=13306 off`.
 
-On a client, copy the password to a mode 0600 file and wrap the v1.3.4 CLI,
+On a client, copy the password to a mode 0600 file and wrap the v1.4.0 CLI,
 which matches the server schema. Use a workspace outside all repositories with a
 server-mode `metadata.json` naming host `127.0.0.1`, port 13306, `beads_hub`,
 the hub project ID and `"dolt_server_user": "beads_ro"`.
@@ -363,8 +368,6 @@ export BEADS_DOLT_PASSWORD="$(cat ~/.config/beads-hub/dolt-readonly-password)"
 bd graph --all --html > graph.html
 bd swarm status <epic-id>
 ```
-
-v1.3.4 ignores `BEADS_DOLT_PASSWORD_COMMAND`, so set the password itself.
 
 For a live tree, board and dependency view, run
 [b9s](https://github.com/vanderheijden86/b9s) from the same workspace with the
@@ -832,9 +835,8 @@ human gates. Direct Beads writes remain separate privileged operations.
 The owner answers human gates on the owner page, under “Needs your answer”.
 Nothing is pushed: `dibs moved` and each session start show how many wait.
 Agents raise one with
-`dibs gate create --type=human --blocks <id> --reason '<JSON>'`, passing
-[task or decision JSON](../hub/conventions.md.example); `dibs conventions`
-prints the syntax even on a hub without `conventions.md`.
+`dibs gate create --blocks <id> --authority taste --question "Ship it?" --why "Review complete" --option "Ship=Release now" --option "Wait=Hold release"`.
+See `dibs gate create --help` for both decision and task forms.
 
 The answer is added to each waiting task's notes, the task gets the `dispatch`
 label and the gate closes. Finishing a task gate queues its verification.
@@ -910,14 +912,15 @@ same origin.
 ## Where the watch list lives
 
 `ops.json` holds credentials, hosts and anything else only this machine should
-know. What ops-sync watches (`workflow_repo`, `workflows`, `workflow_modes`,
-`pr_repos`, `reviewed_repos`, `review_exempt_authors`, `auto_merge_author`) may
-instead live in `watch.json` beside it, so a private repository can own the list
-and a change to it is reviewed like any other. Set `OPS_WATCH` to read it from
-elsewhere, such as a checkout of that repository. A key in `watch.json` wins
-over the same key in `ops.json`, and the sync says so on stderr until you remove
-the duplicate. `watch.json` rejects any other key, naming it. Start from
-`ops/watch.json.example`, and keep the real values out of this repository.
+know. What ops-sync watches (`hub_repository`, `workflow_repo`, `workflows`,
+`workflow_modes`, `pr_repos`, `reviewed_repos`, `review_exempt_authors`,
+`auto_merge_author`) may instead live in `watch.json` beside it, so a private
+repository can own the list and a change to it is reviewed like any other. Set
+`OPS_WATCH` to read it from elsewhere, such as a checkout of that repository. A
+key in `watch.json` wins over the same key in `ops.json`, and the sync says so
+on stderr until you remove the duplicate. `watch.json` rejects any other key,
+naming it. Start from `ops/watch.json.example`, and keep the real values out of
+this repository.
 
 ## Wake ops-sync from GitHub
 

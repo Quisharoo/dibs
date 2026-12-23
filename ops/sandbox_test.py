@@ -115,6 +115,7 @@ class Container(unittest.TestCase):
             root.mkdir()
             run = lambda *a, **k: subprocess.run(a, cwd=root, check=True, capture_output=True, text=True, **k)
             run("git", "init", "-q")
+            run("git", "config", "commit.gpgsign", "false")
             run("git", "remote", "add", "origin", "https://token@example.invalid/x.git")
             (root / "f.txt").write_text("a")
             run("git", "add", ".")
