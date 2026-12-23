@@ -172,6 +172,8 @@ create a solo task below. The trial's `dibs` wraps stock `bd` for task commands.
 Skip `dibs setup` here because it runs plain `bd setup`. For agent integration,
 `dibs conventions` and `dibs health`, use the [installed client](client.md).
 
+<!-- doc-test -->
+
 ```bash
 dibs() { "${DIBS_STATE:-$HOME/dibs-state}/client/dibs" "$@"; }
 task=$(dibs create "Try Dibs" -d "My first local task" --silent)
@@ -217,6 +219,8 @@ Separate one-shot commands can leave no lasting process to hold the claim.
 
 Terminal A creates two tasks and claims the first:
 
+<!-- doc-test -->
+
 ```bash
 dibs() { "${DIBS_STATE:-$HOME/dibs-state}/client/dibs" "$@"; }
 export BEADS_CALLER_SESSION=a
@@ -230,6 +234,8 @@ Try the first claim in terminal B within a minute, while A still holds it. An
 idle lease can lapse within a few minutes. The refused claim adds a “Competing
 claim” comment. Paste the two IDs from terminal A:
 
+<!-- doc-test -->
+
 ```bash
 dibs() { "${DIBS_STATE:-$HOME/dibs-state}/client/dibs" "$@"; }
 export BEADS_CALLER_SESSION=b
@@ -242,6 +248,8 @@ dibs update "$two" --claim # succeeds
 Run `dibs show "$one"`. The assignee has a generated suffix. Under
 `claimed_via`, check that `holder` matches the assignee and `session` is still
 `a`. For JSON output, the session is under `metadata.claimed_via`:
+
+<!-- doc-test -->
 
 ```bash
 dibs show "$one" --json | jq '.[0] | {session: .metadata.claimed_via.session, holderMatches: (.assignee == .metadata.claimed_via.holder)}'

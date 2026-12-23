@@ -18,6 +18,7 @@ async function copy() {
     'README.md',
     'docs',
     'hub/units',
+    'scripts/beads-attribution.py',
     'scripts/install-wrapper.sh'
   ])
     await cp(join(repo, path), join(root, path), { recursive: true });

@@ -6,10 +6,12 @@ Beads tracks shared agent tasks. The hub keeps its database outside the
 checkout. Why the hand-off loop works as it does:
 [decision records](decisions/README.md).
 
+<!-- generated:ports -->
+
 | Loopback listener | Service                                      | Ingress                                         |
 | ----------------- | -------------------------------------------- | ----------------------------------------------- |
 | 18130             | Dolt SQL                                     | None; SSH forward                               |
-| 18131             | Beads v1.4.0 HTTP                            | None                                            |
+| 18131             | Beads HTTP                                   | None                                            |
 | 18132             | MCP and OAuth                                | Optional dedicated HTTPS origin                 |
 | 18133             | Gateway                                      | Tailscale automation on 10443 or proxy on 10000 |
 | 18135             | Installer, enrollment and CLI                | HTTPS on 443 (Funnel or proxy)                  |
@@ -17,6 +19,8 @@ checkout. Why the hand-off loop works as it does:
 | 18137             | Cloud task reader                            | Optional HTTPS route for `POST /v1/task`        |
 | 18139             | Workflow webhook                             | Optional operator proxy                         |
 | serve.sock        | Private gateway and retained CLI connections | Tailnet HTTPS on 10000                          |
+
+<!-- /generated:ports -->
 
 Keep core credentials on the hub. Only the gateway and an optional local
 break-glass operator need one. New CLI installs use 443. Existing clients can
@@ -766,7 +770,7 @@ An existing `household.json` still marks a space backed by its original database
 and `home-` IDs. Keep the file in place. The name stays reserved so a new space
 cannot inherit access.
 
-The dedicated `/household/mcp` and `/household/tools/*` URLs are retired.
+The dedicated URLs for this space are retired.
 [Connect through the shared endpoint](#chatgpt-and-claude) and approve the space
 and tools the client needs. Existing grants for the retired audience do not
 authorize the shared endpoint. Existing shared connections and named project

@@ -51,7 +51,10 @@ const VALUES = {
   '<note>': 'doc test note'
 };
 
-const blocks = await repoDocBlocks(repo);
+// The trial launcher has its own policy and persistent shell (local-trial.sh).
+const blocks = (await repoDocBlocks(repo)).filter(
+  (block) => block.file !== 'docs/core-setup.md'
+);
 // Core refuses workspaces under macOS /private/var/folders.
 const work = mkdtempSync(join(homedir(), 'beads-doc-test.'));
 const port = 28160;
