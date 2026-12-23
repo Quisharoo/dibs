@@ -83,6 +83,31 @@ async function checkRows(status) {
   );
 }
 await checkRows('open');
+const until = new Date(
+  Math.floor(Date.now() / 1000) * 1000 + 3_600_000
+).toISOString();
+await mcp('defer', { id: a, until, reason: 'Review later' });
+const snoozed = cli('show', a)[0];
+assert.equal(snoozed.status, 'deferred');
+assert.equal(Date.parse(snoozed.defer_until), Date.parse(until));
+assert.equal(snoozed.notes, 'Review later');
+assert.deepEqual(
+  cli('ready', '-l', label).map((row) => row.id),
+  [b]
+);
+cli('undefer', a);
+cli('defer', b, '--until', until, '--reason', 'Wait');
+assert.equal((await mcp('show', { id: b })).notes, 'Wait');
+assert.equal((await mcp('show', { id: b })).status, 'deferred');
+await mcp('undefer', { id: b });
+assert(!cli('show', b)[0].defer_until);
+await checkRows('open');
+cli('defer', a);
+assert.equal((await mcp('show', { id: a })).status, 'deferred');
+await mcp('undefer', { id: a });
+// A ready read after expiry must return a snoozed issue without a manual wake.
+await mcp('defer', { id: a, until: '2025-01-01T00:00:00Z' });
+assert(cli('ready', '-l', label).some((row) => row.id === a));
 cli('update', a, '--add-label', 'parity-tested');
 await mcp('label', { id: b, add: ['parity-tested'] });
 assert.deepEqual(
@@ -134,14 +159,34 @@ for (const row of [await mcp('show', { id: a }), cli('show', b)[0]]) {
 }
 cli('update', a, '--claim');
 await mcp('claim', { id: b });
+await assert.rejects(mcp('unclaim', { id: a }), /HTTP 409|held by/);
+await assert.rejects(mcp('defer', { id: a, until }), /Release your own claim/);
+await mcp('unclaim', { id: b });
+assert.equal(cli('show', b)[0].status, 'open');
+assert(!cli('show', b)[0].assignee);
+await mcp('claim', { id: b });
 cli('heartbeat', a);
 await mcp('heartbeat', { id: b });
 await checkRows('in_progress');
 const active = (s) => s.work.current.map((row) => row.id).sort();
 assert.deepEqual(active(cli('activity')), active(await mcp('activity', {})));
+for (const [filters, args, expected] of [
+  [{ label: [label] }, ['--label', label], [a, b].sort()],
+  [
+    { label_any: ['no-match', label] },
+    ['--label-any', 'no-match,' + label],
+    [a, b].sort()
+  ],
+  [{ label: [label, 'no-match'] }, ['-l', label, '-l', 'no-match'], []]
+]) {
+  assert.deepEqual(active(cli('activity', ...args)), expected);
+  assert.deepEqual(active(await mcp('activity', filters)), expected);
+}
 cli('close', a, '--reason', 'Verified');
 await mcp('close', { id: b, reason: 'Verified' });
 await checkRows('closed');
+await assert.rejects(mcp('undefer', { id: a }), /Only open or deferred/);
+await assert.rejects(mcp('defer', { id: b, until }), /Only open or deferred/);
 const queue = ['repo:queue'];
 const readyIds = (rows) => rows.map((row) => row.id).sort();
 assert.deepEqual(
@@ -184,10 +229,13 @@ await mcp('gate', {
     done_when: 'Plan reviewed'
   }
 });
-assert(
-  cli('activity').inbox.items.some(
-    (item) => item.blocks === root && item.headline === 'Check the plan'
-  )
+const gate = cli('activity').inbox.items.find(
+  (item) => item.blocks === root && item.headline === 'Check the plan'
+);
+assert(gate);
+await assert.rejects(
+  mcp('defer', { id: gate.id, until }),
+  /Only open or deferred/
 );
 assert.deepEqual(
   [...pending],
