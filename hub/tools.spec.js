@@ -563,6 +563,8 @@ test('a write returns the revision the next update needs (hub-i781l)', async (t)
   /** @type {string[]} */
   const seen = [];
   let current = 't';
+  /** @type {string | undefined} */
+  let acceptance_criteria;
   const server = createServer(async (request, response) => {
     request.resume();
     await once(request, 'end');
@@ -570,7 +572,12 @@ test('a write returns the revision the next update needs (hub-i781l)', async (t)
     response.setHeader('content-type', 'application/json');
     response.end(
       request.method === 'GET'
-        ? JSON.stringify({ id: 'hub-g1', revision: '7', title: current })
+        ? JSON.stringify({
+            id: 'hub-g1',
+            revision: '7',
+            title: current,
+            acceptance_criteria
+          })
         : '{"id":"hub-g1","title":"t"}'
     );
   }).listen(0, '127.0.0.1');
@@ -593,6 +600,13 @@ test('a write returns the revision the next update needs (hub-i781l)', async (t)
     'POST /v0/beads/issues',
     'GET /v0/beads/issues/hub-g1'
   ]);
+  // A concurrent criteria edit alone must also withhold the new revision.
+  acceptance_criteria = 'Another editor changed the requirement';
+  assert.deepEqual(await invokeTool(gateway, 'create', 'pro', { title: 't' }), {
+    id: 'hub-g1',
+    title: 't'
+  });
+  acceptance_criteria = undefined;
   // Someone else retitled it between the write and the read, possibly in the
   // same second: no revision, so the caller's next update cannot overwrite a
   // title it never saw.
@@ -601,6 +615,30 @@ test('a write returns the revision the next update needs (hub-i781l)', async (t)
     id: 'hub-g1',
     title: 't'
   });
+});
+
+test('update omits unchanged criteria and refuses empty or oversized replacements before writing', async (t) => {
+  const { gateway, requests } = await core(t, '{"require_acceptance":true}');
+  const args = { id: 'hub-g1', expected_version: '7', title: 'Legacy edit' };
+  for (const acceptance_criteria of ['', '  \n', null, 'a'.repeat(16001)]) {
+    await assert.rejects(
+      invokeTool(gateway, 'update', 'pro', { ...args, acceptance_criteria }),
+      /acceptance_criteria/
+    );
+  }
+  assert.equal(requests.length, 0);
+  await invokeTool(gateway, 'update', 'pro', args);
+  assert.deepEqual(requests[0].body.patch, { title: args.title });
+  const acceptance_criteria = 'Save and reopen the edited record';
+  await invokeTool(gateway, 'update', 'pro', {
+    id: args.id,
+    expected_version: '7',
+    acceptance_criteria
+  });
+  assert.deepEqual(
+    requests.filter((r) => r.method === 'PATCH').at(-1)?.body.patch,
+    { acceptance_criteria }
+  );
 });
 
 test('agent edits and closes stop at a transferred claim even with the latest revision', async (t) => {
