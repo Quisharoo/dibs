@@ -1395,27 +1395,24 @@ def guarded(ident, *args):
         return False
 
 
-UNTOUCHED = "dispatch:untouched:"
-
-
 def overdue(row, seconds):
     meta = row.get("metadata") or {}
     if any(meta.get(k) not in (None, 0, "0", "") for k in
-           ("dispatch_attempts", "dispatch_cycles", "dispatch_transient", "dispatch_alert")):
+           ("dispatch_attempts", "dispatch_cycles", "dispatch_transient")):
         return False
-    stamp = meta.get("dispatch_wait_since") or row.get("updated_at") or row["created_at"]
+    stamp = row.get("updated_at") or row["created_at"]
     since = datetime.datetime.fromisoformat(stamp.replace("Z", "+00:00"))
     if since.tzinfo is None:
         since = since.replace(tzinfo=datetime.timezone.utc)
     return (datetime.datetime.now(datetime.timezone.utc) - since).total_seconds() > seconds
 
 
-def record_waiting(row, limit, operator):
+def record_skip(row, limit):
+    """Note on a queued bead why this run did not start it, once per reason."""
     if "dispatch" not in (row.get("labels") or []) or row.get("assignee") or row.get("status") != "open":
         return
-    seconds = operator.get("untouched_seconds", 3600)
     reason = skip_reason(row) or limit
-    if not overdue(row, seconds) and (not reason or (row.get("metadata") or {}).get("dispatch_skip") == reason):
+    if not reason or (row.get("metadata") or {}).get("dispatch_skip") == reason:
         return
     # Ready rows have no revision. Recheck before writing, including any attempt
     # another supervisor recorded while this one was selecting work.
@@ -1427,31 +1424,9 @@ def record_waiting(row, limit, operator):
             or current.get("status") != "open"):
         return
     reason = skip_reason(current) or limit
-    meta = current.get("metadata") or {}
-    updates = []
-    if reason and meta.get("dispatch_skip") != reason:
-        since = meta.get("dispatch_wait_since") or current.get("updated_at") or current["created_at"]
-        updates.extend(("--append-notes", f"Dispatch skipped: {reason}.",
-                        "--set-metadata", f"dispatch_skip={reason}",
-                        "--set-metadata", f"dispatch_wait_since={since}"))
-    if overdue(current, seconds):
-        ref = UNTOUCHED + ident
-        target = operator.get("notification_target", "ops")
-        # A previous create may have succeeded even if the revision check failed.
-        alert = next((item for item in board("list", "--all", "--label", target, "--limit", "0")
-                      if item.get("external_ref") == ref), None)
-        if not alert:
-            labels = target
-            if target != "personal" and not target.startswith("repo:"):
-                labels += ",repo:" + operator.get("hub_slug", "beads-hub")
-            alert = board("create", f"Investigate {ident} waiting for dispatch", "--type", "task",
-                          "--priority", "2", "--external-ref", ref, "--labels", labels,
-                          "-d", f"{ident} has no dispatch attempt after {seconds}s. "
-                          + (reason or "Still in the ready queue."),
-                          "--acceptance", f"{ident} gets an attempt or is routed to its operator.")
-        updates.extend(("--set-metadata", "dispatch_alert=" + alert["id"]))
-    if updates:
-        call("bdh", "update", ident, "--if-revision", str(current["revision"]), *updates)
+    if reason and (current.get("metadata") or {}).get("dispatch_skip") != reason:
+        call("bdh", "update", ident, "--if-revision", str(current["revision"]),
+             "--append-notes", f"Dispatch skipped: {reason}.", "--set-metadata", f"dispatch_skip={reason}")
 
 
 UNQUEUED = "dispatch:unqueued:"
@@ -1489,9 +1464,11 @@ def alert_unqueued(labels, operator):
               "--acceptance", f"{ident} is queued with the dispatch label, claimed or closed.")
 
 
-def close_unqueued(items, labels):
+def close_unqueued(operator, labels):
+    """Close each unqueued alert whose bug was queued, claimed or closed, or is no longer P1."""
+    items = board("list", "--status", "open", "--label", operator.get("notification_target", "ops"), "--limit", "0")
     alerts = {item["external_ref"].removeprefix(UNQUEUED): item for item in items
-              if str(item.get("external_ref") or "").startswith(UNQUEUED)}
+              if not item.get("assignee") and str(item.get("external_ref") or "").startswith(UNQUEUED)}
     if not alerts:
         return
     for row in board("list", "--all", "--id", ",".join(alerts), "--limit", "0"):
@@ -1499,25 +1476,6 @@ def close_unqueued(items, labels):
                                     or set(row.get("labels") or []).intersection(labels)):
             call("bdh", "close", alerts[row["id"]]["id"], "--reason",
                  f"{row['id']} was queued, claimed or closed, or is no longer P1.")
-
-
-def close_answered_alerts(operator, labels=("dispatch",)):
-    """Close each waiting alert whose bead has since been started, claimed or closed,
-    and each unqueued alert whose bead was also queued or is no longer P1."""
-    items = [item for item in board("list", "--status", "open", "--label",
-                                    operator.get("notification_target", "ops"), "--limit", "0")
-             if not item.get("assignee")]
-    close_unqueued(items, labels)
-    alerts = {item["external_ref"].removeprefix(UNTOUCHED): item for item in items
-              if str(item.get("external_ref") or "").startswith(UNTOUCHED)}
-    if not alerts:
-        return
-    for row in board("list", "--all", "--id", ",".join(alerts), "--limit", "0"):
-        meta = row.get("metadata") or {}
-        started = any(meta.get(k) not in (None, 0, "0", "") for k in ("dispatch_attempts", "dispatch_cycles"))
-        if row["id"] in alerts and (started or row.get("assignee") or row["status"] != "open"):
-            call("bdh", "close", alerts[row["id"]]["id"], "--reason",
-                 f"{row['id']} is no longer waiting for dispatch: it was started, claimed or closed.")
 
 
 def ready_candidates(labels, seen, operator):
@@ -1530,13 +1488,13 @@ def ready_candidates(labels, seen, operator):
     limit = "batch start limit" if len(seen) >= STARTS else None
     failed = False
     try:
-        close_answered_alerts(operator, labels)
+        close_unqueued(operator, labels)
     except Exception as error:
-        report_error("waiting alerts", error)
+        report_error("unqueued alerts", error)
         failed = True
     for row in pending:
         try:
-            record_waiting(row, limit, operator)
+            record_skip(row, limit)
         except Exception as error:
             report_error(row["id"], error)
             failed = True

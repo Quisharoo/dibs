@@ -1077,20 +1077,16 @@ class Parallel(unittest.TestCase):
     def bead(ident, repo):
         return dict(task(), id=ident, labels=["dispatch", "repo:" + repo])
 
-    def test_skipped_dispatch_records_rule_and_alerts_once_across_runs(self):
+    def test_skipped_work_is_noted_once_and_never_filed_as_a_task(self):
+        """Dispatch closed all 23 waiting alerts it filed; nobody acted on one (hub-mn023)."""
         for workers in (1, 2):
             row = self.bead("hub-old", "app")
             row["labels"].append("needs:media")
-            now = d.datetime.datetime.now(d.datetime.timezone.utc)
-            row["updated_at"] = (now - d.datetime.timedelta(minutes=61)).isoformat()
-            config = dict(max_workers=workers, notification_target="triage", hub_slug="dibs")
-            self.run_main([row], self.fail, **config)
+            self.run_main([row], self.fail, max_workers=workers)
             update, = self.hub.matching("bdh", "update")
             self.assertIn("needs:media", update[update.index("--append-notes") + 1])
-            alert, = self.hub.matching("bdh", "create")
-            self.assertIn("hub-old", alert[2])
-            self.assertCountEqual(alert[alert.index("--labels") + 1].split(","), ["triage", "repo:dibs"])
-            self.run_main([row], self.fail, **config)
+            self.assertFalse(self.hub.matching("bdh", "create"))
+            self.run_main([row], self.fail, max_workers=workers)
             self.assertEqual(self.hub.writes, [])
 
     def test_batch_limit_records_why_remaining_work_did_not_start(self):
@@ -1100,45 +1096,13 @@ class Parallel(unittest.TestCase):
                 self.assertEqual(self.run_main(rows, lambda row: None, max_workers=workers), ["first"])
             self.assertEqual(rows[1]["metadata"]["dispatch_skip"], "batch start limit")
 
-    def test_project_notification_target_is_already_the_alert_project(self):
+    def test_unqueued_alert_keeps_a_project_target_as_its_only_project(self):
         for target in ("personal", "repo:app"):
-            row = task()
-            hub = Hub([row])
+            hub = Hub([dict(self.bead("lost", "app"), issue_type="bug", priority=1, labels=["repo:app"])])
             with hub.dispatch(d):
-                d.record_waiting(row, None, dict(notification_target=target))
+                d.alert_unqueued(["dispatch"], dict(notification_target=target))
             alert, = hub.matching("bdh", "create")
             self.assertEqual(alert[alert.index("--labels") + 1], target)
-
-    def test_alert_survives_failed_source_update(self):
-        row = task()
-        hub = Hub([row])
-        hub.reply("bdh", "update", value=ValueError("revision changed"))
-        with hub.dispatch(d), self.assertRaises(ValueError):
-            d.record_waiting(row, None, {})
-        create, = hub.matching("bdh", "create")
-        hub = Hub([row])
-        hub.reply("bdh", "list", value=[dict(id="hub-alert", external_ref=create[create.index("--external-ref") + 1])])
-        with hub.dispatch(d):
-            d.record_waiting(row, None, {})
-        self.assertFalse(hub.matching("bdh", "create"))
-        self.assertEqual(row["metadata"]["dispatch_alert"], "hub-alert")
-
-    def test_waiting_alert_closes_once_its_bead_is_no_longer_waiting(self):
-        beads = [dict(self.bead(name, "app"), assignee="") for name in ("waiting", "tried", "claimed", "parked", "done")]
-        beads[1]["metadata"] = dict(dispatch_attempts=1)
-        beads[2].update(status="in_progress", assignee="pro")
-        beads[3]["status"] = "blocked"
-        beads[4]["status"] = "closed"
-        alerts = [dict(id="alert-" + b["id"], external_ref="dispatch:untouched:" + b["id"]) for b in beads]
-        alerts.append(dict(id="unrelated", external_ref=None))
-        alerts.append(dict(id="alert-held", external_ref="dispatch:untouched:held", assignee="someone"))
-        hub = Hub(beads)
-        hub.reply("bdh", "list", "--status", "open", value=alerts)
-        hub.reply("bdh", "list", "--all", "--id", value=beads)
-        with hub.dispatch(d):
-            d.close_answered_alerts({})
-        self.assertEqual([args[2] for args in hub.matching("bdh", "close")],
-                         ["alert-tried", "alert-claimed", "alert-parked", "alert-done"])
 
     def test_ready_p1_bug_nobody_queued_is_flagged_once_and_never_queued(self):
         """hub-782rg and hub-c292u: hp filed them and may not add the dispatch label."""
@@ -1171,7 +1135,7 @@ class Parallel(unittest.TestCase):
             dict(id="alert-" + b["id"], external_ref="dispatch:unqueued:" + b["id"]) for b in beads])
         hub.reply("bdh", "list", "--all", "--id", value=beads)
         with hub.dispatch(d):
-            d.close_answered_alerts({}, ["dispatch"])
+            d.close_unqueued({}, ["dispatch"])
         self.assertEqual([args[2] for args in hub.matching("bdh", "close")],
                          ["alert-queued", "alert-claimed", "alert-done", "alert-lowered"])
 
@@ -1182,26 +1146,8 @@ class Parallel(unittest.TestCase):
                                                max_workers=workers), ["a"])
 
     def test_failed_alert_cleanup_does_not_stop_dispatch(self):
-        with patch.object(d, "close_answered_alerts", side_effect=ValueError("hub")):
+        with patch.object(d, "close_unqueued", side_effect=ValueError("hub")):
             self.assertEqual(self.run_main([self.bead("a", "app")], lambda row: None, expected=1), ["a"])
-
-    def test_start_limit_notes_and_alerts_only_untouched_overdue_work(self):
-        now = d.datetime.datetime.now(d.datetime.timezone.utc)
-        rows = [self.bead(name, "app") for name in ("old", "recent", "attempted")]
-        rows[1]["created_at"] = (now - d.datetime.timedelta(minutes=30)).isoformat()
-        rows[2]["metadata"]["dispatch_attempts"] = 1
-        with patch.object(d, "STARTS", 0):
-            self.run_main(rows, self.fail)
-            alert, = self.hub.matching("bdh", "create")
-            self.assertIn("old", alert[2])
-            self.assertEqual(alert[alert.index("--external-ref") + 1], "dispatch:untouched:old")
-            self.assertCountEqual(alert[alert.index("--labels") + 1].split(","), ["ops", "repo:beads-hub"])
-            self.assertTrue(rows[0]["metadata"]["dispatch_alert"])
-            update, = self.hub.matching("bdh", "update", "recent")
-            self.assertIn("batch start limit", update[update.index("--append-notes") + 1])
-            self.run_main(rows, self.fail, untouched_seconds=600)
-            alert, = self.hub.matching("bdh", "create")
-            self.assertIn("recent", alert[2])
 
     def test_beads_in_different_repos_run_at_the_same_time(self):
         both = __import__("threading").Barrier(2, timeout=5)
