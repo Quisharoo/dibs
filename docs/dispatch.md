@@ -139,15 +139,13 @@ Beads.
 
 One run starts at most 12 beads. Optional `dispatch.json` settings:
 
-- `untouched_seconds` (default 3600) sets how long a ready, unassigned
-  `dispatch` bead can go without an attempt before dispatch files one task.
-  Dispatch measures from the last update, falling back to creation, and
-  preserves that time when recording a skip reason on the bead. It closes the
-  task once the bead has been started, claimed or closed. A ready P1 bug with a
-  `repo:` label but no dispatch label gets one task after the same wait, because
-  the machine that filed it may not be allowed to queue it. Dispatch never adds
-  the label itself.
-- `notification_target` (default `ops`) sets the label for those tasks. Choose a
+- `untouched_seconds` (default 3600) sets how long a ready, unassigned P1 bug
+  with a `repo:` label but no dispatch label can go without an update before
+  dispatch files one task, because the machine that filed it may not be allowed
+  to queue it. Dispatch never adds the label itself. It closes the task once the
+  bug is queued, claimed, closed or no longer P1. A queued bead that waits gets
+  no task: dispatch notes the reason on the bead.
+- `notification_target` (default `ops`) sets the label for that task. Choose a
   label outside the dispatch queue, for example `triage`.
 - `max_workers` (default 1, serial as before): the one locked supervisor runs up
   to this many workers at once, never two in the same repository. Each bead is
