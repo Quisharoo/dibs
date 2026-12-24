@@ -812,8 +812,8 @@ GATE_FLAGS = {
 
 
 def gate_arguments(args):
-    """Turn gate create's builder flags into one --reason the hub accepts
-    (Principle 5), so an agent need not hand-write the JSON (hub-ngbhz).
+    """Turn gate create's builder flags into one --reason the hub accepts,
+    so an agent need not hand-write the JSON (hub-ngbhz).
     Returns args unchanged when no builder flag is present."""
     if args[:2] != ["gate", "create"]:
         return args

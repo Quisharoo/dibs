@@ -23,7 +23,7 @@ const POLICY = z.strictObject({
   dispatch_review_actors: z.array(z.string().min(1)).optional(),
   // Machines that may write memories, which every session's prime reads verbatim.
   memory_actors: z.array(z.string().min(1)).optional(),
-  // The human-gate format (Principle 5). Absent keeps the built-in decision
+  // The human-gate format. Absent keeps the built-in decision
   // and task shapes; false accepts any reason; an object replaces them with a
   // JSON Schema, the rule its errors start with, and valid examples that a
   // refusal corrects the agent's reason from.
@@ -367,7 +367,7 @@ export function refusal(policy, operation, body, machine) {
     )
   )
     problems.push(
-      'Principle 9. Name the project, so the owner and each queue see only their own work: ' +
+      'Name the project, so the owner and each queue see only their own work: ' +
         projectLabelRule(projects) +
         ' ' +
         "For example dibs create ... -l app,repo:myapp, or -l personal for the owner's own tasks."

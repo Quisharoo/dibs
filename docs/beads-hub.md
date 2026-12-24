@@ -650,7 +650,7 @@ Revisit if: agents pick a project label at random to get past the refusal, or
 work that spans projects keeps being refused. Then link one bead per project
 rather than allowing several labels.
 
-Human gates follow Principle 5 by default: a `decision` or `task` reason (see
+By default a human gate needs a `decision` or `task` reason (see
 [conventions.md.example](../hub/conventions.md.example)). A refusal shows the
 rule, what failed, and a corrected example built from the caller's valid fields.
 Set `"human_gate": false` to accept any reason, or replace the format:
@@ -666,13 +666,13 @@ Set `"human_gate": false` to accept any reason, or replace the format:
 ```
 
 `schema` is a JSON Schema; every example must pass it, or the policy is invalid.
-The owner page lays out only Principle 5 gates; others show their raw text.
+The owner page lays out only built-in gates; others show their raw text.
 
 Work uses `~/.config/beads-hub/policy.json`. To set a separate policy for a task
 space such as garden, put `{"human_gate": false}` or the custom policy above in
 `~/.config/beads-hub/space-garden-policy.json`. The hub reads each file
 independently. Refresh the connector's tools after changes. With no space file,
-the gate tool keeps Principle 5 and the space CLI keeps its previous
+the gate tool keeps the built-in format and the space CLI keeps its previous
 unrestricted gate format. A file containing `{}` enables the built-in gate check
 for both. The generated work conventions follow the work policy unless the owner
 supplies `conventions.md` of their own.

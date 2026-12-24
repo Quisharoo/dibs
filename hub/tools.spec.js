@@ -347,7 +347,10 @@ test('a grant without gate or label gets neither, over HTTP or MCP', async (t) =
     arguments: { blocks: 'hub-x', reason: { kind: 'decision' } }
   });
   assert.equal(invalid.result.isError, true);
-  assert.match(invalid.result.content[0].text, /^Principle 5\. .*question/);
+  assert.match(
+    invalid.result.content[0].text,
+    /^Give the owner a complete human gate\. .*question/
+  );
   assert.deepEqual(calls, []);
   assert.equal(
     (await rpc(writer, 'tools/call', { name: 'gate', arguments: gate })).result
