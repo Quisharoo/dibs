@@ -1581,6 +1581,44 @@ class ParkLabel(unittest.TestCase):
                     self.assertEqual(row["status"], "open")
                     self.assertIn("needs:host", row["labels"])
 
+    def spent(self, **meta):
+        return dict(id="hub-1", revision=17, status="blocked", labels=["dispatch"], external_ref=None,
+                    metadata=dict(dict(repo="org/app", repair_pr=7, dispatch_owner="supervisor"), **meta))
+
+    def test_exhausted_repair_is_retired_when_its_pr_merges(self):
+        """hub-38vow and hub-taolm sat blocked after onemore#3575 and #3577 merged."""
+        row = self.spent()
+        hub = Hub([row], views={"7": pr(state="MERGED")})
+        with patch.object(sync, "command", hub):
+            sync.resume_wait(row, ["org/app"], True)
+        close, = hub.matching("bdh", "close")
+        self.assertIn("Linked PRs merged: 7 (org/app)", close)
+
+    def test_exhausted_repair_with_live_checks_goes_to_the_host_not_closed(self):
+        row = self.spent(post_merge_checks=["Run the live Coach cases"])
+        hub = Hub([row], views={"7": pr(state="MERGED")})
+        with patch.object(sync, "command", hub):
+            sync.resume_wait(row, ["org/app"], True)
+        self.assertFalse(hub.matching("bdh", "close"))
+        self.assertEqual(row["status"], "open")
+        self.assertIn("needs:host", row["labels"])
+        self.assertNotIn("repair_pr", row["metadata"])
+
+    def test_exhausted_repair_stays_blocked_until_a_green_merge(self):
+        red = pr(state="MERGED", statusCheckRollup=[check("validation", "FAILURE")])
+        for view in (pr(state="OPEN"), pr(state="CLOSED"), red):
+            row = self.spent()
+            hub = Hub([row], views={"7": view})
+            with self.subTest(view=view), patch.object(sync, "command", hub):
+                sync.resume_wait(row, ["org/app"], True)
+                self.assertEqual(hub.writes, [])
+        for change in (dict(dispatch_owner=None), dict(repair_pr=None)):
+            row = self.spent(**change)
+            hub = Hub([row], views={"7": pr(state="MERGED")})
+            with self.subTest(change=change), patch.object(sync, "command", hub):
+                sync.resume_wait(row, ["org/app"], True)
+                self.assertEqual(hub.writes, [], "a block dispatch did not make belongs to whoever made it")
+
     def test_wait_clear_refreshes_before_reopening(self):
         row = dict(id="hub-1", status="blocked", labels=["parked"], metadata={})
         for change in (dict(assignee="other"), dict(metadata=dict(pr="7")), {}):

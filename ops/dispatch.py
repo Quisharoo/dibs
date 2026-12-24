@@ -1454,12 +1454,62 @@ def record_waiting(row, limit, operator):
         call("bdh", "update", ident, "--if-revision", str(current["revision"]), *updates)
 
 
-def close_answered_alerts(operator):
-    """Close each waiting alert whose bead has since been started, claimed or closed."""
-    alerts = {item["external_ref"].removeprefix(UNTOUCHED): item
-              for item in board("list", "--status", "open", "--label", operator.get("notification_target", "ops"),
-                                "--limit", "0")
-              if str(item.get("external_ref") or "").startswith(UNTOUCHED) and not item.get("assignee")}
+UNQUEUED = "dispatch:unqueued:"
+
+
+def unqueued(row, labels, seconds):
+    """A P1 bug in a repository that no worker will take: a machine outside
+    dispatch_actors can file one but not queue it."""
+    own = row.get("labels") or []
+    return (row.get("issue_type") == "bug" and row.get("priority") in (0, 1)
+            and any(label.startswith("repo:") for label in own) and not set(own).intersection(labels)
+            and eligible(row) and overdue(row, seconds))
+
+
+def alert_unqueued(labels, operator):
+    """File one task for each P1 bug left ready and unqueued. Queueing it stays a
+    decision for a machine that may dispatch, so this never adds the label."""
+    seconds = operator.get("untouched_seconds", 3600)
+    rows = [row for row in board("ready", "--type", "bug", "--unassigned", "--limit", "0")
+            if unqueued(row, labels, seconds)]
+    if not rows:
+        return
+    target = operator.get("notification_target", "ops")
+    filed = {item.get("external_ref") for item in board("list", "--all", "--label", target, "--limit", "0")}
+    for row in rows:
+        ident = row["id"]
+        if UNQUEUED + ident in filed:
+            continue
+        own = target
+        if target != "personal" and not target.startswith("repo:"):
+            own += ",repo:" + operator.get("hub_slug", "beads-hub")
+        board("create", f"P1 bug {ident} is ready but not queued", "--type", "task", "--priority", "1",
+              "--external-ref", UNQUEUED + ident, "--labels", own,
+              "-d", f"{ident} is unclaimed after {seconds}s and has no dispatch label, so no worker will take it.",
+              "--acceptance", f"{ident} is queued with the dispatch label, claimed or closed.")
+
+
+def close_unqueued(items, labels):
+    alerts = {item["external_ref"].removeprefix(UNQUEUED): item for item in items
+              if str(item.get("external_ref") or "").startswith(UNQUEUED)}
+    if not alerts:
+        return
+    for row in board("list", "--all", "--id", ",".join(alerts), "--limit", "0"):
+        if row["id"] in alerts and (row.get("assignee") or row["status"] != "open" or row.get("priority") not in (0, 1)
+                                    or set(row.get("labels") or []).intersection(labels)):
+            call("bdh", "close", alerts[row["id"]]["id"], "--reason",
+                 f"{row['id']} was queued, claimed or closed, or is no longer P1.")
+
+
+def close_answered_alerts(operator, labels=("dispatch",)):
+    """Close each waiting alert whose bead has since been started, claimed or closed,
+    and each unqueued alert whose bead was also queued or is no longer P1."""
+    items = [item for item in board("list", "--status", "open", "--label",
+                                    operator.get("notification_target", "ops"), "--limit", "0")
+             if not item.get("assignee")]
+    close_unqueued(items, labels)
+    alerts = {item["external_ref"].removeprefix(UNTOUCHED): item for item in items
+              if str(item.get("external_ref") or "").startswith(UNTOUCHED)}
     if not alerts:
         return
     for row in board("list", "--all", "--id", ",".join(alerts), "--limit", "0"):
@@ -1480,7 +1530,7 @@ def ready_candidates(labels, seen, operator):
     limit = "batch start limit" if len(seen) >= STARTS else None
     failed = False
     try:
-        close_answered_alerts(operator)
+        close_answered_alerts(operator, labels)
     except Exception as error:
         report_error("waiting alerts", error)
         failed = True
@@ -1612,10 +1662,15 @@ def main(argv=None):
         if not isinstance(target, str) or not re.fullmatch("[a-z0-9][a-z0-9._:-]*", target) or target in labels:
             raise Refusal("Invalid notification_target")
         default = operator["workflow_repo"]
-        if workers > 1:
-            return dispatch_parallel(labels, default, operator, workers)
-        seen = set()
         status = 0
+        try:
+            alert_unqueued(labels, operator)
+        except Exception as error:
+            status = 1
+            report_error("unqueued P1 bugs", error)
+        if workers > 1:
+            return max(status, dispatch_parallel(labels, default, operator, workers))
+        seen = set()
         while True:
             candidates, failed = ready_candidates(labels, seen, operator)
             if failed:
