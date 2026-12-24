@@ -118,7 +118,10 @@ test('a refused gate reason comes back as a corrected, valid example (hub-ngbhz)
     extra: 1
   };
   const error = reject(sent);
-  assert.match(error, /^Principle 5\. .*options.*extra/);
+  assert.match(
+    error,
+    /^Give the owner a complete human gate\. .*options.*extra/
+  );
   const fixed = exampleIn(error);
   // The agent's valid fields stay; the failing ones come from the example.
   assert.equal(fixed.question, 'Renew the plan?');

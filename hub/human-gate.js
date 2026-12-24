@@ -99,15 +99,15 @@ export const EXAMPLES = [
  */
 
 /** @type {GateFormat} */
-export const PRINCIPLE_5 = {
-  rule: 'Principle 5. Give the owner a complete human gate.',
+export const BUILT_IN_GATE = {
+  rule: 'Give the owner a complete human gate.',
   schema: gate,
   examples: EXAMPLES,
   builtin: true
 };
 
 /**
- * The format a policy's human_gate setting names: absent means Principle 5,
+ * The format a policy's human_gate setting names: absent means the built-in one,
  * false means no check, and an object replaces it with the operator's own
  * JSON Schema and examples.
  *
@@ -115,7 +115,7 @@ export const PRINCIPLE_5 = {
  * @returns {GateFormat | false}
  */
 export function gateFormat(setting) {
-  if (setting === undefined) return PRINCIPLE_5;
+  if (setting === undefined) return BUILT_IN_GATE;
   if (setting === false) return false;
   return {
     rule: setting.rule,
@@ -161,7 +161,7 @@ export function corrected(format, value, issues) {
  * @param {unknown} description
  * @param {GateFormat | false} [format] - The hub's human_gate setting.
  */
-export function parseGate(description, format = PRINCIPLE_5) {
+export function parseGate(description, format = BUILT_IN_GATE) {
   if (!format) return {};
   const text = typeof description === 'string' ? description.trim() : '';
   const marker = '\n\nReason: ';

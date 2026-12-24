@@ -50,7 +50,7 @@ test('every new work item names exactly one project when enabled', () => {
   ])
     assert.match(
       refusal(policy, 'issues.create', item(labels)) ?? '',
-      /Principle 9\. Name the project.*exactly one of repo:\*, personal.*-l app,repo:myapp/,
+      /^Name the project.*exactly one of repo:\*, personal.*-l app,repo:myapp/,
       JSON.stringify(labels)
     );
   // Every create envelope, so a batch cannot carry one unlabelled item.
@@ -210,7 +210,7 @@ test('every create interface can carry the project the policy requires', async (
     (error) =>
       error instanceof ToolError &&
       error.status === 400 &&
-      /Principle 9\. Name the project/.test(error.message)
+      /^Name the project/.test(error.message)
   );
   assert.equal(bodies.length, 0);
   assert.deepEqual(

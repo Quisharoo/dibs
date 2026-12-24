@@ -5,7 +5,7 @@ import { LABEL, activity, activityFilters, readyFilters } from './activity.js';
 import { readTokenFile } from './cache.js';
 import { ClaimConflict, guardClaim } from './claim-guard.js';
 import {
-  PRINCIPLE_5,
+  BUILT_IN_GATE,
   gateFormat,
   gateInstructions,
   parseGate,
@@ -77,7 +77,7 @@ const GATE_REASON = z.union([z.string(), z.record(z.string(), z.unknown())]);
 /** @typedef {{method: string, path: string, params?: Record<string, string | string[] | number | undefined>, body?: object}} CoreRequest */
 /**
  * gateFormat reads the hub's human_gate setting; a gateway without one checks
- * gates against Principle 5.
+ * gates against the built-in format.
  *
  * createRules reads the create rules the hub's policy enforces; a gateway
  * without one enforces none.
@@ -599,7 +599,7 @@ const TOOLS = Object.freeze({
       // against the hub's human_gate setting when its gateway has one.
       const format = gateway.gateFormat
         ? await gateway.gateFormat()
-        : PRINCIPLE_5;
+        : BUILT_IN_GATE;
       const parsed = parseGate(description, format);
       const error = parsed.error ?? unlinkedReference(parsed.data);
       if (format && error) throw new ToolError(format.rule + ' ' + error, 400);
@@ -667,7 +667,7 @@ export function isTool(name) {
 export async function toolGuidance(gateway, space = 'work', show = 'show') {
   const format = gateway.gateFormat
     ? await gateway.gateFormat().catch(() => undefined)
-    : PRINCIPLE_5;
+    : BUILT_IN_GATE;
   const rules = (await gateway.createRules?.().catch(() => [])) ?? [];
   return {
     ...(format && format.builtin
