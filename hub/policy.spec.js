@@ -5,7 +5,13 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { loadPolicy, markForReview, needsReview, refusal } from './policy.js';
+import {
+  loadPolicy,
+  markForReview,
+  needsReview,
+  noteUnqueued,
+  refusal
+} from './policy.js';
 import { ToolError, createGateway, invokeTool } from './tools.js';
 
 const on = { require_acceptance: true };
@@ -286,6 +292,52 @@ test('only dispatch_actors may add the labels an agent runner picks up', () => {
     ),
     undefined
   );
+});
+
+test('a P1 bug nobody will take says so when it is filed', () => {
+  const policy = {
+    ...off,
+    dispatch_labels: ['dispatch', 'ci-review'],
+    dispatch_actors: ['pro'],
+    dispatch_review_actors: ['bot']
+  };
+  const bug = { issue_type: 'bug', priority: 1, labels: ['app', 'repo:x'] };
+  const filed = (
+    /** @type {any} */ issue,
+    machine = 'hp',
+    /** @type {any} */ rules = policy
+  ) => {
+    const body = structuredClone(issue);
+    noteUnqueued(rules, 'issues.create', body, machine);
+    return body.notes;
+  };
+  assert.match(filed(bug), /^Not queued when filed: .*hp may not add it/);
+  for (const machine of ['pro', 'bot'])
+    assert.match(filed(bug, machine), /dispatch label\. Add it unless/);
+  assert.match(
+    filed({ ...bug, notes: 'Seen twice.' }),
+    /^Seen twice\.\nNot queued when filed: /
+  );
+  for (const change of [
+    { priority: 2 },
+    { priority: undefined },
+    { issue_type: 'task' },
+    { assignee: 'pro' },
+    { labels: ['personal'] },
+    { labels: ['repo:x', 'ci-review'] },
+    { labels: ['repo:x', 'needs:media'] }
+  ])
+    assert.equal(
+      filed({ ...bug, ...change }),
+      undefined,
+      JSON.stringify(change)
+    );
+  // A hub without dispatch has no queue to miss.
+  assert.equal(filed(bug, 'hp', off), undefined);
+  /** @type {any} */
+  const batch = { items: [{ create: { ...bug } }, { update: { patch: {} } }] };
+  noteUnqueued(policy, 'issues.batchApply', batch, 'hp');
+  assert.match(batch.items[0].create.notes, /Not queued/);
 });
 
 test('dispatch_review_actors may dispatch only work marked for the owner', () => {

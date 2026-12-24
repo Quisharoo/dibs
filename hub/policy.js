@@ -140,6 +140,53 @@ export function markForReview(policy, value, machine, inLabels = false) {
       markForReview(policy, item, machine, inLabels || /label/i.test(key));
 }
 
+/** Starts the note on a bug no worker will take. scripts/beads-attribution.py
+ * prints the note to whoever filed it. */
+export const UNQUEUED_NOTE = 'Not queued when filed:';
+
+/**
+ * Say on each new P1 bug, in place, that no worker will take it: it names a
+ * repository but carries no dispatch label. Filing it stays allowed. The note
+ * names who can queue it, because a machine outside dispatch_actors cannot, and
+ * two P1 bugs once sat ready with nobody told (hub-t0ila).
+ *
+ * @param {Policy} policy
+ * @param {string} operation
+ * @param {unknown} body
+ * @param {string} [machine]
+ */
+export function noteUnqueued(policy, operation, body, machine) {
+  const queues = policy.dispatch_labels;
+  if (!queues?.length) return;
+  const queue = queues.includes('dispatch') ? 'dispatch' : queues[0];
+  const allowed =
+    needsReview(policy, machine) ||
+    (policy.dispatch_actors?.includes(machine ?? '') ?? true);
+  for (const issue of createdIssues(operation, body)) {
+    const labels = addedLabels(issue);
+    if (
+      issue.issue_type !== 'bug' ||
+      (issue.priority !== 0 && issue.priority !== 1) ||
+      issue.assignee ||
+      !labels.some((label) => label.startsWith('repo:')) ||
+      // needs:* already routes the bug to a specialist.
+      labels.some(
+        (label) => queues.includes(label) || label.startsWith('needs:')
+      )
+    )
+      continue;
+    const note =
+      `${UNQUEUED_NOTE} no worker takes a bug without the ${queue} label. ` +
+      (allowed
+        ? 'Add it unless someone is already on this.'
+        : `Machine ${machine} may not add it; a machine in dispatch_actors (policy.json) can.`);
+    issue.notes =
+      typeof issue.notes === 'string' && issue.notes.trim()
+        ? issue.notes + '\n' + note
+        : note;
+  }
+}
+
 /**
  * Whether an update could take REVIEW_LABEL off an issue: by name, by prefix,
  * or by replacing the whole label list with one that lacks it. Core reads keys
