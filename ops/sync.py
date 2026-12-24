@@ -1388,9 +1388,19 @@ def park_label(row, apply):
                 *(PARK if parked else UNPARK), "--json")
 
 
+def spent_repair(row):
+    """Dispatch ran out of attempts repairing this PR and blocked the bead. The PR
+    can still merge by other hands, and nothing else would then retire the bead."""
+    meta = row.get("metadata") or {}
+    return (row.get("status") == "blocked" and PARKED not in (row.get("labels") or [])
+            and isinstance(meta, dict) and meta.get("dispatch_owner") == "supervisor"
+            and meta.get("repair_pr") is not None and not waiting(meta))
+
+
 def resume_wait(row, repos, apply):
     """Close merged PR waits or wake dispatch for repair."""
-    if not managed(row) or row.get("assignee") not in (None, "") or row.get("issue_type") == "gate":
+    spent = spent_repair(row)
+    if not (managed(row) or spent) or row.get("assignee") not in (None, "") or row.get("issue_type") == "gate":
         return
     ident = row.get("id")
     if not isinstance(ident, str) or not re.fullmatch("[A-Za-z0-9][A-Za-z0-9._-]*", ident):
@@ -1398,7 +1408,7 @@ def resume_wait(row, repos, apply):
     meta = row.get("metadata") or {}
     if not isinstance(meta, dict) or meta.get("awaiting_source"):
         return
-    keys = [k for k in ("verify_pr", "pr") if meta.get(k) is not None]
+    keys = ["repair_pr"] if spent else [k for k in ("verify_pr", "pr") if meta.get(k) is not None]
     if len(keys) != 1:
         return
     key, number = keys[0], str(meta[keys[0]])
@@ -1430,9 +1440,11 @@ def resume_wait(row, repos, apply):
         state = pr["state"]
         if len(numbers) > 1 and state != "MERGED":
             return  # A single repair cannot replace the other linked PRs.
+    if spent and state != "MERGED":
+        return  # Only a merge changes the verdict: dispatch already gave up on repairs.
     if state == "MERGED":
         # Retire legacy verify_pr waits on merge, independent of later rule changes.
-        if key == "pr" and len(numbers) == 1 and meta.get("dispatch_owner") == "supervisor":
+        if key in ("pr", "repair_pr") and len(numbers) == 1 and meta.get("dispatch_owner") == "supervisor":
             if not required_checks_pass(pr, required_checks(repo)):
                 return
         ref = row.get("external_ref") or ""
