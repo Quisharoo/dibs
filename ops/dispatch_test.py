@@ -1140,6 +1140,47 @@ class Parallel(unittest.TestCase):
         self.assertEqual([args[2] for args in hub.matching("bdh", "close")],
                          ["alert-tried", "alert-claimed", "alert-parked", "alert-done"])
 
+    def test_ready_p1_bug_nobody_queued_is_flagged_once_and_never_queued(self):
+        """hub-782rg and hub-c292u: hp filed them and may not add the dispatch label."""
+        recent = d.datetime.datetime.now(d.datetime.timezone.utc).isoformat()
+        flagged = dict(self.bead("lost", "app"), issue_type="bug", priority=1, labels=["repo:app"])
+        quiet = [dict(flagged, id="queued", labels=["repo:app", "ci-review"]), dict(flagged, id="p2", priority=2),
+                 dict(flagged, id="task", issue_type="task"), dict(flagged, id="personal", labels=["personal"]),
+                 dict(flagged, id="special", labels=["repo:app", "needs:media"]),
+                 dict(flagged, id="recent", updated_at=recent)]
+        hub = Hub([flagged, *quiet])
+        with hub.dispatch(d):
+            d.alert_unqueued(["dispatch", "ci-review"], {})
+        create, = hub.matching("bdh", "create")
+        ref = create[create.index("--external-ref") + 1]
+        self.assertEqual(ref, "dispatch:unqueued:lost")
+        self.assertCountEqual(create[create.index("--labels") + 1].split(","), ["ops", "repo:beads-hub"])
+        self.assertFalse(hub.matching("bdh", "update"), "queueing is a decision for a machine that may dispatch")
+        hub.reply("bdh", "list", "--all", value=[dict(id="alert", external_ref=ref, status="closed")])
+        with hub.dispatch(d):
+            d.alert_unqueued(["dispatch", "ci-review"], {})
+        self.assertEqual(len(hub.matching("bdh", "create")), 1)
+
+    def test_unqueued_alert_closes_once_its_bug_is_handled(self):
+        base = dict(self.bead("lost", "app"), priority=1, labels=["repo:app"])
+        beads = [base, dict(base, id="queued", labels=["repo:app", "dispatch"]),
+                 dict(base, id="claimed", status="in_progress", assignee="pro"),
+                 dict(base, id="done", status="closed"), dict(base, id="lowered", priority=2)]
+        hub = Hub(beads)
+        hub.reply("bdh", "list", "--status", "open", value=[
+            dict(id="alert-" + b["id"], external_ref="dispatch:unqueued:" + b["id"]) for b in beads])
+        hub.reply("bdh", "list", "--all", "--id", value=beads)
+        with hub.dispatch(d):
+            d.close_answered_alerts({}, ["dispatch"])
+        self.assertEqual([args[2] for args in hub.matching("bdh", "close")],
+                         ["alert-queued", "alert-claimed", "alert-done", "alert-lowered"])
+
+    def test_failed_unqueued_check_does_not_stop_dispatch(self):
+        for workers in (1, 2):
+            with self.subTest(workers=workers), patch.object(d, "alert_unqueued", side_effect=ValueError("hub")):
+                self.assertEqual(self.run_main([self.bead("a", "app")], lambda row: None, expected=1,
+                                               max_workers=workers), ["a"])
+
     def test_failed_alert_cleanup_does_not_stop_dispatch(self):
         with patch.object(d, "close_answered_alerts", side_effect=ValueError("hub")):
             self.assertEqual(self.run_main([self.bead("a", "app")], lambda row: None, expected=1), ["a"])
