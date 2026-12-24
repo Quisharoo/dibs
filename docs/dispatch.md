@@ -62,6 +62,10 @@ you. Limit who can add one in the hub's
   diff, then mark the PR ready or close it. Only a machine in `dispatch_actors`
   can remove the label. A machine on both lists is treated as review-only.
 
+A P1 bug filed with a `repo:` label but no dispatch label is accepted, and the
+hub notes on it that no worker will take it and whether that machine may queue
+it. `dibs create` shows the filer the note.
+
 Use machine names as the hub's owner page shows them. Edits need no restart.
 
 If `read_labels` returns only the list of labels, dispatch still runs, but logs

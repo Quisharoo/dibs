@@ -17,6 +17,7 @@ import {
   invalidPolicy,
   loadPolicy,
   markForReview,
+  noteUnqueued,
   refusal
 } from './policy.js';
 
@@ -132,6 +133,7 @@ export function createGateway(tokenFile, project_id, port, policyFile) {
       if (reason) throw new ToolError(reason, 400);
       body = structuredClone(body);
       markForReview(rules, body, actor);
+      noteUnqueued(rules, operation, body, actor);
     }
     if (
       body &&

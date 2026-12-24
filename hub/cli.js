@@ -15,6 +15,7 @@ import {
   invalidPolicy,
   loadPolicy,
   markForReview,
+  noteUnqueued,
   optionalPolicy,
   policyPath,
   refusal
@@ -507,6 +508,8 @@ function mountGateway(app, directory, send, options) {
             'Cannot read the parent to copy its labels. Retry, or pass the labels with --no-inherit-labels.'
           );
         }
+        // After inheriting labels: a child bug can take its repo: label from the parent.
+        if (policy) noteUnqueued(policy, operation, input, actor);
         if (
           [
             'issues.update',

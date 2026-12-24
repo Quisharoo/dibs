@@ -1221,6 +1221,35 @@ def relay(binary, args, rename):
     return result.returncode
 
 
+# Starts the note the hub puts on a P1 bug no worker will take (hub/policy.js).
+UNQUEUED_NOTE = "Not queued when filed:"
+
+
+def create_bug(binary, args):
+    """Create a bug, then show its filer the hub's note that nobody will take it.
+    The hub decides; native output leaves notes out, so read the bead back."""
+    result = subprocess.run([binary, *args], stdout=subprocess.PIPE)
+    sys.stdout.buffer.write(result.stdout)
+    sys.stdout.flush()
+    if result.returncode:
+        return result.returncode
+    try:
+        text = result.stdout.decode()
+        try:
+            row = json.loads(text)
+        except ValueError:
+            bead = next(word for word in re.split(r"[^\w.-]+", text) if BEAD_ID.fullmatch(word))
+            row = json.loads(subprocess.check_output([binary, "show", bead, "--json"],
+                                                     stderr=subprocess.DEVNULL, timeout=5))
+        row = row[0] if isinstance(row, list) else row
+        for line in (row.get("notes") or "").splitlines():
+            if line.startswith(UNQUEUED_NOTE):
+                print(f"{row['id']}: {line}", file=sys.stderr)
+    except (StopIteration, ValueError, KeyError, IndexError, AttributeError, OSError, subprocess.SubprocessError):
+        pass  # The bug is filed and keeps its note; a failed hint must not fail the create.
+    return 0
+
+
 def ready_defaults(args):
     end = args.index("--") if "--" in args else len(args)
     flags = args[1:end]
@@ -1408,6 +1437,8 @@ def main(machine, binary, args):
             args = create_arguments(args, metadata)
         except (ValueError, TypeError, AttributeError, IndexError, OSError):
             pass  # Keep the native CLI diagnostics for invalid metadata.
+        if any(flag.rpartition("=")[2] in ("bug", "-tbug") for flag in flags):
+            return create_bug(binary, args)
     os.execv(binary, [binary, *args])
 
 

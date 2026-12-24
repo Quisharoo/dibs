@@ -150,6 +150,20 @@ test('gate refuses an incomplete reason with parseGate’s message', async (t) =
   assert.equal(requests.length, 0);
 });
 
+test('create tells a connector that nobody will take its P1 bug', async (t) => {
+  const { gateway, requests } = await core(
+    t,
+    '{"dispatch_labels":["dispatch"],"dispatch_actors":["pro"]}'
+  );
+  await invokeTool(gateway, 'create', 'claude-app', {
+    title: 'Crash',
+    issue_type: 'bug',
+    priority: 1,
+    labels: ['repo:x']
+  });
+  assert.match(requests[0].body.notes, /claude-app may not add it/);
+});
+
 test('a review-only connector dispatches with the owner-review mark', async (t) => {
   const { gateway, requests } = await core(
     t,

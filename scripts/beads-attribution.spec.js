@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { EXAMPLES, parseGate } from '../hub/human-gate.js';
-import { refusal } from '../hub/policy.js';
+import { UNQUEUED_NOTE, refusal } from '../hub/policy.js';
 
 const script = new URL('./beads-attribution.py', import.meta.url).pathname;
 
@@ -1152,6 +1152,56 @@ with patch.dict(os.environ, BEADS_ACTOR="desk/shell/abc", BEADS_DIR="/nonexisten
 assert "held by desk/claude/a" in err.getvalue() and "/admin" in err.getvalue(), err.getvalue()
 assert "--force" not in err.getvalue(), err.getvalue()
 `);
+});
+
+test('filing a bug nobody will take tells its filer and keeps the native output', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bdh-'));
+  const fake = join(dir, 'bd');
+  const note = `${UNQUEUED_NOTE} no worker takes it.`;
+  /**
+   * @param {string} notes
+   * @param {string[]} args
+   * @param {number} [status]
+   */
+  const file = (notes, args, status = 0) => {
+    const row = JSON.stringify([{ id: 'hub-x1', notes }]);
+    writeFileSync(
+      fake,
+      `#!/bin/sh
+if [ "$1" = show ]; then [ -n "$NO_SHOW" ] && exit 1; printf '%s' '${row}'; exit; fi
+case "$*" in *--json*) printf '%s' '${row}';; *) echo '✓ Created issue: hub-x1 — A re-run fails';; esac
+exit ${status}
+`,
+      { mode: 0o755 }
+    );
+    return spawnSync('python3', [script, fake, 'create', 'A bug', ...args], {
+      env: { ...process.env, BEADS_HUB_MACHINE: 'test' },
+      encoding: 'utf8'
+    });
+  };
+  try {
+    for (const args of [
+      ['--type', 'bug'],
+      ['--type=bug'],
+      ['-t', 'bug'],
+      ['-tbug', '--json']
+    ]) {
+      const told = file(`Seen twice.\n${note}`, args);
+      assert.equal(told.status, 0);
+      assert.equal(told.stderr, `hub-x1: ${note}\n`, args.join(' '));
+      if (args.includes('--json'))
+        assert.equal(JSON.parse(told.stdout)[0].id, 'hub-x1');
+      else assert.match(told.stdout, /^✓ Created issue: hub-x1/);
+    }
+    assert.equal(file('Seen twice.', ['-t', 'bug']).stderr, '');
+    assert.equal(file(note, ['-t', 'bug'], 3).status, 3);
+    process.env.NO_SHOW = '1';
+    const unread = file(note, ['-t', 'bug']);
+    assert.equal(unread.status, 0, 'a failed hint never fails the create');
+  } finally {
+    delete process.env.NO_SHOW;
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('a refused claim prints one line naming the holder and leaves them a comment', () => {

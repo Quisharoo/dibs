@@ -297,6 +297,14 @@ for spelling in 'dispatch ' 'Dispatch'; do
 done
 check 'dispatch guard: a near spelling never becomes the label' jq -e \
   '.[0].labels | index("dispatch") == null' <<< "$(bd show "$target" --json)"
+# A P1 bug this machine may not queue is still filed, and says so to its filer.
+filed=$(bdh_session filer create 'unqueued P1' -t bug -p 1 -l repo:contract --acceptance 'noted' \
+  -d $'probe\n\n## Steps to Reproduce\n1. File it.' 2>&1 || true)
+check 'the client tells the filer nobody will take the bug' grep -q 'Not queued when filed: .*ct may not add it' <<< "$filed"
+unqueued=$(grep -oE 'ct-[a-z0-9]+' <<< "$filed" | head -1 || true)
+check 'the live core keeps the note on the bug' jq -e \
+  '.[0].notes | test("Not queued when filed: ")' <<< "$(bd show "${unqueued:-none}" --json)"
+bd close "${unqueued:-none}" --reason 'contract probe done' > /dev/null || true
 # A review-only machine may dispatch, but the bead keeps the mark that holds
 # its PR for the owner.
 jq '.dispatch_labels=["dispatch","ci-review"] | .dispatch_actors=["someone-else"] | .dispatch_review_actors=["ct"]' \

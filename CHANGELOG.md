@@ -61,6 +61,9 @@ what counts as the public interface.
 
 ### Added
 
+- On a hub with `dispatch_labels`, a new P1 bug with a `repo:` label but no
+  dispatch label gets a note that no worker will take it, and whether the filing
+  machine may queue it. `dibs create` prints the note (hub-t0ila).
 - `dibs worktree --done [path]` removes a worktree once its PR is open. It
   refuses if work is uncommitted or not in an open or merged PR (hub-s6ypu).
 - MCP and HTTP `update` can correct `acceptance_criteria` under the same
