@@ -288,6 +288,34 @@ if [[ $mode == deploy ]]; then
   fi
 fi
 [[ -f $release/.prepared ]]
+# A policy refuses settings its release does not know, and a hub that cannot
+# read its policy refuses every write. So the target reads the live files first.
+if [[ -f $release/hub/policy.js ]] && ! "$release/node" --input-type=module -e '
+  import { readdirSync } from "node:fs";
+  import { join } from "node:path";
+  import { pathToFileURL } from "node:url";
+  const [release, config] = process.argv.slice(1);
+  const { loadPolicy, policyPath } = await import(pathToFileURL(join(release, "hub/policy.js")));
+  // A release without policyPath reads only the work policy.
+  const files = loadPolicy ? readdirSync(config).filter((name) =>
+    name === "policy.json" || (policyPath && /^space-.+-policy[.]json$/.test(name))) : [];
+  let refused = 0;
+  for (const name of files) {
+    try {
+      await loadPolicy(join(config, name));
+    } catch (error) {
+      refused = 1;
+      const why = error.issues?.map((issue) =>
+        [...issue.path, ...(issue.keys ?? [])].join(".") + " (" + issue.code + ")").join(", ");
+      console.error(join(config, name) + ": " + (why || error.message));
+    }
+  }
+  process.exit(refused);
+' "$release" "$config"; then
+  echo "Release $sha cannot read the policy above and would refuse every write. Nothing was switched." >&2
+  echo 'Fix: back up the file, remove the settings that release does not know, then rerun.' >&2
+  exit 2
+fi
 if [[ $mode == deploy && -f $config/enroll.json ]]; then
   if (( ${#signing[@]} )) || [[ -e $release/installer-proof.json ]]; then
     # A deferred release must still match the active signing configuration.

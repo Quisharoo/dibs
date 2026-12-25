@@ -520,6 +520,59 @@ test('refuses a prepared release pinned for another approval mode', async (t) =>
   await assert.rejects(stat(join(root, 'current')), { code: 'ENOENT' });
 });
 
+test('refuses a release that cannot read the live policy, before switching', async (t) => {
+  const { config, root, release, stub, prepared } = await preparedRelease(t);
+  await symlink(process.execPath, join(prepared, 'node'));
+  const loader = join(prepared, 'hub/policy.js');
+  // The next step after the policy check that both modes reach.
+  await stub(
+    'systemctl',
+    `
+[[ "$*" == "--user show-environment" ]] && exit 0
+[[ "$*" == "--user is-active --quiet example-sync.service" ]] || exit 98
+probes=$(cat "$HOME/probes" 2>/dev/null || echo 0)
+echo $((probes + 1)) > "$HOME/probes"
+(( probes % 2 )) && exit 0
+exit 3
+`
+  );
+  /** @param {string} mode */
+  const run = async (mode) => {
+    await rm(join(root, '..', '..', 'probes'), { force: true });
+    return release({ mode });
+  };
+  // The hub's real loader, so the message matches what an operator sees.
+  await writeFile(
+    loader,
+    `export { loadPolicy, policyPath } from ${JSON.stringify(new URL('policy.js', import.meta.url).href)};\n`
+  );
+  const work = join(config, 'policy.json');
+  const space = join(config, 'space-garden-policy.json');
+
+  assert.equal((await run('rollback')).status, 75, 'no policy proceeds');
+  await writeFile(work, '{"require_acceptance": true}');
+  assert.equal((await run('rollback')).status, 75, 'a known policy proceeds');
+
+  for (const file of [work, space]) {
+    await writeFile(file, '{"future_setting": {"a": 1}}');
+    for (const mode of ['rollback', 'deploy']) {
+      const result = await run(mode);
+      assert.equal(result.status, 2, result.stderr);
+      assert.ok(result.stderr.includes(`${file}: future_setting`));
+      assert.match(result.stderr, /Nothing was switched/);
+    }
+    await writeFile(file, '{}');
+  }
+  await writeFile(work, '{');
+  assert.equal((await run('rollback')).status, 2, 'broken JSON stops');
+
+  await writeFile(loader, 'export {};\n');
+  assert.equal((await run('rollback')).status, 75, 'no loader proceeds');
+  await unlink(loader);
+  assert.equal((await run('rollback')).status, 75, 'no policy.js proceeds');
+  await assert.rejects(stat(join(root, 'current')), { code: 'ENOENT' });
+});
+
 test('rechecks warehouse sync before activating a prepared release', async (t) => {
   const { root, release, stub } = await preparedRelease(t);
   await stub(
