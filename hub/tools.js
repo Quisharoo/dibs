@@ -1,7 +1,13 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { z } from 'zod';
-import { LABEL, activity, activityFilters, readyFilters } from './activity.js';
+import {
+  LABEL,
+  PROJECT_LABEL,
+  activity,
+  activityFilters,
+  readyFilters
+} from './activity.js';
 import { readTokenFile } from './cache.js';
 import { ClaimConflict, guardClaim } from './claim-guard.js';
 import {
@@ -20,6 +26,15 @@ import {
   noteUnqueued,
   refusal
 } from './policy.js';
+import { UnknownProject, resolveFilters, resolveLabels } from './projects.js';
+import {
+  SECTIONS,
+  briefPage,
+  compactIssue,
+  isRankedCursor,
+  rankedPage,
+  sectionPage
+} from './views.js';
 
 /** @import { CallToolResult } from '@modelcontextprotocol/server' */
 /** @import { McpServer } from '@modelcontextprotocol/server' */
@@ -73,8 +88,8 @@ const ISSUE_TYPE = z.enum(['task', 'bug', 'feature', 'epic', 'chore']);
 // so the assistant gets its message rather than a generic schema error.
 const GATE_REASON = z.union([z.string(), z.record(z.string(), z.unknown())]);
 
-/** @typedef {Pick<import('./policy.js').Policy, 'require_acceptance' | 'projects'>} CreatePolicy */
-/** @typedef {{method: string, path: string, params?: Record<string, string | string[] | number | undefined>, body?: object}} CoreRequest */
+/** @typedef {Pick<import('./policy.js').Policy, 'require_acceptance' | 'projects' | 'project_repos' | 'retired_labels'>} CreatePolicy */
+/** @typedef {{method: string, path: string, params?: Record<string, string | string[] | number | undefined>, body?: object, note?: string}} CoreRequest */
 /**
  * gateFormat reads the hub's human_gate setting; a gateway without one checks
  * gates against the built-in format.
@@ -240,8 +255,10 @@ export function createGateway(tokenFile, project_id, port, policyFile) {
  * @param {string} description
  * @param {Shape} shape
  * @param {(input: z.output<z.ZodObject<Shape>>, actor: string, gateway: Gateway) => CoreRequest | Promise<CoreRequest>} buildRequest
+ * @param {(input: z.output<z.ZodObject<Shape>>, result: unknown, request: CoreRequest, read: (request: CoreRequest) => Promise<unknown>) => unknown} [finish]
+ * Shapes a read's reply. It may read further pages.
  */
-function tool(description, shape, buildRequest) {
+function tool(description, shape, buildRequest, finish) {
   const schema = z.strictObject(shape);
   return {
     description,
@@ -255,11 +272,13 @@ function tool(description, shape, buildRequest) {
      */
     async execute(gateway, name, actor, input, holder = actor) {
       const parsed = schema.parse(input);
-      const result = await gateway(
-        name,
-        actor,
-        await buildRequest(parsed, holder, gateway)
-      );
+      const request = await buildRequest(parsed, holder, gateway);
+      const reply = await gateway(name, actor, request);
+      const result = finish
+        ? await finish(parsed, reply, request, (next) =>
+            gateway(name, actor, next)
+          )
+        : reply;
       if (RENEWS_LEASE.has(name) && 'id' in parsed)
         await renewLease(gateway, holder, String(parsed.id));
       return WITH_REVISION.has(name)
@@ -391,9 +410,85 @@ function checkDeferral(snapshot, edit, action) {
   edit.expected_status = row.status;
 }
 
+/**
+ * Run a project lookup against this space's own policy. An unreadable policy
+ * links no repositories, so plain labels keep working.
+ *
+ * @template T
+ * @param {Gateway} gateway
+ * @param {(policy: CreatePolicy | undefined) => T} lookup
+ */
+async function withProjects(gateway, lookup) {
+  const policy = await gateway.createPolicy?.().catch(() => undefined);
+  try {
+    return lookup(policy);
+  } catch (error) {
+    if (error instanceof UnknownProject)
+      throw new ToolError(error.message, 400);
+    throw error;
+  }
+}
+
+/**
+ * A create's labels with each project under its current label.
+ *
+ * @param {Gateway} gateway
+ * @param {string[] | undefined} labels
+ */
+async function projectLabels(gateway, labels) {
+  return labels
+    ? {
+        labels: await withProjects(gateway, (policy) =>
+          resolveLabels(policy, labels)
+        )
+      }
+    : {};
+}
+
+/**
+ * @param {unknown} page
+ * @param {string} [note]
+ */
+const withNote = (page, note) =>
+  note && page && typeof page === 'object'
+    ? { ...page, note: 'note' in page ? page.note + ' ' + note : note }
+    : page;
+
+/** @param {string} message */
+const badRequest = (message) => new ToolError(message, 400);
+
+/**
+ * Resolve the project names in a read's filters. The note tells the caller what
+ * a filter could not cover, and is absent when it covered everything.
+ *
+ * @template {import('./projects.js').LabelFilters} T
+ * @param {Gateway} gateway
+ * @param {T} params
+ */
+async function projectFilters(gateway, params) {
+  const { filters, unmatched } = await withProjects(gateway, (policy) =>
+    resolveFilters(policy, params)
+  );
+  return {
+    filters,
+    ...(unmatched.length
+      ? {
+          note: `Tasks labelled only ${unmatched.join(', ')} are not included: label_any was already in use. Pass the project in label_any to include them.`
+        }
+      : {})
+  };
+}
+
+const BRIEF = z
+  .boolean()
+  .optional()
+  .describe(
+    'Return compact rows: title, state, labels, claim (active, expired or unleased) and counts. Omit for full rows with text, metadata, dependencies and timestamps.'
+  );
+
 const TOOLS = Object.freeze({
   list: tool(
-    'Filter issues before pagination. For recent closures use status closed with closed_after. Set brief to omit long text. Keep filters unchanged when passing next_cursor as cursor.',
+    'Filter issues before pagination. To look something up, pass q with brief true: the best title or ID match comes first. For recent closures use status closed with closed_after. Keep filters unchanged when passing next_cursor as cursor.',
     {
       status: STATUS.or(
         z.array(STATUS).min(1).max(STATUS.options.length)
@@ -405,42 +500,112 @@ const TOOLS = Object.freeze({
         .min(1)
         .max(255)
         .optional()
-        .describe('Search title or ID, case insensitive.'),
+        .describe(
+          'Search title or ID, case insensitive. Matches one phrase, so prefer a distinctive word.'
+        ),
       closed_after: z.iso.datetime({ offset: true }).optional(),
       closed_before: z.iso.datetime({ offset: true }).optional(),
-      brief: z.boolean().optional(),
+      brief: BRIEF,
       due_before: z.iso.datetime({ offset: true }).optional(),
       due_after: z.iso.datetime({ offset: true }).optional(),
       limit: LIMIT,
       cursor: z.string().min(1).max(4096).optional()
     },
-    (params) => ({
-      method: 'GET',
-      path: '/issues',
-      params: { ...params, brief: params.brief ? 'true' : undefined }
-    })
+    async (params, _, gateway) => {
+      const { filters, note } = await projectFilters(gateway, params);
+      return {
+        ...(note ? { note } : {}),
+        method: 'GET',
+        path: '/issues',
+        params: {
+          ...filters,
+          brief: params.brief ? 'true' : undefined,
+          // A search reads whole core pages, ranks them and cuts its own page.
+          // A cursor core issued continues in core's order.
+          ...(params.q && (!params.cursor || isRankedCursor(params.cursor))
+            ? { limit: 100, cursor: undefined }
+            : {})
+        }
+      };
+    },
+    async (input, first, request, read) => {
+      const { limit, cursor, brief, ...filters } = input;
+      const { q } = filters;
+      let page = first;
+      if (q && (!cursor || isRankedCursor(cursor))) {
+        /** @param {CoreRequest['params']} params */
+        const again = (params) =>
+          read({ ...request, params: { ...request.params, ...params } });
+        page =
+          (await rankedPage(
+            async (next) => (next ? again({ cursor: next }) : first),
+            { q, limit, cursor, filters },
+            badRequest
+          )) ??
+          // Too many matches to rank: newest first, and say so.
+          withNote(
+            await again({ limit }),
+            'Too many matches to rank, so these are newest first. Narrow q or add filters for the best match first.'
+          );
+      }
+      return withNote(brief ? briefPage(page) : page, request.note);
+    }
   ),
   show: tool(
-    'Read an issue, its revision, and its comments.',
-    { id: ID },
-    ({ id }) => ({
-      method: 'GET',
-      path: `/issues/${id}`,
-      params: { include_comments: 'true' }
-    })
+    'Read an issue. Start with view "compact": current state, revision, claim and lease, bounded text and the latest comments, naming whatever it shortened. Then use section for the full text or comment history. The default view "full" returns everything at once and can be very long.',
+    {
+      id: ID,
+      view: z.enum(['compact', 'full']).default('full'),
+      section: z
+        .enum(SECTIONS)
+        .optional()
+        .describe(
+          'Read only this part in full, in pages. Comments come newest first. Replaces view.'
+        ),
+      cursor: z
+        .string()
+        .min(1)
+        .max(255)
+        .optional()
+        .describe('next_cursor from the previous page of the same section.')
+    },
+    ({ id, section, cursor }) => {
+      if (cursor && !section)
+        throw badRequest('cursor continues a section. Pass section as well.');
+      return {
+        method: 'GET',
+        path: `/issues/${id}`,
+        params:
+          section && section !== 'comments'
+            ? undefined
+            : { include_comments: 'true' }
+      };
+    },
+    ({ view, section, cursor }, issue) =>
+      section
+        ? sectionPage(issue, section, cursor, badRequest)
+        : view === 'compact'
+          ? compactIssue(issue)
+          : issue
   ),
   ready: tool(
-    'List actionable issues as in dibs ready. Excludes epics and parked work unless the parked label is requested (epics stay excluded). Set brief to omit long text. If has_more is true, narrow the filters or raise limit (max 100). There is no cursor.',
-    { ...activityFilters.shape, brief: z.boolean().optional(), limit: LIMIT },
-    (params) => ({
-      method: 'GET',
-      path: '/ready',
-      params: {
-        ...readyFilters(params),
-        ...params,
-        brief: params.brief ? 'true' : undefined
-      }
-    })
+    'List actionable issues as in dibs ready. Excludes epics and parked work unless the parked label is requested (epics stay excluded). Set brief for compact rows. If has_more is true, narrow the filters or raise limit (max 100). There is no cursor.',
+    { ...activityFilters.shape, brief: BRIEF, limit: LIMIT },
+    async (params, _, gateway) => {
+      const { filters, note } = await projectFilters(gateway, params);
+      return {
+        ...(note ? { note } : {}),
+        method: 'GET',
+        path: '/ready',
+        params: {
+          ...readyFilters(params),
+          ...filters,
+          brief: params.brief ? 'true' : undefined
+        }
+      };
+    },
+    ({ brief }, page, { note }) =>
+      withNote(brief ? briefPage(page) : page, note)
   ),
   create: tool(
     'Create a Beads issue.',
@@ -454,13 +619,20 @@ const TOOLS = Object.freeze({
       acceptance_criteria: DESCRIPTION.optional(),
       issue_type: ISSUE_TYPE.default('task'),
       priority: PRIORITY.default(2),
-      labels: z.array(LABEL).max(20).optional()
+      labels: z
+        .array(PROJECT_LABEL)
+        .max(20)
+        .optional()
+        .describe(
+          'Name a project by its label, such as repo:myapp, or its GitHub repository as owner/name.'
+        )
     },
-    ({ parent, ...input }, actor) => ({
+    async ({ parent, ...input }, actor, gateway) => ({
       method: 'POST',
       path: '/issues',
       body: {
         ...input,
+        ...(await projectLabels(gateway, input.labels)),
         actor,
         owner: actor,
         ...(parent
@@ -707,11 +879,11 @@ export async function toolSchemas(gateway) {
       ...(rules.projects
         ? {
             labels: z
-              .array(LABEL)
+              .array(PROJECT_LABEL)
               .min(1)
               .max(20)
               .describe(
-                `Required in this space: include exactly one project label, one of ${rules.projects.join(', ')}.`
+                `Required in this space: include exactly one project label, one of ${rules.projects.join(', ')}. A linked GitHub repository as owner/name also works.`
               )
           }
         : {})
@@ -779,6 +951,10 @@ export async function createBatch(gateway, actor, holder, prefix, input) {
       kind: 'create',
       create: {
         ...fields,
+        ...(await projectLabels(
+          gateway,
+          /** @type {string[] | undefined} */ (fields.labels)
+        )),
         key,
         id: ids[i],
         owner: holder,
@@ -866,7 +1042,7 @@ function describeTool(name, base, guidance, allowed, prefix = '') {
     );
   }
   if ((name === 'ready' || name === 'list') && allowed.includes('show'))
-    return base + ` Use ${prefix}show for details.`;
+    return base + ` Then read one task with ${prefix}show and view "compact".`;
   if (name === 'gate' && guidance.gate) return guidance.gate;
   return base + (guidance[name] ?? '');
 }
@@ -966,7 +1142,17 @@ export async function registerTools(
         inputSchema: activityFilters,
         annotations: { readOnlyHint: true }
       },
-      async (filters) => {
+      async (input) => {
+        let project;
+        try {
+          project = await projectFilters(gateway, input);
+        } catch (error) {
+          if (!(error instanceof ToolError)) throw error;
+          return {
+            isError: true,
+            content: [{ type: 'text', text: error.message }]
+          };
+        }
         const result = await activity(
           (path, params) =>
             gateway(path === '/ready' ? 'ready' : 'list', actor, {
@@ -976,9 +1162,16 @@ export async function registerTools(
             }),
           allowed.includes('ready'),
           Date.now,
-          filters
+          project.filters
         );
-        return { content: [{ type: 'text', text: JSON.stringify(result) }] };
+        return {
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify(withNote(result, project.note))
+            }
+          ]
+        };
       }
     );
   }

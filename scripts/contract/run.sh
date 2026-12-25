@@ -23,7 +23,7 @@ cleanup() {
 }
 trap cleanup EXIT
 mkdir -p "$work/config"
-printf '{"require_acceptance": true, "projects": ["repo:*", "personal"]}\n' > "$work/config/policy.json"
+printf '{"require_acceptance": true, "projects": ["repo:*", "personal"], "project_repos": {"repo:parity": ["acme/parity"]}}\n' > "$work/config/policy.json"
 start_local
 core_token=$(< "$work/config/gateway-token")
 machine=$(< "$work/client/token")

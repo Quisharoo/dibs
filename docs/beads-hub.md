@@ -650,6 +650,22 @@ Revisit if: agents pick a project label at random to get past the refusal, or
 work that spans projects keeps being refused. Then link one bead per project
 rather than allowing several labels.
 
+Link each project to its GitHub repositories so MCP and HTTP callers can pass
+`owner/name` where a label goes. List former repository names too, and name
+former labels in `retired_labels`:
+
+```json
+{
+  "project_repos": { "repo:app": ["acme/app", "acme/old-app"] },
+  "retired_labels": { "repo:old-app": "repo:app" }
+}
+```
+
+`list`, `ready` and `activity` then find tasks under either label, and `create`
+files under the current one. Stored labels never change. A repository that is
+unlinked, or linked to two projects, is refused with the labels to use. Remove
+`project_repos` before rolling back to a version that predates it.
+
 By default a human gate needs a `decision` or `task` reason (see
 [conventions.md.example](../hub/conventions.md.example)). A refusal shows the
 rule, what failed, and a corrected example built from the caller's valid fields.

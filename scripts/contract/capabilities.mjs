@@ -76,6 +76,8 @@ mcp:gate session_id
 mcp:label session_id
 mcp:create_batch session_id idempotency_key
 mcp:list cursor`,
+  'Bounded MCP reads. The CLI has show --comments-tail and pages locally': `
+mcp:show view section cursor`,
   'Native overrides, separate reason comments and alternate status writes stay CLI-only': `
 unclaim force if-assignee reason
 reopen if-revision reason
