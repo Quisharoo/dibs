@@ -8,6 +8,20 @@
 set -euo pipefail
 core_bin=$1 client_bin=$2 dolt_bin=$3
 here=$(cd "$(dirname "$0")" && pwd)
+# Any bd serves the API, but only the hub's build has its patch. Another one
+# fails later checks that never name the core. The version, not the pin's
+# digest, because core-release tests a new core before it is pinned.
+want=$(sed -n "s/^\[\[ \$version == '\(.*\)' ]] || {$/\1/p" "$here/../../hub/prepare-core.sh")
+[[ -n $want ]] || { echo 'Cannot read the core version from hub/prepare-core.sh.' >&2; exit 2; }
+got=$(BD_DISABLE_METRICS=1 "$core_bin" --version 2>&1) || true
+if [[ $got != "$want" ]]; then
+  cat >&2 << EOF
+Wrong core: $core_bin reports "$got", but the contract needs "$want".
+Fetch the pinned binaries: bash scripts/contract/fetch.sh <dir> --prebuilt
+Then run: bash scripts/contract/run.sh <dir>/core/bd <dir>/bd <dir>/dolt
+EOF
+  exit 2
+fi
 bash "$here/offsite.sh" "$dolt_bin"
 source "$here/../../hub/local.sh"
 name=ct
