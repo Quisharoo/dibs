@@ -189,6 +189,10 @@ SHA. Read [schema migrations](#schema-migrations) first.
 bash ~/services/beads-hub/current/hub/deploy.sh rollback <prior-full-sha>
 ```
 
+Deploy and rollback stop before switching if the target release cannot read a
+live [write policy](#write-policy), and name the file and setting. Back the file
+up, remove that setting, then rerun.
+
 Add `--enable-public` if the hub serves the public listener; without it the
 rollback stops and disables the public unit. Database and OAuth state stay
 outside release rollback. Public OAuth stores its local client, consent, and
