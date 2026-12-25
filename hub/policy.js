@@ -10,7 +10,17 @@ const POLICY = z.strictObject({
   // unlabelled heap. A trailing * matches any suffix, as in "repo:*".
   projects: z.array(z.string().min(1)).optional(),
   // An operator can retire a label without preventing removal from old tasks.
+  // For repo: labels it also names the project's former labels, so reads under
+  // either name find both and creates use the current one (projects.js).
   retired_labels: z.record(z.string().min(1), z.string().min(1)).optional(),
+  // The GitHub repositories of each project label, former names included, as
+  // in {"repo:app": ["me/app", "me/old-app"]}. Callers may then pass owner/name.
+  project_repos: z
+    .record(
+      z.string().min(1),
+      z.array(z.string().regex(/^[\w.-]+\/[\w.-]+$/)).min(1)
+    )
+    .optional(),
   // Labels an agent runner picks work up by (ops-dispatch: dispatch, ci-review,
   // github-actions), and the machines that may add them. Absent means any
   // machine may; set both so a leaked cloud or bot credential cannot hand work

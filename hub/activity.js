@@ -4,20 +4,29 @@ import { parseGate } from './human-gate.js';
 import { askOf } from './inbox.js';
 
 export const LABEL = z.string().regex(/^[a-z\d][\w:.-]{0,63}$/i);
+// A label or a GitHub repository. projects.js turns the second into the first.
+export const PROJECT_LABEL = z
+  .string()
+  .regex(
+    /^(?:[a-z\d][\w:.-]{0,63}|(?:repo:)?[a-z\d][\w.-]{0,63}\/[\w.-]{1,100})$/i,
+    'Use a label such as repo:myapp, or a GitHub repository as owner/name.'
+  );
 export const activityFilters = z.strictObject({
   label: z
-    .array(LABEL)
-    .min(1)
-    .max(20)
-    .optional()
-    .describe('Require all of these labels.'),
-  label_any: z
-    .array(LABEL)
+    .array(PROJECT_LABEL)
     .min(1)
     .max(20)
     .optional()
     .describe(
-      'Require at least one of these labels. Include current and previous repo: names together for renamed projects.'
+      'Require all of these labels. Name a project by its label, such as repo:myapp, or its GitHub repository as owner/name. Former names of a renamed project match too.'
+    ),
+  label_any: z
+    .array(PROJECT_LABEL)
+    .min(1)
+    .max(20)
+    .optional()
+    .describe(
+      'Require at least one of these labels. Takes the same project names as label.'
     )
 });
 

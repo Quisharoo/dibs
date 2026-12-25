@@ -83,6 +83,26 @@ async function checkRows(status) {
   );
 }
 await checkRows('open');
+// Real rows and paging behind the shaped reads (hub/views.js).
+const found = await mcp('list', {
+  label: ['acme/parity'],
+  q: 'parity',
+  limit: 1,
+  brief: true
+});
+const rest = await mcp('list', {
+  label: ['acme/parity'],
+  q: 'parity',
+  limit: 1,
+  brief: true,
+  cursor: found.next_cursor
+});
+assert.deepEqual(
+  [...found.items, ...rest.items].map((r) => r.id).sort(),
+  [a, b].sort()
+);
+assert(!rest.next_cursor && !('created_at' in found.items[0]));
+assert.equal(found.items[0].comment_count, 0);
 const until = new Date(
   Math.floor(Date.now() / 1000) * 1000 + 3_600_000
 ).toISOString();
@@ -214,6 +234,13 @@ assert.equal(
   (await mcp('show', { id: 'ct-plan42' })).title
 );
 await mcp('comment', { id: root, text: 'Review requested' });
+const compact = await mcp('show', { id: root, view: 'compact' });
+assert.equal(compact.recent_comments[0].text, 'Review requested');
+assert(compact.revision && compact.acceptance_criteria === 'Prepared');
+assert.equal(
+  (await mcp('show', { id: root, section: 'comments' })).comments[0].text,
+  'Review requested'
+);
 assert(
   cli('show', root, '--include-comments')[0].comments.some(
     (c) => c.text === 'Review requested'

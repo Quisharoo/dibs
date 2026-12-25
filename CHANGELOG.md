@@ -28,7 +28,30 @@ what counts as the public interface.
 - The hub refuses a client write whose close reason contains `(answered by `.
   Only the owner page signs an answer, so a job can rely on it (hub-flm87).
 
+### Added
+
+- MCP and HTTP `list`, `ready`, `activity` and `create` accept a GitHub
+  repository as `owner/name` or `repo:owner/name` once the space links it with
+  `project_repos` in its [write policy](docs/beads-hub.md#write-policy). A
+  renamed project is found under its current and former labels (hub-04v3k).
+- `show` takes `view: "compact"` for current state, bounded text and the latest
+  comments, naming everything it shortened or left out. `section` pages through
+  one full text or the comment history. The default is still the full task. A
+  synthetic task with 14 comments and long notes went from 28.5 KB to 6.0 KB
+  (hub-04v3k).
+
 ### Changed
+
+- `list` with `q` puts the best match first: ID, whole title, start of title,
+  whole word, then other matches. Above 500 matches it stays newest first and
+  says so. In a synthetic queue an exact title went from outside the first 100
+  results to first (hub-04v3k).
+- `brief` rows from `list` and `ready` no longer carry dependencies, metadata,
+  owner or timestamps other than due, snooze and close dates. They add `claim`.
+  Omit `brief` for full rows. 100 synthetic search rows went from 30.2 KB to
+  19.1 KB, and the default 25 are 4.8 KB (hub-04v3k).
+- MCP and HTTP `create` files a retired `repo:` label under its replacement
+  instead of refusing it. The CLI still names the replacement (hub-04v3k).
 
 - The instructions given to connected agents no longer assume a dispatcher or
   name the maintainer's own tools. If you run dispatch, add the
