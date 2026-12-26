@@ -353,6 +353,10 @@ test('every command passes the native error exit code through (hub-8yz.4)', () =
   }
 });
 
+// Process holders must use their own CPU activity even when the test runner
+// belongs to a Codex thread. Transcript tests supply their own thread explicitly.
+const processHolderEnv = { ...process.env, CODEX_THREAD_ID: '' };
+
 /** @param {string} source */
 function python(source) {
   return execFileSync(
@@ -364,8 +368,7 @@ m = runpy.run_path(sys.argv[1])
 ${source}`,
       script
     ],
-    // A run inside Codex must not find that thread's own transcript.
-    { encoding: 'utf8', env: { ...process.env, CODEX_THREAD_ID: '' } }
+    { encoding: 'utf8', env: processHolderEnv }
   ).trim();
 }
 
@@ -619,7 +622,11 @@ with subprocess.Popen(["sleep", "30"]) as holder:
       fake
     ],
     {
-      env: { ...process.env, BEADS_ACTOR: 'test/shell/lane', BEADS_DIR: dir },
+      env: {
+        ...processHolderEnv,
+        BEADS_ACTOR: 'test/shell/lane',
+        BEADS_DIR: dir
+      },
       timeout: 16000
     }
   );
@@ -813,7 +820,11 @@ with subprocess.Popen(["sleep", "60"]) as holder:
       fake
     ],
     {
-      env: { ...process.env, BEADS_ACTOR: 'test/shell/lane', BEADS_DIR: dir },
+      env: {
+        ...processHolderEnv,
+        BEADS_ACTOR: 'test/shell/lane',
+        BEADS_DIR: dir
+      },
       timeout: 30000
     }
   );
@@ -866,7 +877,7 @@ with subprocess.Popen(["sleep", "60"]) as server:
     ],
     {
       env: {
-        ...process.env,
+        ...processHolderEnv,
         BEADS_ACTOR: 'test/custom/session',
         BEADS_DIR: dir,
         BEADS_HUB_IDLE_SECONDS: '6'

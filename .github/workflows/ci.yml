@@ -64,37 +64,26 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             hub/package-lock.json
-      - name: Use Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: '1.27.3'
-          cache: false
       - name: Cache the core build
+        id: core
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/contract-bin/core
           key:
             contract-core-${{ hashFiles('hub/prepare-core.sh',
             'hub/core-memory-author.patch') }}
+      - name: Use Go
+        if: steps.core.outputs.cache-hit != 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.3'
+          cache: false
       - name: Install root and hub
         run: npm run setup
       - name: Fetch binaries
         run: scripts/contract/fetch.sh "$RUNNER_TEMP/contract-bin"
-      - name: Contract test
-        run: |
-          b=$RUNNER_TEMP/contract-bin
-          scripts/contract/run.sh "$b/core/bd" "$b/bd" "$b/dolt"
-      - name: Dev hub survives a restart
-        run: |
-          b=$RUNNER_TEMP/contract-bin
-          scripts/contract/dev-restart.sh "$b/core/bd" "$b/bd" "$b/dolt"
-      # The commands docs mark <!-- doc-test --> (quickstart step 4, the
-      # client guide's loop, the gate syntax dibs conventions serves), run as
-      # written against a dev hub with its default projects policy (hub-jxri4).
-      - name: Documented commands work
-        run: |
-          b=$RUNNER_TEMP/contract-bin
-          node scripts/contract/docs.js "$b/core/bd" "$b/bd" "$b/dolt"
+      - name: Gateway, dev restart and documented commands
+        run: bash scripts/contract/all.sh "$RUNNER_TEMP/contract-bin"
 
   # The documented local trial on a Mac: reviewed pins, the system Bash 3.2 and
   # tools, no Docker, Go or Homebrew on PATH. Linux runners cannot cover this.
