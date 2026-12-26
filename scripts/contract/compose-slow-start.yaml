@@ -4,6 +4,9 @@
 # unhealthy about 90s in on CI and failed `docker compose up --wait`.
 services:
   hub:
+    # The unmodified quickstart owns 28132. Keep this project's port on
+    # loopback and let Docker allocate it separately.
+    ports: !override ['127.0.0.1::28132']
     entrypoint:
       - bash
       - -c

@@ -150,22 +150,11 @@ jobs:
           load: true
           tags: dibs-hub:latest
           cache-from: type=gha,scope=compose-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=compose-${{ matrix.arch }}
-      - name: Compose quickstart survives container replacement
+          # PRs read the shared cache. Only main publishes layers for other PRs.
+          cache-to:
+            ${{ github.event_name == 'push' &&
+            format('type=gha,mode=max,scope=compose-{0}', matrix.arch) || '' }}
+      - name: Compose replacement and selected startup checks
         if: steps.scope.outputs.scope != 'unrelated'
-        run: scripts/contract/compose-quickstart.sh ${{ matrix.machine }}
-      # hub-0fyi.21: a first start slower than the old health budget (about
-      # 90s in CI) must pass the first `up --wait`, with no retry.
-      - name: Compose first start survives slow initialization
-        if: steps.scope.outputs.scope == 'full'
         run: |
-          set -euo pipefail
-          docker compose down --volumes
-          slow=(-f compose.yaml -f scripts/contract/compose-slow-start.yaml)
-          docker compose "${slow[@]}" up -d
-          docker compose "${slow[@]}" up --wait --wait-timeout 330
-          # Captured first: grep -q closing the pipe early fails pipefail.
-          logs=$(docker compose "${slow[@]}" logs hub)
-          grep -q 'Local hub ready. In another terminal' <<< "$logs"
-          docker compose "${slow[@]}" exec -T hub dibs ready --limit 1
-          docker compose "${slow[@]}" down --volumes
+          bash scripts/contract/compose-checks.sh "${{ matrix.machine }}" "${{ steps.scope.outputs.scope }}"
